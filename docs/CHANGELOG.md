@@ -31,6 +31,8 @@ version until the next sign-in. The owner wants updates to reach people without 
 - Rollback: when the new version does not answer within 4 minutes (or its process ends), the runner stops it, goes
   back to the previous commit (`reset --keep` / `checkout`), starts and checks the old version and ends the hold. The
   automatic mode does not try that version again; Update now still can. Everything is in `data/logs/update.log`.
+  The runner never ends a process by a stale `server.json` and never its own process tree (on Windows it is a child
+  of the SnapLab it stops); a `runner.lock` older than 4 hours (a PC switched off mid-update) does not block updates.
 - After the restart SnapLab reads `data/updates/result.json`: "Updated to 1.3.1" or "Kept 1.3.0 because 1.3.1 did not
   start on this PC" in Settings and on a Home card, a notification (review / failed) and an activity line. The
   screens show each step while it runs and "SnapLab is restarting" while the PC does not answer.
