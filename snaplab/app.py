@@ -184,6 +184,8 @@ class App:
         self.skills = SkillLibrary(self)
         self.people = People(self)
         self.store.on_state = self.ledger.record
+        from .updater import Updater                       # 1.3: automatic updates (looks once the background starts)
+        self.updater = Updater(self)
         from . import migrate
         self.migration_notes = migrate.run(self)
         from . import deploy

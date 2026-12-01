@@ -192,10 +192,11 @@ class Push:
         return self.sender(sub["endpoint"], body, headers)
 
     def notify(self, kind: str, title: str, body: str, url: str = "/", tag: str | None = None,
-               force: bool = False, wait: bool = False, dedupe: str | None = None) -> None:
+               force: bool = False, wait: bool = False, dedupe: str | None = None, actions: list | None = None) -> None:
         """Send to every subscribed device if this kind is switched on. Runs in the background.
 
         dedupe: a key such as "<session>:<kind>:<turn>"; the same key is sent only once (per 24 hours).
+        actions: buttons on the notification, [{"action": "update", "title": "Update"}] (web/sw.js knows "update").
         """
         if dedupe:
             now = time.time()
@@ -225,6 +226,8 @@ class Push:
             title, body = self.guard.clean(title), self.guard.clean(body)
         msg = {"title": title[:80], "body": body[:180], "url": url if url.startswith("/") else "/",
                "tag": tag or kind, "kind": kind, "ts": now_iso()}
+        if actions:
+            msg["actions"] = [{"action": str(a.get("action"))[:20], "title": str(a.get("title"))[:30]} for a in actions[:2]]
 
         def go():
             results = []

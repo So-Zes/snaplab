@@ -361,7 +361,43 @@ A space's app is HTML and JavaScript a bot wrote, so it never runs in SnapLab's 
 
 Web Push payloads are encrypted (RFC 8291) and signed with VAPID (RFC 8292). Only https endpoints of known
 browser push services are accepted. Three kinds (needs you, ready for review, failed), each can be switched
-off, and the same notice is sent once.
+off, and the same notice is sent once. Update notices use them too: "a new version is ready" (needs you, with an
+Update button that posts `/api/updates` with the device's own pairing), "updated" (ready for review) and "kept the
+old version" (failed).
+
+## Updates (1.3)
+
+SnapLab updates itself only from the official repository's release tags (`snaplab/updater.py`,
+`snaplab/update_runner.py`; the flow is in [MAP.md](MAP.md), "Updates").
+
+- **What is asked and downloaded, from where.** Every 6 hours (and at start) SnapLab asks GitHub's public API
+  `https://api.github.com/repos/So-Zes/snaplab/releases/latest` without an account or token, with an ETag, so an
+  unchanged answer is a 304. It sends nothing about the PC except the User-Agent `SnapLab/<version> (updater)` (and
+  the address it comes from, as any web request does). When the API does not answer (a rate limit), it lists the tags
+  with `git ls-remote --tags https://github.com/So-Zes/snaplab.git`. An update is one `git fetch` over HTTPS of that
+  tag from `https://github.com/So-Zes/snaplab.git`: the address written in the code, not whatever the folder's
+  `origin` says (which must also be that address, or nothing is updated). When `requirements.txt` changed, pip
+  installs it from PyPI into the app's own `.venv`. When the SnapCode workspace needs the new version's setup, the
+  same setup as the installer's runs (Windows: `tools/setup_wsl.py --resume`; Linux: `tools/setup_linux_worker.sh`
+  only with a password-less `sudo -n`, otherwise the user is shown the command; Mac: `tools/setup_mac_worker.sh`).
+- **How it is checked.** TLS to github.com; git checks every object against its hash; only `x.y.z` tags (no drafts,
+  no pre-releases); the tag is fetched into `refs/tags/<tag>` with `+`, so a local tag of the same name is replaced
+  by the official one; the tag's `snaplab/__init__.py` must name the version the release names; the release notes are
+  shown escaped (`md()` keeps only http(s) links). After the restart the new version must answer `/healthz` with that
+  version (and with this installation's instance digest in local mode), twice a few seconds apart, within 4 minutes.
+  Otherwise the previous commit is checked out again and started, and that version is not installed again by itself.
+  Tags are not signed: someone who controls the GitHub account could publish a release. Signed tags with
+  `git verify-tag` against a key in the code would close that (an owner decision).
+- **What is never done.** No update of a folder with changed tracked files or with commits of its own, of another
+  branch, or of a clone of another repository (the screen says why; nothing is touched). git never overwrites an
+  untracked file (the switch fails and the old version stays). No forced checkout, no `reset --hard`; going back uses
+  `reset --keep`. Data is not migrated destructively: config.json and the small JSON files of the data folder are
+  copied to `data/backup/update-<from>-to-<to>-<time>/` first, `migrate.py` copies a file before it changes it and
+  only adds, and an older version reads a newer data folder as it is. Nothing runs as administrator. git never asks for
+  a password or opens a sign-in window (credential helpers off, `GIT_TERMINAL_PROMPT=0`).
+- **Who starts it.** The automatic mode, or a paired device (Settings, the Home card, the notification's button).
+  Bots have no update tool. `updates.repo` / `updates.api` in config.json can point a fork or a test at another
+  repository; that is the owner of the machine choosing where SnapLab's code comes from.
 
 ## Telegram
 

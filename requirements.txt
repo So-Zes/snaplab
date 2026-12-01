@@ -1,0 +1,8 @@
+# The Python packages SnapLab needs. The installers put them in the app folder's .venv, and the updater installs this
+# file again when a new version changes it (snaplab/updater.py). Pillow turns photos upright and removes camera
+# metadata before a model sees them; pypdf reads PDFs people send; cryptography is for phone notifications and saved
+# logins; keyring keeps API keys in the system's key store on Linux and macOS (Windows uses its Credential Manager).
+cryptography
+pillow
+pypdf
+keyring; sys_platform != "win32"

@@ -31,6 +31,7 @@ STATIC = {
     "/spaces.js": ("spaces.js", "text/javascript; charset=utf-8"),     # Spaces screens and phone widgets (1.3)
     "/auto.js": ("auto.js", "text/javascript; charset=utf-8"),          # 1.3: triggers, goals, suggestions
     "/teamwork.js": ("teamwork.js", "text/javascript; charset=utf-8"),
+    "/updates.js": ("updates.js", "text/javascript; charset=utf-8"),    # 1.3: Settings > Updates and its Home card
     "/update.js": ("update.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
     "/i18n.js": ("i18n/core.js", "text/javascript; charset=utf-8"),      # served as core + every language file
@@ -323,7 +324,7 @@ class Handler(BaseHTTPRequestHandler):
         u = urlsplit(self.path)
         path = u.path
         asset_version = None
-        if m := re.fullmatch(r"/assets/([a-zA-Z0-9_-]+)/(app\.js|auto\.js|app\.css|i18n\.js|update\.js|spaces\.js|teamwork\.js)", path):
+        if m := re.fullmatch(r"/assets/([a-zA-Z0-9_-]+)/(app\.js|auto\.js|app\.css|i18n\.js|update\.js|updates\.js|spaces\.js|teamwork\.js)", path):
             asset_version, path = m.group(1), "/" + m.group(2)
         if path == "/healthz":
             health = {"ok": True, "app": "snaplab", "version": self.app.version}
@@ -543,6 +544,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(200, {"ok": True, "record": v})
         elif path == "/api/status":
             self.send_json(200, {"ok": True, "status": app.status()})
+        elif path == "/api/updates":                   # 1.3: Settings > Updates (updater.py)
+            self.send_json(200, {"ok": True, "updates": app.updater.view()})
         elif path == "/api/usage":
             self.send_json(200, {"ok": True, "usage": app.usage_view(), "activity": app.store.recent_activity(40)})
         elif path == "/api/usage/history":
@@ -1057,6 +1060,8 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith(("/api/spaces", "/api/widgets")):
             from . import spaces_http
             return spaces_http.api_post(self, path, b, dev)
+        if path == "/api/updates":                     # 1.3: check, update now, mode, hide the card (updater.py)
+            return app.updater.api(b)
         if path == "/api/push/subscribe":
             rec = app.push.subscribe(b.get("subscription") or {}, device=dev.get("id") or "",
                                      ua=self.headers.get("User-Agent", ""))
@@ -1169,6 +1174,7 @@ def serve_forever(app, host: str, port: int) -> None:
         app.suggestions.start()
         app.decision_watch.start()                  # experimental; checks only while switched on
         app.telegram.start()                        # Telegram long polling; idle until a token is saved
+        app.updater.start()                         # 1.3: looks for a new release now and every few hours
         from . import mail_events
         mail_events.start(app)                      # new mail events (Settings > Connectors), only while someone listens
     from . import deploy
@@ -1183,6 +1189,7 @@ def serve_forever(app, host: str, port: int) -> None:
         app.telegram.stop()
         app.triggers.stop_ev.set()
         app.suggestions.stop_ev.set()
+        app.updater.stop_ev.set()
         if app.translator:
             app.translator.stop()
         app.close_mcp()
