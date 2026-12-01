@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Savings tracker</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main class="wrap">
+  <header class="hero card">
+    <div class="hero-top">
+      <h1 id="title"></h1>
+      <button id="edit-goal" class="ghost small" type="button"></button>
+    </div>
+    <div class="ring-row">
+      <div class="ring" id="ring" role="img"><div class="ring-in"><b id="pct">0%</b><span id="pct-label"></span></div></div>
+      <div class="figures">
+        <div><span class="label" id="saved-label"></span><b id="saved" class="big"></b></div>
+        <div><span class="label" id="goal-label"></span><b id="goal"></b></div>
+        <div><span class="label" id="left-label"></span><b id="left"></b></div>
+      </div>
+    </div>
+  </header>
+
+  <form id="add" class="card add" autocomplete="off">
+    <div class="seg" role="group">
+      <button type="button" class="seg-btn on" data-sign="1" id="sign-in"></button>
+      <button type="button" class="seg-btn" data-sign="-1" id="sign-out"></button>
+    </div>
+    <div class="add-row">
+      <input id="amount" type="number" inputmode="decimal" step="any" min="0" required>
+      <input id="note" type="text" maxlength="80">
+    </div>
+    <button class="primary wide" type="submit" id="add-btn"></button>
+  </form>
+
+  <section class="card">
+    <div class="list-head"><h2 id="history-title"></h2><span class="muted" id="count"></span></div>
+    <ul id="entries" class="entries"></ul>
+    <p id="empty" class="empty"></p>
+  </section>
+
+  <section class="card ask">
+    <button type="button" id="ask" class="ghost wide"></button>
+    <p id="answer" class="answer" hidden></p>
+  </section>
+</main>
+
+<dialog id="goal-dialog">
+  <form method="dialog" id="goal-form">
+    <h2 id="goal-dialog-title"></h2>
+    <label><span id="name-field"></span><input id="goal-name" type="text" maxlength="60"></label>
+    <label><span id="goal-field"></span><input id="goal-input" type="number" inputmode="decimal" step="any" min="0"></label>
+    <label><span id="currency-field"></span><input id="currency-input" type="text" maxlength="4"></label>
+    <div class="dialog-actions"><button value="cancel" id="cancel"></button><button value="ok" class="primary" id="save"></button></div>
+  </form>
+</dialog>
+<script src="app.js"></script>
+</body>
+</html>

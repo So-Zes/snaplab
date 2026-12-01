@@ -1,0 +1,25 @@
+{
+  "name": {"en": "Project board", "ja": "進行ボード", "ru": "Доска задач"},
+  "description": {
+    "en": "Cards in columns (to do, doing, done) with notes and costs. For a home renovation, a move or a hobby project.",
+    "ja": "列（やること・作業中・完了）に並べたカードに、メモと費用を書けます。家の改装や引っ越し、趣味の計画に使えます。",
+    "ru": "Карточки в колонках (сделать, в работе, готово) с заметками и стоимостью. Для ремонта, переезда или хобби."
+  },
+  "icon": "📋",
+  "color": "#F59E0B",
+  "data": {"title": "", "currency": "$", "budget": 0,
+           "columns": [{"id": "todo", "name": "To do"}, {"id": "doing", "name": "Doing"}, {"id": "done", "name": "Done"}],
+           "cards": []},
+  "data_ja": {"title": "", "currency": "¥", "budget": 0,
+              "columns": [{"id": "todo", "name": "やること"}, {"id": "doing", "name": "作業中"}, {"id": "done", "name": "完了"}],
+              "cards": []},
+  "data_ru": {"title": "", "currency": "₽", "budget": 0,
+              "columns": [{"id": "todo", "name": "Сделать"}, {"id": "doing", "name": "В работе"}, {"id": "done", "name": "Готово"}],
+              "cards": []},
+  "card": {
+    "type": "progress",
+    "title": "{{title}}",
+    "value": "{{pct:count:cards|col=done,count:cards}}",
+    "note": "{{count:cards|col=done}} / {{count:cards}} ✓"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "name": {"en": "Savings tracker", "ja": "貯金トラッカー", "ru": "Копилка"},
+  "description": {
+    "en": "A goal, what has been saved so far and every deposit. For a trip, a gift or a rainy-day fund.",
+    "ja": "目標と、これまでに貯めた額と、入金の記録です。旅行や贈り物、もしもの備えに使えます。",
+    "ru": "Цель, сколько уже накоплено и каждый взнос. Для поездки, подарка или запаса на чёрный день."
+  },
+  "icon": "💰",
+  "color": "#12A37F",
+  "data": {"title": "", "goal": 1000, "currency": "$", "entries": []},
+  "data_ja": {"title": "", "goal": 100000, "currency": "¥", "entries": []},
+  "data_ru": {"title": "", "goal": 100000, "currency": "₽", "entries": []},
+  "card": {
+    "type": "progress",
+    "title": "{{title}}",
+    "value": "{{pct:sum:entries|amount,goal}}",
+    "note": "{{currency}}{{sum:entries|amount}} / {{currency}}{{goal}}"
+  }
+}

@@ -1,0 +1,44 @@
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; background: var(--sl-bg); color: var(--sl-ink); font: 16px/1.5 var(--sl-font); }
+body { padding: 12px 0 calc(20px + var(--sl-safe-bottom)); min-height: 100vh; display: flex; flex-direction: column; }
+h1 { font-size: 22px; letter-spacing: -.02em; margin: 0; line-height: 1.25; }
+h2 { font-size: 17px; margin: 0; }
+.muted { color: var(--sl-muted); font-size: 13px; }
+button { font: inherit; border: 0; border-radius: 12px; padding: 10px 14px; background: var(--sl-surface-2); color: var(--sl-ink); cursor: pointer; }
+button:active { transform: scale(.98); }
+button.primary { background: var(--sl-accent); color: #fff; font-weight: 650; }
+button.danger { color: var(--sl-bad); background: transparent; }
+input, textarea { font: inherit; font-size: 16px; color: inherit; background: var(--sl-surface-2); border: 1px solid var(--sl-line); border-radius: 12px; padding: 10px 12px; width: 100%; min-width: 0; resize: vertical; }
+
+.head { padding: 0 max(16px, var(--sl-safe-left)) 10px; display: flex; flex-direction: column; gap: 8px; }
+.summary { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.bar { flex: 1 1 140px; height: 8px; border-radius: 99px; background: var(--sl-surface-2); overflow: hidden; }
+.bar span { display: block; height: 100%; width: 0; background: var(--sl-accent); border-radius: 99px; transition: width .3s; }
+#money { cursor: pointer; text-decoration: underline dotted; }
+
+.board { flex: 1; display: flex; gap: 12px; overflow-x: auto; scroll-snap-type: x mandatory; padding: 2px max(16px, var(--sl-safe-left)) 8px;
+  scrollbar-width: none; overscroll-behavior-x: contain; }
+.board::-webkit-scrollbar { display: none; }
+.col { flex: 0 0 min(84vw, 320px); scroll-snap-align: start; background: var(--sl-surface-2); border-radius: var(--sl-radius); padding: 10px; display: flex; flex-direction: column; gap: 8px; align-self: flex-start; }
+.col-head { display: flex; align-items: center; gap: 8px; padding: 2px 4px; }
+.col-head b { flex: 1; }
+.count { font-size: 13px; color: var(--sl-muted); background: var(--sl-surface); border-radius: 99px; padding: 0 8px; }
+.card { background: var(--sl-surface); border: 1px solid var(--sl-line); border-radius: 14px; padding: 10px 12px; text-align: left; display: flex; flex-direction: column; gap: 4px; width: 100%; }
+.card b { font-weight: 600; overflow-wrap: anywhere; }
+.card .note { color: var(--sl-muted); font-size: 14px; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.card .cost { font-size: 13px; color: var(--sl-ink-2); font-variant-numeric: tabular-nums; }
+.col.done .card b { color: var(--sl-muted); text-decoration: line-through; }
+.add-card { background: transparent; color: var(--sl-muted); text-align: left; padding: 8px 6px; }
+.quick { display: flex; gap: 6px; }
+.quick input { padding: 8px 10px; }
+.quick button { padding: 8px 12px; }
+
+dialog { border: 0; border-radius: 20px; padding: 18px; width: min(94vw, 440px); background: var(--sl-surface); color: var(--sl-ink); }
+dialog::backdrop { background: rgba(0, 0, 0, .4); }
+dialog form { display: flex; flex-direction: column; gap: 12px; }
+dialog label { display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: var(--sl-muted); }
+.move { display: flex; gap: 6px; flex-wrap: wrap; }
+.move button { padding: 6px 12px; font-size: 14px; border: 1px solid var(--sl-line); background: transparent; }
+.move button.on { background: var(--sl-accent); border-color: var(--sl-accent); color: #fff; }
+.dialog-actions { display: flex; align-items: center; gap: 8px; }
+.grow { flex: 1; }

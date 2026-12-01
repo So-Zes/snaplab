@@ -1,0 +1,18 @@
+{
+  "name": {"en": "Weekly planner", "ja": "週の予定表", "ru": "План на неделю"},
+  "description": {
+    "en": "The week at a glance for a family or a team: who does what on which day, ticked off when done.",
+    "ja": "家族やチームの一週間をひと目で見られます。誰が何曜日に何をするかを入れて、済んだら印を付けます。",
+    "ru": "Неделя одним взглядом для семьи или команды: кто что делает и в какой день, с отметкой о выполнении."
+  },
+  "icon": "🗓️",
+  "color": "#8B5CF6",
+  "data": {"title": "", "people": [{"id": "p1", "name": "Me", "color": "#8B5CF6"}], "events": []},
+  "data_ja": {"title": "", "people": [{"id": "p1", "name": "自分", "color": "#8B5CF6"}], "events": []},
+  "data_ru": {"title": "", "people": [{"id": "p1", "name": "Я", "color": "#8B5CF6"}], "events": []},
+  "card": {
+    "type": "list",
+    "title": "{{title}}",
+    "items": {"from": "events", "where": {"done": false}, "from_today": "date", "sort": "date,time", "text": "{{title}}", "meta": "{{date}} {{time}}", "limit": 5}
+  }
+}

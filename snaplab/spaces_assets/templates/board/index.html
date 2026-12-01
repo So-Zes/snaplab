@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Project board</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="head">
+  <h1 id="title"></h1>
+  <div class="summary">
+    <div class="bar" role="img" id="bar"><span id="bar-fill"></span></div>
+    <span id="progress" class="muted"></span>
+    <span id="money" class="muted"></span>
+  </div>
+</header>
+<main id="board" class="board"></main>
+
+<dialog id="card-dialog">
+  <form method="dialog" autocomplete="off">
+    <h2 id="d-title"></h2>
+    <label><span id="f-title"></span><input id="c-title" type="text" maxlength="100" required></label>
+    <label><span id="f-note"></span><textarea id="c-note" rows="3" maxlength="600"></textarea></label>
+    <label><span id="f-cost"></span><input id="c-cost" type="number" inputmode="decimal" step="any" min="0"></label>
+    <div class="move" id="c-move"></div>
+    <div class="dialog-actions">
+      <button value="delete" id="c-delete" class="danger" formnovalidate></button>
+      <span class="grow"></span>
+      <button value="cancel" id="c-cancel" formnovalidate></button>
+      <button value="ok" class="primary" id="c-save"></button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="budget-dialog">
+  <form method="dialog" autocomplete="off">
+    <h2 id="b-title"></h2>
+    <label><span id="f-budget"></span><input id="b-budget" type="number" inputmode="decimal" step="any" min="0"></label>
+    <label><span id="f-currency"></span><input id="b-currency" type="text" maxlength="4"></label>
+    <div class="dialog-actions"><span class="grow"></span><button value="cancel" id="b-cancel" formnovalidate></button><button value="ok" class="primary" id="b-save"></button></div>
+  </form>
+</dialog>
+<script src="app.js"></script>
+</body>
+</html>

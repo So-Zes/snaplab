@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Weekly planner</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main class="wrap">
+  <header class="head">
+    <div class="head-row">
+      <h1 id="title"></h1>
+      <button id="add-top" class="primary small" type="button">+</button>
+    </div>
+    <div class="week-nav">
+      <button id="prev" type="button" class="ghost small" aria-label="previous week">‹</button>
+      <b id="range"></b>
+      <button id="next" type="button" class="ghost small" aria-label="next week">›</button>
+      <button id="today" type="button" class="ghost small"></button>
+    </div>
+    <div class="people" id="people"></div>
+  </header>
+  <section id="days" class="days"></section>
+</main>
+
+<dialog id="event-dialog">
+  <form method="dialog" id="event-form" autocomplete="off">
+    <h2 id="dialog-title"></h2>
+    <label><span id="f-title"></span><input id="e-title" type="text" maxlength="80" required></label>
+    <div class="two">
+      <label><span id="f-date"></span><input id="e-date" type="date" required></label>
+      <label><span id="f-time"></span><input id="e-time" type="time"></label>
+    </div>
+    <label><span id="f-person"></span><select id="e-person"></select></label>
+    <div class="dialog-actions">
+      <button value="delete" id="e-delete" class="danger" type="submit"></button>
+      <span class="grow"></span>
+      <button value="cancel" id="e-cancel" type="submit" formnovalidate></button>
+      <button value="ok" class="primary" id="e-save" type="submit"></button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="person-dialog">
+  <form method="dialog" autocomplete="off">
+    <h2 id="p-title"></h2>
+    <label><span id="f-name"></span><input id="p-name" type="text" maxlength="24"></label>
+    <div class="swatches" id="p-colors"></div>
+    <div class="dialog-actions"><button value="cancel" id="p-cancel" formnovalidate></button><button value="ok" class="primary" id="p-save"></button></div>
+  </form>
+</dialog>
+<script src="app.js"></script>
+</body>
+</html>
