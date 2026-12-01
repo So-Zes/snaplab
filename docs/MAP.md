@@ -353,6 +353,9 @@ sequenceDiagram
   (the digest in `ready.json`) decides, and `tools/setup_wsl.py --resume` runs as the installer runs it; on Linux and a
   Mac a change of the worker setup scripts reruns them (`sudo -n`; without a password-less sudo the screen shows the
   command). Records: `data/logs/update.log`, `data/updates/` (state, plan, progress, result).
+- Installers: SnapLab-Setup.exe run again stops the running SnapLab (deploy.json "resume", `data/stop`), goes back to
+  `main` when the updater left a tag checked out, fast-forwards, installs `requirements.txt` and starts the new
+  version; `install.sh` does the same (also when run as `sh ~/.snaplab/app/install.sh`).
 
 ### Spaces and phone widgets (1.3)
 - `spaces.py`: spaces, small apps a bot builds for the user (a tracker, a planner, a board): files with versions, one

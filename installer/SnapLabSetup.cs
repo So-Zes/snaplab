@@ -412,8 +412,11 @@ namespace SnapLabSetup
             if (git == null) { Mark("download", "failed"); throw new StepFailed(T.Get("err.git")); }
             if (Directory.Exists(Path.Combine(o.AppDir, ".git")))
             {
-                // An earlier installation: update it when possible, otherwise keep it as it is.
-                Shell.Run(git, "-C " + Shell.Quote(o.AppDir) + " pull --ff-only", null, 600000, null, null);
+                // An earlier installation: stop it (its replies and SnapCode sessions continue after the start
+                // below), bring it to the newest main, and start the new version at the end. Until 1.3 setup only
+                // pulled, and the SnapLab that was running kept the old version until the next sign-in.
+                StopRunning();
+                UpdateClone(git);
             }
             else
             {
@@ -431,13 +434,21 @@ namespace SnapLabSetup
             if (!File.Exists(o.VenvPython) && Shell.Run(python, "-m venv " + Shell.Quote(o.Venv), o.AppDir, 600000, null, null) != 0)
             { Mark("prepare", "failed"); throw new StepFailed(T.Get("err.venv")); }
             // Pillow turns photos upright and removes camera metadata (such as the place) before a model sees them.
-            // pypdf lets bots read the text of PDFs people send.
-            if (Shell.Run(o.VenvPython, "-c \"import cryptography, PIL, pypdf\"", o.AppDir, 120000, null, null) != 0
+            // pypdf lets bots read the text of PDFs people send. Since 1.3 the list is requirements.txt (the updater
+            // installs it again when it changes); pip downloads only what is missing.
+            if (File.Exists(Path.Combine(o.AppDir, "requirements.txt")))
+            {
+                if (Shell.Run(o.VenvPython, "-m pip install --disable-pip-version-check -r requirements.txt", o.AppDir, 1800000, null, null) != 0)
+                { Mark("prepare", "failed"); throw new StepFailed(T.Get("err.venv")); }
+            }
+            else if (Shell.Run(o.VenvPython, "-c \"import cryptography, PIL, pypdf\"", o.AppDir, 120000, null, null) != 0
                 && Shell.Run(o.VenvPython, "-m pip install --disable-pip-version-check cryptography pillow pypdf", o.AppDir, 1800000, null, null) != 0)
             { Mark("prepare", "failed"); throw new StepFailed(T.Get("err.venv")); }
             // numpy, onnxruntime and tokenizers let recall also search by meaning on this PC. Optional: without them
             // (or if pip cannot get them) recall searches by words, so a failure here does not stop the setup.
-            if (Shell.Run(o.VenvPython, "-c \"import numpy, onnxruntime, tokenizers\"", o.AppDir, 120000, null, null) != 0)
+            if (File.Exists(Path.Combine(o.AppDir, "requirements-optional.txt")))
+                Shell.Run(o.VenvPython, "-m pip install --disable-pip-version-check -r requirements-optional.txt", o.AppDir, 1800000, null, null);
+            else if (Shell.Run(o.VenvPython, "-c \"import numpy, onnxruntime, tokenizers\"", o.AppDir, 120000, null, null) != 0)
                 Shell.Run(o.VenvPython, "-m pip install --disable-pip-version-check numpy onnxruntime tokenizers", o.AppDir, 1800000, null, null);
             Mark("prepare", "done");
 
@@ -467,6 +478,73 @@ namespace SnapLabSetup
             if (Shell.Run(o.VenvPython, args, o.AppDir, 300000, null, null) != 0) { Mark("open", "failed"); throw new StepFailed(T.Get("err.open")); }
             Mark("open", "done");
             ClearResume();
+        }
+
+        // The port of an earlier installation: local-config.json in its data folder (tools/launch.py wrote it).
+        int RunningPort()
+        {
+            try
+            {
+                string cfg = Path.Combine(o.DataDir, "local-config.json");
+                if (File.Exists(cfg))
+                {
+                    var m = System.Text.RegularExpressions.Regex.Match(File.ReadAllText(cfg), "\"listen_port\"\\s*:\\s*(\\d+)");
+                    if (m.Success) return int.Parse(m.Groups[1].Value);
+                }
+            }
+            catch (Exception ex) { Log.Write("port of the earlier installation: " + ex.Message); }
+            return o.Port;
+        }
+
+        static bool Answers(int port)
+        {
+            try
+            {
+                var req = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + port + "/healthz");
+                req.Timeout = 2000;
+                req.Proxy = null;
+                using (var res = (HttpWebResponse)req.GetResponse())
+                using (var r = new StreamReader(res.GetResponseStream()))
+                    return r.ReadToEnd().Contains("\"snaplab\"");
+            }
+            catch (Exception) { return false; }
+        }
+
+        // Stop the SnapLab of this installation before its files change, the way an update does (snaplab/deploy.py):
+        // data\deploy.json says "resume", so the new version writes cut-off replies again and tells cut-off SnapCode
+        // sessions to go on; data\stop asks the server to stop (the same as `snaplab.py stop`).
+        void StopRunning()
+        {
+            int port = RunningPort();
+            if (!Answers(port)) return;
+            Log.Write("stopping the running SnapLab on port " + port);
+            try
+            {
+                long now = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
+                File.WriteAllText(Path.Combine(o.DataDir, "deploy.json"), "{\"hold\": false, \"resume\": true, \"written\": " + now + ", \"by\": \"setup\"}", new UTF8Encoding(false));
+                File.WriteAllText(Path.Combine(o.DataDir, "stop"), "stop", new UTF8Encoding(false));
+            }
+            catch (Exception ex) { Log.Write("could not ask SnapLab to stop: " + ex.Message); }
+            for (int i = 0; i < 120 && Answers(port); i++) Thread.Sleep(500);
+            // A reply thread may keep Python open for a few seconds after the port closed; then end what is left of
+            // this installation's processes (the same command as removing SnapLab uses).
+            Thread.Sleep(15000);
+            Shell.Run("powershell.exe", "-NoProfile -NonInteractive -Command \"Get-CimInstance Win32_Process -Filter \\\"Name LIKE 'python%'\\\" | Where-Object { $_.CommandLine -like '*" + o.AppDir.Replace("'", "''") + "*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }\"", null, 120000, null, null);
+        }
+
+        // An earlier installation's folder goes to the newest commit of the branch. The updater may have left it on a
+        // release tag (a checkout of the tag when main could not be fast-forwarded), so it goes back to the branch
+        // first. Local changes are never thrown away: git refuses, the log says why, and the installed version stays.
+        void UpdateClone(string git)
+        {
+            string dir = "-C " + Shell.Quote(o.AppDir) + " ";
+            if (Shell.Run(git, dir + "fetch --tags origin", null, 600000, null, null) != 0) { Log.Write("could not fetch; keeping the installed version"); return; }
+            var branch = new StringBuilder();
+            Shell.Run(git, dir + "symbolic-ref -q --short HEAD", null, 60000, branch, null);
+            if (branch.ToString().Trim() != o.Branch && Shell.Run(git, dir + "checkout " + o.Branch, null, 600000, null, null) != 0)
+            { Log.Write("could not go back to " + o.Branch + "; keeping the installed version"); return; }
+            if (Shell.Run(git, dir + "merge --ff-only origin/" + o.Branch, null, 600000, null, null) != 0)
+                Log.Write("could not fast-forward " + o.Branch + "; keeping the installed version");
         }
 
         void KeepSetupCopy()

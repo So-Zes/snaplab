@@ -169,8 +169,11 @@ too.
   size", add `kernel=kernel8.img` to `/boot/firmware/config.txt` and restart: the Pi then uses 4 KB pages.
 - **Memory.** The SnapCode account may use all memory but 1.5 GiB (on a 4 GB Pi about 2.4 GiB); one job may use up
   to 3 GiB. SnapLab itself, its search by meaning and Tailscale use the rest.
-- **Updates.** Run `sh ~/.snaplab/app/install.sh` again to update SnapLab; `sudo apt upgrade` updates the system and
-  Chrome.
+- **Updates.** SnapLab updates itself (Settings > Updates; by default when it is quiet, otherwise at night), restarts
+  the `snaplab` service and goes back to the old version if the new one does not start ([linux.md](linux.md#updates)).
+  On a Pi a restart can take a minute or two; SnapLab waits up to 4 minutes for the new version. Running
+  `sh ~/.snaplab/app/install.sh` again also updates (from 1.2.2 or earlier, use the `curl` lines of step 3 once).
+  `sudo apt upgrade` updates the system and Chrome.
 - **Ports and access.** SnapLab is never on your local network or the internet: only on the Pi (127.0.0.1) and, once
   set up, inside your own tailnet.
 

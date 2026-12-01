@@ -39,10 +39,15 @@ version until the next sign-in. The owner wants updates to reach people without 
 - Notifications can carry buttons (`push.notify(actions=)`); `web/sw.js` handles "update" by posting `/api/updates`
   with the device's pairing and opening Settings > Updates.
 - `requirements.txt` and `requirements-optional.txt` list the Python packages (before, each installer named them);
-  the updater installs them again when they change.
+  the installers install them, and the updater installs them again when they change.
+- SnapLab-Setup.exe run again over an installation stops the running SnapLab (`deploy.json` "resume", `data/stop`),
+  goes back to `main` when the updater left a tag checked out, fast-forwards, and starts the new version at the end
+  (until now it only ran `git pull`). `install.sh` does the same, also when run as `sh ~/.snaplab/app/install.sh` (it
+  used to keep that folder as it was), and stops a running SnapLab before restarting the service.
 - New: `snaplab/updater.py`, `snaplab/update_runner.py`, `web/updates.js` (through `EXT.about` and `EXT.home` in
   app.js), `requirements.txt`, `requirements-optional.txt`, strings `updates.*`, `push.update.*`, `act.update.*` in en,
-  ja and ru. Docs: MAP "Updates", security.md "Updates (1.3)". Migration hooks: none were needed; `migrate.py` steps keep running at the new version's
+  ja and ru. Docs: README "How updates reach you", MAP "Updates", security.md "Updates (1.3)", installer.md, linux.md,
+  mac.md, raspberry-pi.md. Migration hooks: none were needed; `migrate.py` steps keep running at the new version's
   start and only add, and an older version reads a newer data folder unchanged, so going back needs none.
 - Tests: `tests/test_updater.py` (a local bare repository as GitHub with v1.2.2, v1.3.0 and a broken v1.3.1; a fake
   releases API with ETags and a refusal; a stand-in server that really stops and starts, so the runner's update,
