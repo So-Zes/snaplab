@@ -267,7 +267,8 @@ def main():
     over = {"data_dir": a.data, "listen_port": a.port, "owner_login": "demo@example.com",
             "projects_dir": str(Path(a.data).resolve() / "projects"),
             "slots": {"dir": str(Path(a.data).resolve() / "locks")},
-            "proxy": {"port": a.proxy_port}, "public_url": f"http://127.0.0.1:{a.port}", "api": {"key_expires": "2026-11-29"}}
+            "proxy": {"port": a.proxy_port}, "public_url": f"http://127.0.0.1:{a.port}", "api": {"key_expires": "2026-11-29"},
+            "updates": {"mode": "off"}}             # a demo never updates the checkout it runs from
     if a.two_models:
         over["providers"] = {"local": {"base_url": "http://127.0.0.1:11434/v1", "api_key_env": "LOCAL_LLM_KEY", "slots": {"count": 1}}}
         over["models"] = {"local": {"provider": "local", "model": "llama-local", "context_limit": 32768,

@@ -44,13 +44,24 @@ if ! python_ok || ! command -v git >/dev/null 2>&1; then
 fi
 python_ok || { echo 'Python 3.11 or newer is required. Install it and run this command again.' >&2; exit 1; }
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-if [ -f "$script_dir/tools/launch.py" ]; then install_dir=$script_dir
+installed=$(CDPATH= cd -- "$install_dir" 2>/dev/null && pwd || echo "$install_dir")
+# A checkout somewhere else (a developer's) uses its own folder as it is. The installed copy (~/.snaplab/app), run
+# again as `sh ~/.snaplab/app/install.sh`, updates itself like a downloaded install.sh does.
+if [ -f "$script_dir/tools/launch.py" ] && [ "$script_dir" != "$installed" ]; then install_dir=$script_dir
 elif [ ! -e "$install_dir" ]; then
     echo "Downloading SnapLab into $install_dir."
     git clone -- "$repository" "$install_dir"
-elif [ -d "$install_dir/.git" ]; then
+elif [ -d "$install_dir/.git" ] && [ -z "${SNAPLAB_SETUP_UPDATED:-}" ]; then
     echo "Updating SnapLab in $install_dir."
-    git -C "$install_dir" pull --ff-only || echo 'Could not update; keeping the version that is there.'
+    # SnapLab's own updater may have left the folder on a release tag; go back to main first. Local changes are never
+    # thrown away: git refuses, and the version that is there stays.
+    git -C "$install_dir" symbolic-ref -q HEAD >/dev/null || git -C "$install_dir" checkout -q main || true
+    if git -C "$install_dir" pull --ff-only; then
+        # This file may have changed with the update: go on with the new one.
+        if [ "$script_dir" = "$installed" ]; then trap - 0; SNAPLAB_SETUP_UPDATED=1 exec sh "$install_dir/install.sh"; fi
+    else
+        echo 'Could not update; keeping the version that is there.'
+    fi
 elif [ ! -f "$install_dir/tools/launch.py" ]; then
     echo 'The installation folder already contains other files. Choose another SNAPLAB_INSTALL_DIR.' >&2; exit 1
 fi
@@ -72,12 +83,20 @@ if [ ! -x "$install_dir/.venv/bin/python" ]; then
         echo 'Install the python3-venv package for this Python version and run this command again.' >&2; exit 1; }
 fi
 venv_python="$install_dir/.venv/bin/python"
-if ! "$venv_python" -c 'import cryptography, keyring, PIL, pypdf' 2>/dev/null; then
+# Since 1.3 the packages are listed in requirements.txt (the updater installs it again when it changes); pip downloads
+# only what is missing.
+if [ -f "$install_dir/requirements.txt" ]; then
+    echo "Installing the Python packages SnapLab needs (requirements.txt) in $install_dir/.venv."
+    "$venv_python" -m pip install --disable-pip-version-check -q -r "$install_dir/requirements.txt"
+elif ! "$venv_python" -c 'import cryptography, keyring, PIL, pypdf' 2>/dev/null; then
     echo "Installing cryptography, keyring, Pillow and pypdf in $install_dir/.venv."
     "$venv_python" -m pip install --disable-pip-version-check cryptography keyring pillow pypdf
 fi
 # Optional: recall can also search by meaning on this machine. Without these packages it searches by words.
-if ! "$venv_python" -c 'import numpy, onnxruntime, tokenizers' 2>/dev/null; then
+if [ -f "$install_dir/requirements-optional.txt" ]; then
+    "$venv_python" -m pip install --disable-pip-version-check -q -r "$install_dir/requirements-optional.txt" ||
+        echo 'Search by meaning stays off; recall still searches by words.'
+elif ! "$venv_python" -c 'import numpy, onnxruntime, tokenizers' 2>/dev/null; then
     echo "Installing numpy, onnxruntime and tokenizers in $install_dir/.venv."
     "$venv_python" -m pip install --disable-pip-version-check numpy onnxruntime tokenizers ||
         echo 'Search by meaning stays off; recall still searches by words.'
@@ -155,6 +174,18 @@ if [ "$os" = Linux ] && command -v loginctl >/dev/null 2>&1 && [ -d /run/systemd
         systemctl --user show-environment >/dev/null 2>&1 && break
         i=$((i + 1)); sleep 1
     done
+fi
+
+# Running this again updates a SnapLab that is running: it stops here, and the service (or the launcher at the end)
+# starts the new version. deploy.json tells the new version to write the replies the restart cut off again and to tell
+# cut-off SnapCode sessions to go on (snaplab/deploy.py); data/stop is the same request as `snaplab.py stop`.
+answers() { "$venv_python" -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:$port/healthz', timeout=2)" 2>/dev/null; }
+if answers && [ -d "$data_dir" ]; then
+    echo 'Stopping the running SnapLab so the new version starts.'
+    "$venv_python" -c 'import json, sys, time; open(sys.argv[1], "w").write(json.dumps({"hold": False, "resume": True, "written": time.time(), "by": "setup"}))' "$data_dir/deploy.json"
+    : > "$data_dir/stop"
+    i=0
+    while answers && [ "$i" -lt 60 ]; do i=$((i + 1)); sleep 1; done
 fi
 
 # Start with the session (systemd user service on Linux, a LaunchAgent on macOS) and an app menu entry.

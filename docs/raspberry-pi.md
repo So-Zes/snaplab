@@ -173,8 +173,11 @@ too.
   start (a few minutes, about 200 MB of disk; about 150 MB of memory while it runs). It needs the 64-bit Raspberry Pi
   OS; on a 32-bit system Settings says so and bots use the other sources. See
   [linux.md](linux.md#web-search-searxng).
-- **Updates.** Run `sh ~/.snaplab/app/install.sh` again to update SnapLab; `sudo apt upgrade` updates the system and
-  Chrome.
+- **Updates.** SnapLab updates itself (Settings > Updates; by default when it is quiet, otherwise at night), restarts
+  the `snaplab` service and goes back to the old version if the new one does not start ([linux.md](linux.md#updates)).
+  On a Pi a restart can take a minute or two; SnapLab waits up to 4 minutes for the new version. Running
+  `sh ~/.snaplab/app/install.sh` again also updates (from 1.2.2 or earlier, use the `curl` lines of step 3 once).
+  `sudo apt upgrade` updates the system and Chrome.
 - **Ports and access.** SnapLab is never on your local network or the internet: only on the Pi (127.0.0.1) and, once
   set up, inside your own tailnet.
 

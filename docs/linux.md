@@ -17,6 +17,21 @@ Settings: `SNAPLAB_WORKER=yes|no` answers the workspace question, `SNAPLAB_LINGE
 sessions, `SNAPLAB_NO_BROWSER=1` skips the browser, `SNAPLAB_PORT`, `SNAPLAB_DATA` and `SNAPLAB_INSTALL_DIR` move
 things.
 
+## Updates
+
+SnapLab updates itself from the official releases (Settings > Updates: automatically, ask first, or off; see the
+[README](../README.md#how-updates-reach-you)). It moves `~/.snaplab/app` to the new release tag, installs
+`requirements.txt` into its `.venv` when it changed, and restarts the service with `systemctl --user restart
+snaplab.service`; the updater itself runs as a separate transient unit (`systemd-run --user`), so stopping the
+service does not stop it. If the new version does not start, the previous one is checked out and started again. When
+a new version changes the SnapCode workspace's setup scripts, SnapLab runs them only with a password-less `sudo`;
+otherwise Settings shows the command to run (`SNAPLAB_WORKER=yes sh ~/.snaplab/app/install.sh`).
+
+Running the install lines again (or `sh ~/.snaplab/app/install.sh`) also updates: it goes back to `main` if the
+updater left a release tag checked out, fast-forwards, stops the running SnapLab (its cut-off replies and sessions
+continue in the new version) and restarts the service. **From 1.2.2 or earlier**, which cannot update themselves,
+run the two install lines at the top once; `sh ~/.snaplab/app/install.sh` of those versions does not update.
+
 ## Always on
 
 SnapLab is meant to stay on: the phone is the screen, the PC does the work. A systemd user service normally runs only

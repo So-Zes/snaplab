@@ -4,6 +4,65 @@ Newest first. Each entry: the date, what changed, and why.
 
 ## Unreleased
 
+### Automatic updates (2026-12-01)
+
+Why: SnapLab had no updater. People who installed 1.2.2 (collaborators among them) had to come back to GitHub and run
+the installer again, and running SnapLab-Setup.exe again pulled the new files but left the running SnapLab on the old
+version until the next sign-in. The owner wants updates to reach people without them ever visiting GitHub again.
+
+- `snaplab/updater.py` (`app.updater`): looks for a newer release once at start and every `updates.check_hours` (6):
+  GitHub's public `releases/latest` of So-Zes/snaplab with an ETag (an unchanged answer is a 304), or `git ls-remote
+  --tags` when the API refuses. Versions compare as x.y.z; drafts and pre-releases are not offered.
+- Modes (Settings > Updates, `settings.json` `updates_mode`; config `updates.mode` sets the default): **Automatically
+  (recommended)**, the default: installs after two quiet looks in a row (no reply being written, no SnapCode session
+  running or queued); an update that has waited a day without a quiet moment installs at night (2 to 5 o'clock).
+  **Ask me first**: one notification with an Update button and a card on Home (only for a copy Update would work on).
+  **Off**: no looking by itself. The demo tools (`tools/demo_server.py`, `tools/spaces_browser_fixture.py`) set
+  `updates.mode` to off, so a demo never moves the checkout it runs from.
+- Applying, only for a git clone of the official repository on `main` or a release tag, without changed tracked files
+  and without commits of its own (anything else is left alone and the screen says why): the tag is fetched from the
+  official address (a local tag of the same name is replaced), its `snaplab/__init__.py` must name the version,
+  config.json and the small JSON files of the data folder are copied to `data/backup/update-<from>-to-<to>-<time>/`,
+  and `snaplab/update_runner.py` (standard library only, copied to `data/updates/runner.py`) runs as its own process:
+  stop (`data/stop`), `merge --ff-only` of the tag on main (or `checkout --detach` of the tag), `pip install -r
+  requirements.txt` only when it changed, start held (`deploy.py`) the way the service starts SnapLab (respawn of the
+  same command line, `systemctl --user restart`, `launchctl kickstart -k`, or the Windows logon task), `/healthz` must
+  answer the new version twice, then the hold ends and cut-off replies and SnapCode sessions continue.
+- Rollback: when the new version does not answer within 4 minutes (or its process ends), the runner stops it, goes
+  back to the previous commit (`reset --keep` / `checkout`), starts and checks the old version and ends the hold. The
+  automatic mode does not try that version again; Update now still can. Everything is in `data/logs/update.log`.
+  The runner never ends a process by a stale `server.json` and never its own process tree (on Windows it is a child
+  of the SnapLab it stops); a `runner.lock` older than 4 hours (a PC switched off mid-update) does not block updates.
+- After the restart SnapLab reads `data/updates/result.json`: "Updated to 1.3.1" or "Kept 1.3.0 because 1.3.1 did not
+  start on this PC" in Settings and on a Home card, a notification (review / failed) and an activity line. The
+  screens show each step while it runs and "SnapLab is restarting" while the PC does not answer.
+- The SnapCode workspace after an update: on Windows the new version's own test (`wsl.ready()`: the digest in
+  `ready.json`) decides whether `tools/setup_wsl.py --resume` runs in the background, as the installer runs it. On
+  Linux and a Mac a change of the worker setup scripts reruns them (Linux only with a password-less `sudo -n`;
+  otherwise Settings shows the command).
+- Notifications can carry buttons (`push.notify(actions=)`); `web/sw.js` handles "update" by posting `/api/updates`
+  with the device's pairing and opening Settings > Updates.
+- `requirements.txt` and `requirements-optional.txt` list the Python packages (before, each installer named them);
+  the installers install them, and the updater installs them again when they change.
+- SnapLab-Setup.exe run again over an installation stops the running SnapLab (`deploy.json` "resume", `data/stop`),
+  goes back to `main` when the updater left a tag checked out, fast-forwards, and starts the new version at the end
+  (until now it only ran `git pull`). `install.sh` does the same, also when run as `sh ~/.snaplab/app/install.sh` (it
+  used to keep that folder as it was), and stops a running SnapLab before restarting the service.
+- New: `snaplab/updater.py`, `snaplab/update_runner.py`, `web/updates.js` (through `EXT.about` and `EXT.home` in
+  app.js), `requirements.txt`, `requirements-optional.txt`, strings `updates.*`, `push.update.*`, `act.update.*` in en,
+  ja and ru. Docs: README "How updates reach you", MAP "Updates", security.md "Updates (1.3)", installer.md, linux.md,
+  mac.md, raspberry-pi.md. Migration hooks: none were needed; `migrate.py` steps keep running at the new version's
+  start and only add, and an older version reads a newer data folder unchanged, so going back needs none.
+- Tests: `tests/test_updater.py` (a local bare repository as GitHub with v1.2.2, v1.3.0 and a broken v1.3.1; a fake
+  releases API with ETags and a refusal; a stand-in server that really stops and starts, so the runner's update,
+  rollback and the copied runner as its own process run for real; the quiet-time rule, the modes, the routes),
+  `node tests/updates_ui.mjs` (Settings card, Home card, escaped release notes, strings in en, ja and ru).
+- End to end on Windows with throwaway installations (2026-12-02, ports 18610-18615, no WSL, no logon task): the
+  automatic mode installed 1.3.1 when quiet (restart and check in 28 s); in ask mode Update now over the API tried a
+  1.3.2 that cannot start, SnapLab went back to 1.3.1 by itself in 21 s and did not try 1.3.2 again. SnapLab-Setup.exe
+  run again over a 1.2.2 installation stopped it and started 1.3.0, which then updated itself with its `.venv` Python.
+  Settings > Updates and the Home card were looked at in Chrome at phone width, in English and Japanese.
+
 ### Fewer restrictions: spaces may use the network, outbound sends the user asked for go (2026-12-01)
 
 Why: the owner, after the review: "Remove every needless restriction."

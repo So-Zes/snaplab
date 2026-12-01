@@ -212,6 +212,29 @@ html:lang(ja) .chip.tiny { text-transform: none; letter-spacing: 0; }
 .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: 4px; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--line); }
 .seg button { height: 40px; border: 0; border-radius: 10px; background: transparent; font-weight: 650; color: var(--muted); transition: .2s var(--ease); }
 .seg button.on { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-2); }
+/* Updates (1.3): Settings > Updates and the Home card (web/updates.js). */
+.upd-card .upd-rows { display: grid; gap: 6px; }
+.upd-card .upd-ready, .upd-card .upd-ok, .upd-card .upd-result { display: flex; align-items: flex-start; gap: 8px; margin: 8px 0 0; font-weight: 600; }
+.upd-card .upd-result.good .ic, .upd-card .upd-ok .ic { color: var(--good); }
+.upd-card .upd-result.bad .ic { color: var(--bad); }
+.upd-card .hint.warn { color: var(--warn, var(--ink-2)); }
+.upd-files { overflow-wrap: anywhere; font-family: var(--mono, monospace); font-size: 13px; }
+.upd-busy { display: flex; align-items: flex-start; gap: 10px; margin: 8px 0; }
+.upd-busy p { margin: 2px 0 0; }
+.upd-notes { margin: 10px 0; border: 1px solid var(--line-2); border-radius: 14px; padding: 8px 12px; background: var(--surface); }
+.upd-notes > summary { cursor: pointer; font-weight: 600; min-height: 32px; display: flex; align-items: center; }
+.upd-notes-body { max-height: 50vh; overflow: auto; overflow-wrap: anywhere; margin: 6px 0 10px; }
+.upd-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.upd-mode-h { margin: 16px 0 8px; font-size: 15px; }
+.upd-modes { display: grid; gap: 8px; }
+.upd-mode { display: grid; gap: 2px; text-align: left; padding: 10px 12px; border-radius: 14px; border: 1px solid var(--line-2);
+  background: var(--surface); color: var(--ink); }
+.upd-mode.on { border-color: var(--brand, var(--ink)); box-shadow: var(--shadow-2); }
+.upd-mode .hint { margin: 0; font-weight: 400; }
+.upd-home { margin-bottom: 16px; }
+.upd-home-card { display: grid; gap: 6px; }
+.upd-home-card .hint { margin: 0; }
+.upd-home.kept .upd-home-card { border-color: var(--warn, var(--line-2)); }
 
 /* ---------------------------------------------------------------- avatars */
 .av {

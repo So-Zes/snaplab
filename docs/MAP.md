@@ -309,7 +309,10 @@ flowchart LR
   with Set up / Not now for phone access (`renderPhone`, also under Settings).
 - `deploy.py`: restarts by an updater: cut-off replies and sessions are resumed after the new version starts. After
   any restart, a room whose newest message is the user's unanswered one gets its turn (`chat.answer_waiting`).
-- `migrate.py`: data migrations between versions.
+- `migrate.py`: data migrations between versions. They run when a new version starts (also while it is held), copy a
+  file to `data/backup/migrate-*` before changing it and only add; an older version reads a newer data folder as it is
+  (`schema.json` above its own number runs no step), so going back after an update needs no migration.
+- `updater.py`, `update_runner.py` (1.3): automatic updates from the official releases; see "Updates" below.
 - `web/app.js`: the whole UI (no framework, no build). `web/i18n/{en,ja,ru}.js` hold the text, `web/app.css` the
   look, `web/sw.js` and `web/update.js` updates and draft protection. Other files can add screens and cards through
   `EXT` (routes, events, Home, the bot screen, Settings, task cards, chat cards); `web/auto.js` does so for triggers,
@@ -318,6 +321,55 @@ flowchart LR
   bot-screen cards, events).
 - `usage.py`: API usage views. `dashboard.py`: widgets bots write (list items with `done` are a checklist the user ticks: `POST /api/dashboard/tick`). `push.py`: Web Push. `avatars.py`, `icons.py`:
   faces and icons. `i18n.py`: language files for the server.
+
+### Updates (1.3)
+SnapLab updates itself from the official repository's release tags (So-Zes/snaplab). Settings > Updates
+(`web/updates.js` through `EXT.about`, its Home card through `EXT.home`); `GET/POST /api/updates`.
+- `updater.py` (`app.updater`, started with the background work): looks once at start and every `updates.check_hours`
+  (6): GitHub's `releases/latest` with an ETag (a 304 costs nothing), else `git ls-remote --tags`; versions compare as
+  x.y.z. The mode is the user's (`settings.json` `updates_mode`): `auto` (default) installs after two quiet looks in a
+  row (`quiet()`: no reply in `chat.live`, no session running or queued), or at night (`night_hours`, 2-5) once an
+  update has waited `wait_hours` (24); `ask` sends one notification with an Update button (`push.notify(actions=)`,
+  `web/sw.js` posts `apply`) and shows a Home card; `off` looks only when asked. Only a git clone whose origin is the
+  official address, on `main` or a release tag, without changed tracked files (`copy_state`) and without commits of its
+  own is updated; anything else is left alone and the screen says why. A version that did not start is `skipped` by the
+  automatic mode (Update now still tries it).
+- `prepare()`: fetches the tag from the official address into `refs/tags/<tag>` (a local tag of the same name is
+  replaced), checks that its `snaplab/__init__.py` names the version, copies config.json and the data folder's small
+  JSON files to `data/backup/update-<from>-to-<to>-<time>/`, writes `data/updates/plan.json` (from/to commits, how this
+  SnapLab was started, the /healthz target, whether `requirements.txt` or the workspace scripts changed) and copies
+  `update_runner.py` to `data/updates/runner.py`, which runs as its own process (a `systemd-run --user` unit under
+  systemd, a new session elsewhere, a detached process on Windows) so stopping SnapLab does not stop it.
+- `update_runner.py` (standard library only; its helpers are shared with updater.py):
+
+```mermaid
+sequenceDiagram
+  participant U as updater.py (old version)
+  participant R as runner.py (own process)
+  participant G as app folder (git)
+  participant N as new version
+  U->>R: plan.json, runner.py
+  R->>U: data/stop (like snaplab.py stop); a process that stays is ended
+  R->>G: merge --ff-only <tag> on main, or checkout --detach <tag>
+  R->>G: pip install -r requirements.txt (only when it changed)
+  R->>N: data/deploy.json hold, then start the way the service does (respawn, systemctl --user, launchctl, schtasks)
+  R->>N: /healthz answers the new version, again a few seconds later
+  R->>N: hold off: cut-off replies and SnapCode sessions continue (deploy.py)
+  Note over R,N: not started: stop, back to the old commit (reset --keep / checkout), start, check, hold off
+  R->>R: result.json; the workspace setup in the background when it needs one
+  N->>N: updater picks result.json up: Settings, Home card, notification, activity line
+```
+
+  Restart methods (`restart_method()`): `systemd` (the user unit this process belongs to, install.sh's
+  `snaplab.service`), `launchd` (`XPC_SERVICE_NAME`, install.sh's `com.snaplab.app`), `task` (Windows, `snaplab.py up`
+  from the logon task), otherwise `respawn` (the same command line again, detached; the installer's sign-in entry runs
+  `tools/launch.py`, which starts `snaplab.py serve`). The workspace: on Windows the new version's `wsl.ready()` test
+  (the digest in `ready.json`) decides, and `tools/setup_wsl.py --resume` runs as the installer runs it; on Linux and a
+  Mac a change of the worker setup scripts reruns them (`sudo -n`; without a password-less sudo the screen shows the
+  command). Records: `data/logs/update.log`, `data/updates/` (state, plan, progress, result).
+- Installers: SnapLab-Setup.exe run again stops the running SnapLab (deploy.json "resume", `data/stop`), goes back to
+  `main` when the updater left a tag checked out, fast-forwards, installs `requirements.txt` and starts the new
+  version; `install.sh` does the same (also when run as `sh ~/.snaplab/app/install.sh`).
 
 ### Spaces and phone widgets (1.3)
 - `spaces.py`: spaces, small apps a bot builds for the user (a tracker, a planner, a board): files with versions, one
@@ -411,6 +463,9 @@ sequenceDiagram
 | `telegram.json`, `telegram_out.json` | The Telegram channel: switch, bot name, update offset, linked people, chats; what was sent (the token is in the OS credential store) |
 | `spaces/<id>/` | A space: `space.json`, `versions/<n>.json`, `data.json`, `data-history/<rev>.json` (deleted ones in `spaces/.deleted/`) |
 | `widgets.json` | Phone widget links (digests of their tokens only) |
+| `updates/` | Updates: `state.json` (last check, ETag, newest release, versions that did not start), `plan.json`, `runner.py`, `progress.json`, `result.json`, `runner.lock` |
+| `backup/update-<from>-to-<to>-<time>/` | config.json and the small JSON files, copied before an update switches versions |
+| `logs/update.log` | Every update step, its result and a rollback |
 
 ## 5. Settings (config.json)
 
@@ -430,6 +485,10 @@ sequenceDiagram
   run yourself) and `rustxng` (`enabled`).
 - `spaces`: `{"web": false}` stops spaces' apps from loading and connecting to https addresses (on by default since
   2026-12-01; they keep their own opaque origin either way).
+- `updates`: `check_hours` (6), `mode` (the default until the user chooses: `auto`, `ask` or `off`; a developer's
+  checkout can set `off`), `night_hours` ([2, 5]), `wait_hours` (24), `quiet_looks` (2), `tick_s` (60),
+  `start_timeout_s` (240), and `repo` / `api` (the official repository and its releases API; a fork or a test points
+  them elsewhere).
 
 ## 6. Development
 

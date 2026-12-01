@@ -10,6 +10,16 @@ SnapLab into `~/.snaplab/app`, creates its Python environment, asks whether to s
 registers a LaunchAgent (`com.snaplab.app`, starts when you log in) and opens SnapLab in the browser. Paste your
 Snapscribe API key, name your first bot, and follow the short tour. API keys go to the macOS Keychain.
 
+## Updates
+
+SnapLab updates itself from the official releases (Settings > Updates: automatically, ask first, or off; see the
+[README](../README.md#how-updates-reach-you)). It moves `~/.snaplab/app` to the new release tag, installs
+`requirements.txt` into its `.venv` when it changed, and restarts with `launchctl kickstart -k
+gui/<uid>/com.snaplab.app`; the updater runs in its own session, so the LaunchAgent stopping does not stop it. If the
+new version does not start, the previous one is checked out and started again. When a new version changes the
+workspace setup scripts, `tools/setup_mac_worker.sh` runs again in the background. **From 1.2.2 or earlier**, run the
+two install lines above once; later versions update by themselves.
+
 ## The SnapCode workspace
 
 macOS cannot run SnapCode's Linux tools directly, so `tools/setup_mac_worker.sh` makes a small Ubuntu virtual

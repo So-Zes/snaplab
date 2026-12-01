@@ -1,0 +1,5 @@
+# Optional: with these, recall also searches by meaning on this computer (snaplab/embedder.py). Without them, or when
+# pip cannot install them (an uncommon system), recall searches by words, so a failure here stops nothing.
+numpy
+onnxruntime
+tokenizers

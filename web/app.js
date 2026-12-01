@@ -40,7 +40,7 @@
     msgs: {}, live: {}, fetching: {}, sessionDetail: {}, connected: false, route: { name: "boot" }, ob: null, version: "",
   };
   // Screens and cards kept in other files (web/auto.js: triggers, goals, suggestions) register here (1.3).
-  const EXT = { routes: {}, events: {}, load: [], home: [], bot: [], settings: [], dash: [], taskCards: [], taskRow: [], message: [], decorate: [] };
+  const EXT = { routes: {}, events: {}, load: [], home: [], bot: [], settings: [], about: [], dash: [], taskCards: [], taskRow: [], message: [], decorate: [] };
   const t = (key, vars) => window.snapT(S.lang, key, vars);
   const loc = () => window.snapT(S.lang, "lang.locale");
   // a stored line (activity, note, timeline event) in the language the phone uses now: "@key" values are looked up too
@@ -4174,13 +4174,15 @@
       advancedCard(),
       watchCard(),
       h("div", { class: "card form privacy" }, icon("shield"), h("p", {}, t("settings.privacy"))),
+      EXT.about.map((fn) => fn()),                                     // Updates (web/updates.js)
       h("div", { class: "card form about" }, h("h3", { class: "card-h" }, t("settings.about")),
         h("div", { class: "kv" }, h("span", {}, t("settings.version")), h("code", {}, "SnapLab " + S.version)),
         h("div", { class: "kv" }, h("span", {}, t("settings.device")), h("code", {}, (S.device.label || "") + " · " + (S.device.id || "")))));
     screen({ back: S.settingsFrom || "#/chats", title: t("settings.title"), tab: "settings" }, body);
     paintPushState(pushState, pushOn);
-    // #/settings/logins, #/settings/outbound (from the browser panel and the outbound notice) open at that card
-    if (["logins", "outbound"].includes(S.route.id)) setTimeout(() => { const el = document.getElementById("set-" + S.route.id); if (el && el.scrollIntoView) el.scrollIntoView({ block: "start" }); }, 60);
+    // #/settings/logins, #/settings/outbound, #/settings/updates (the browser panel, the outbound notice, an update
+    // notification) open at that card
+    if (["logins", "outbound", "updates"].includes(S.route.id)) setTimeout(() => { const el = document.getElementById("set-" + S.route.id); if (el && el.scrollIntoView) el.scrollIntoView({ block: "start" }); }, 60);
   }
 
   // ------------------------------------------------------------------ saved logins and outbound checks (Settings, 1.3)

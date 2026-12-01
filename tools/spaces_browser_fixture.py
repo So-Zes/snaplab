@@ -32,7 +32,7 @@ def main():
         os.environ.pop(name, None)
     over = {"data_dir": a.data, "listen_port": a.port, "owner_login": "demo@example.com",
             "projects_dir": str(Path(a.data).resolve() / "projects"), "slots": {"dir": str(Path(a.data).resolve() / "locks")},
-            "proxy": {"port": a.port + 1}, "public_url": f"http://127.0.0.1:{a.port}"}
+            "proxy": {"port": a.port + 1}, "public_url": f"http://127.0.0.1:{a.port}", "updates": {"mode": "off"}}
     with tempfile.TemporaryDirectory(prefix="snaplab-spaces-config-") as root:
         cfg = config.load(path=Path(root) / "none.json", overrides=over)
     app = App(cfg, llm=DemoLLM(0.005), searcher=DemoSearch(), owner="demo@example.com", start_translator=False)

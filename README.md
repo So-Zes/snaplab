@@ -70,6 +70,28 @@ Tailscale, you allow a private HTTPS address once if your tailnet has never used
 Tailscale on the phone, sign in with the same account, scan the code and tap **Pair**. Only the owner of the
 tailnet, on a paired device, gets in.
 
+## How updates reach you
+
+SnapLab keeps itself up to date from the official releases, so you never need to come back to GitHub. It looks for
+a new release when it starts and every 6 hours, and **Settings > Updates** shows your version, the newest one and
+what is new in it. You choose how updates come:
+
+- **Automatically (recommended, the default):** SnapLab installs a new version when no reply is being written and no
+  SnapCode turn is running. If that never happens for a whole day, it installs at night. A notification tells you.
+- **Ask me first:** a card on Home and a notification with an **Update** button.
+- **Off:** SnapLab does not look by itself; **Check now** and **Update now** still work.
+
+An update takes about a minute. SnapLab restarts, and replies and SnapCode work that were running continue. Your
+conversations, bots and settings stay as they are. If the new version does not start on your PC, SnapLab goes back
+to the version you had and tells you. Updates come only from the official repository's release tags; what is
+checked is in [docs/security.md](docs/security.md#updates-13).
+
+**On 1.2.2 or earlier?** Those versions cannot update themselves yet. Do this once and updates come by themselves
+from then on: on Windows, download the latest
+[SnapLab-Setup.exe](https://github.com/So-Zes/snaplab/releases/latest/download/SnapLab-Setup.exe) and open it (it
+updates the installation you have, keeps your data and starts the new version); on Linux or a Mac, run the two
+install lines above again.
+
 ## What it does
 
 - **Bots you can talk to.** A lead bot plus teammates, each with a name, colour, persona and long-term memory.
