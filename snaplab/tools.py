@@ -170,6 +170,19 @@ CHAT_TOOLS += SPACE_TOOLS          # Spaces (space_tools.py)
 # 1.3: triggers and goals (auto_tools.py)
 from . import auto_tools  # noqa: E402
 CHAT_TOOLS += auto_tools.schemas()
+# Saved logins (1.3): the bot asks, SnapLab types the secret into the page; the model never sees it (logins.py).
+LOGIN_TOOLS = [
+    fn("fill_login", "Sign in to a site with a login the user saved in SnapLab (Settings > Logins), in a SnapCode "
+       "session's browser (the session must have a Linux workspace). SnapLab types the user name, the password and, "
+       "when one is saved, the authenticator code into the page itself; you never see the password or the code and "
+       "must not ask for them. If the browser is on another site, the login page is opened first. Call it with an "
+       "empty site to list the saved logins.",
+       {"session_id": S, "site": {"type": "string", "description": "the login's name or its site, for example example.com"},
+        "submit": {"type": "boolean", "description": "press Enter after filling (default false)"},
+        "what": {"type": "string", "enum": ["auto", "username", "password", "totp"],
+                 "description": "auto fills what the page asks for (default)"}}, ["session_id", "site"]),
+]
+CHAT_TOOLS = CHAT_TOOLS + LOGIN_TOOLS
 # Tools the lead bot had alone until 2026-11-21; every bot has them now.
 ORCHESTRATOR_TOOLS = [
     fn("read_memory", "Read another bot's long-term memory.",
@@ -320,7 +333,7 @@ class Toolbox(SpaceTools, SkillTools, PeopleTools, WorkTools):
                                  "A new session has no conversation: use from_session to start it from another session's files (an independent review or grading, a second opinion, an alternative attempt). "
                                  "Omit harness normally: SnapLab picks Pi for code, features, documents and web apps, and Codex for desktop operation (task_type desktop). Set task_type to describe the work; name a harness only when you want a specific one. "
                                  "A session can operate a browser and desktop apps with screenshots, mouse and keyboard; ask for screenshot attachments when the result is visual. "
-                                 "Logins and passwords given in the task may be entered; a payment stops the work and is reported. "
+                                 "Logins and passwords given in the task may be entered (saved logins: fill_login); a payment stops the work and is reported. "
                                  "Use harness 'bot' for research and notes written as text files in the project, without running code. Say it started only after you have its session_id. "
                                  "The chat receives a result card; to look in on it before that, set schedule_wakeup and use get_session. Configured approvals apply.",
                 "send_to_session": "Continue a session that is not running; it keeps its files and its own task history. Use it to finish or fix that session's work, also on your own when its result card shows the outcome is not complete yet. "
@@ -361,6 +374,7 @@ class Toolbox(SpaceTools, SkillTools, PeopleTools, WorkTools):
         chip = {"id": call_id, "name": name, "label": self.nice_label(name, args or {}), "status": "running", "detail": ""}
         self.on_chip(chip)
         allowed = {t["function"]["name"] for t in self.schemas()}
+        from .outbound import OutboundBlocked, check_tool
         try:
             if self.cancel():
                 res = ToolResult("This conversation was stopped. Do not take further actions.", stop=True,
@@ -371,12 +385,19 @@ class Toolbox(SpaceTools, SkillTools, PeopleTools, WorkTools):
             elif name not in allowed:
                 res = ToolResult(f"Error: there is no tool named {name!r} here.")
                 chip["status"] = "error"
-            elif hasattr(self, "t_" + name):
-                res = getattr(self, "t_" + name)(**args)
-            elif name in auto_tools.NAMES:
-                res = auto_tools.run(self, name, args)
             else:
-                res = self.run_plugin(name, args)
+                check_tool(self, name, args)       # 1.3: the outbound check (outbound.py); raises when a send is stopped
+                if hasattr(self, "t_" + name):
+                    res = getattr(self, "t_" + name)(**args)
+                elif name in auto_tools.NAMES:
+                    res = auto_tools.run(self, name, args)
+                else:
+                    res = self.run_plugin(name, args)
+        except OutboundBlocked as e:
+            # The arguments held something that looked like a secret: they are not kept in the chip or the archive.
+            res = ToolResult(f"Error: {e}")
+            chip.update(status="error", label="")
+            args = {"(not kept)": "the outbound check stopped this call", "check": e.decision.get("id")}
         except TypeError as e:
             res = ToolResult(f"Error: wrong arguments for {name}: {e}")
             chip["status"] = "error"
@@ -521,6 +542,25 @@ class Toolbox(SpaceTools, SkillTools, PeopleTools, WorkTools):
         if not out["results"]:
             lines.append("(no results)")
         return ToolResult(wrap_untrusted("\n".join(lines)), chip={"detail": f"{len(out['results'])} results"})
+
+    def t_fill_login(self, session_id: str = "", site: str = "", submit: bool = False, what: str = "auto") -> ToolResult:
+        from .logins import fill_message
+        logins = self.app.logins
+        if not str(site or "").strip():
+            rows = logins.list()
+            if not rows:
+                return ToolResult("No logins are saved. The user can add them in Settings > Logins.", chip={"detail": "0"})
+            lines = [f"- {r['site']}: {', '.join(r['patterns'])}" + (f" (as {r['username']})" if r["username"] else "")
+                     + (" + authenticator" if r["has_totp"] else "") for r in rows]
+            return ToolResult("Saved logins (fill_login with session_id and site fills one):\n" + "\n".join(lines),
+                              chip={"detail": str(len(rows))})
+        s = self.app.store.session(str(session_id or ""))
+        if not s:
+            raise LookupError(f"no session {session_id!r}; use list_sessions (a Codex or Pi session has a browser)")
+        self.check_project(s["project"])
+        result = logins.fill(s["id"], site, by={"kind": "bot", "id": self.bot.get("id"), "name": self.bot.get("name")},
+                             submit=submit is True, what=str(what or "auto"))
+        return ToolResult(fill_message(result), chip={"detail": result["site"], "ref": f"#/browser/{s['id']}"})
 
     def t_read_page(self, url: str) -> ToolResult:
         self.app.guard.reject_web_args({"url": url})
@@ -1305,7 +1345,7 @@ def label_for(name: str, args: dict) -> str:
     if name == "update_dashboard":
         ws = args.get("widgets") if isinstance(args.get("widgets"), list) else []
         return shorten(", ".join(str(w.get("title") or w.get("id") or "") for w in ws if isinstance(w, dict)), 80)
-    for key in ("query", "url", "title", "name", "project", "session_id", "path", "question", "text", "person", "item"):
+    for key in ("query", "url", "title", "name", "project", "site", "session_id", "path", "question", "text", "person", "item"):
         v = args.get(key)
         if isinstance(v, str) and v.strip():
             # Cut at the end with "…", never in the middle: the label also reaches the model in a [SnapLab record]

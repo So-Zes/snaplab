@@ -87,7 +87,8 @@ class ChatTest(unittest.TestCase):
         self.assertEqual(last["tools"][0]["status"], "ok")
 
     def test_search_query_is_privacy_filtered(self):
-        app, llm, _ = make_app(script({"tool_calls": [{"name": "web_search", "arguments": {"query": "files of Kazuko on box-abc.tailq.ts.net"}}]}))
+        # Since 1.3 the account name is the user's own name in text and may go out; inside a path it is still hidden.
+        app, llm, _ = make_app(script({"tool_calls": [{"name": "web_search", "arguments": {"query": "files in C:\\Users\\Kazuko\\docs on box-abc.tailq.ts.net"}}]}))
         app.learn_private_terms("box-abc.tailq.ts.net")
         app.redactor.username = "Kazuko"
         app.redactor._build()

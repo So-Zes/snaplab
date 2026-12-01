@@ -95,7 +95,9 @@ class App:
         self.bus = Bus()
         self.slots = Slots(cfg["slots"]["dir"], cfg["slots"]["count"], cfg["slots"].get("session_max"),
                            cfg["slots"].get("background_max") or 1)
-        self.redactor = Redactor(extra_terms=list(cfg.get("private_terms") or []), guard=self.guard)
+        # The account name is the user's own name in text (hidden only inside paths): outbound policy, 2026-12-01.
+        self.redactor = Redactor(extra_terms=list(cfg.get("private_terms") or []), guard=self.guard,
+                                 account_name_public=True)
         self.store.on_people = self._learn_public_names      # settings.json or bots.json was written
         self.usage = Usage(on_record=self._on_usage)
         from .qwen_log import QwenLog
@@ -122,6 +124,11 @@ class App:
         self.phone = Phone(self)
         from .browser_live import LiveBrowsers
         self.browsers = LiveBrowsers(self)
+        # Saved logins (their secrets join the exit guard) and the outbound check (1.3, owner's decision 2026-12-01)
+        from .logins import Logins
+        from .outbound import OutboundPolicy
+        self.logins = Logins(self)
+        self.outbound = OutboundPolicy(self)
         self.translator = None
         self.health: dict = {"model_ok": None, "model_error": None}
         self._status_stop = threading.Event()

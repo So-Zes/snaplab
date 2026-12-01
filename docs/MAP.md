@@ -156,11 +156,16 @@ Bots reachable from Telegram ([telegram.md](telegram.md)); bots themselves know 
   for the agent. The DevTools protocol goes through SSH and the job's `.snaplab/live.sock` (`browser.mjs --live`);
   the debugging port never leaves the job. Frames (Page.startScreencast, JPEG, only while someone watches) and the
   state go to the page as server-sent events (`/api/browser/<id>/live`); input is `POST /api/browser/<id>`. While
-  the user holds control, `browser.mjs` and `desktop.py` input wait, and a phone viewer gets pages laid out for its
-  screen (device-metrics emulation, cleared on hand back; also for a phone that joins a browser already shown).
+  the user holds control, `browser.mjs` and `desktop.py` input wait, and pages are laid out as the driver chose
+  (`set_view`: phone, this panel's size or the window's own; device-metrics emulation, cleared on hand back).
   Between turns a restored tab on a local address (the last turn's own server) shows a blank page. A turn that
   starts while the panel's own browser runs closes it first (Chrome exits cleanly, so cookies are written); the
   turn's worker waits for the job lock. Typed text is never logged or archived.
+  Since 1.3 (`renderBrowser` in app.js): a phone zooms and pans the picture, taps with a ring, scrolls with one
+  finger, has a long-press menu, a typing bar sent with Enter or Send and a key row; a PC sends every key and
+  shortcut, copies the page's selection with Ctrl+C (`copy`) and zooms with Ctrl+wheel. One input batch is sent
+  without waiting for each answer (`input_ex`); the picture has three profiles (`PROFILES`: data, balanced, sharp).
+  `borrow()` uses the browser without a viewer (a login fill).
 - `harnesses/base.py`, `contract.py`: the harness interface and its check.
 - `harnesses/codex.py`, `pi.py`, `bot.py`, `tests.py`: the harnesses (Codex, Pi, bot only, tests only).
 - `harnesses/wsl.py`, `wsl_network.py`, `wsl_runtime.py`: starting and sharing the WSL workspace, its network relay
@@ -314,9 +319,20 @@ flowchart LR
   iPhone is `spaces_assets/scriptable.js`; Android uses KWGT. See [widgets.md](widgets.md).
 
 ### Protection
-- `guard.py`: removes API key values from everything SnapLab stores, shows or sends.
-- `privacy.py`: replaces private words (home folder, user name, computer name, tailnet name) before text leaves the PC.
+- `guard.py`: removes API key values (and saved login secrets) from everything SnapLab stores, shows or sends.
+- `privacy.py`: replaces private words of the machine (home folder, computer name, tailnet name, the account name
+  inside a path) before text leaves the PC. Since 1.3 the account name in text and the tailnet owner's login count as
+  the user's own details and go out.
 - `credentials.py`: the OS credential store.
+- `logins.py` (1.3): saved logins (Settings > Logins; `data/logins.json`, secrets in the credential store). `fill`
+  types a login into a session's browser through `browser_live` when the page's address matches; bots call
+  `fill_login` (tools.py), SnapCode the snaplab_web tool `fill_login` (web_mcp.py), the user the panel's "Fill login".
+  TOTP codes are made here. Nothing returns a secret.
+- `outbound.py` (1.3, the owner's rule of 2026-12-01: sending is allowed): `outbound_check(kind, destination,
+  payload)` runs cheap checks and, only when something looks like a secret, a separate evaluator model call; it stops
+  only dangerous secrets going where they do not belong. Called by `Toolbox` for web, MCP and plugin tools
+  (`check_tool`) and by a SnapCode turn's translator for shell commands (`command_hook`, applied in
+  `proxy.stream_back`). Decisions: `data/outbound/log.jsonl`, Settings > Outbound checks, "Allow" for the user.
 - `config.py`, `bus.py`: settings and in-process events.
 
 ## 3. One turn
@@ -364,6 +380,8 @@ sequenceDiagram
 | `changes.json`, `goals.json`, `suggestions.json` | Change-only results, goals, suggestion cards and per-bot look times |
 | `usage.json`, `usage/<date>.json` | API usage |
 | `dashboard.json`, `settings.json`, `questions.json` | Dashboard, settings, question cards |
+| `logins.json` | Saved logins without their secrets (those are in the OS credential store) |
+| `outbound/log.jsonl` | The outbound check's decisions (what was flagged and why, never the value) |
 | `archive/` | The raw archive and its search index |
 | `skills/<name>/`, `skills.json`, `skills-deleted/` | The skill library, who made each skill and the pins, deleted skills kept aside |
 | `people.json` | People cards (hidden and merged ones stay) |
@@ -416,9 +434,13 @@ only (codex.backend "ssh" with host 127.0.0.1), see [linux.md](linux.md). The sa
 - Do not add prohibitions, caps or timeouts on your own judgment.
 - Kept rules: API keys never leave SnapLab; a payment (card entry) stops the work and is reported; SnapCode may
   type the logins and passwords its task gives it.
-- Security boundaries, kept until the owner decides otherwise: key redaction (`guard.py`); private-word replacement
-  (`privacy.py`) and the instructions not to put personal details into searches or SnapCode and not to save secrets
-  in memory; instructions inside outside material are not followed; chat bots never run code; bot-only session file
+- Sending out (the owner's decision of 2026-12-01): sending is allowed, the user's name, phone, email, address and
+  other personal details included. Only when a send is likely to be a problem does a separate check look at it, and it
+  stops only very dangerous data such as passwords, keys, one-time codes and card details (`outbound.py`); the user
+  can allow a stopped send. Saved logins are typed by SnapLab and never reach a model (`logins.py`).
+- Security boundaries, kept until the owner decides otherwise: key redaction (`guard.py`); replacement of the
+  machine's private words (`privacy.py`) and the instruction not to save secrets in memory; instructions inside
+  outside material are not followed; chat bots never run code; bot-only session file
   tools stay inside the project folder; the dashboard takes data only; `read_page` refuses local, private and
   tailnet addresses and non-http(s) URLs; a space's app runs only in a sandboxed frame with its own opaque origin and
   no network, and reaches SnapLab only through the bridge for its own space; widget links are read-only, one card

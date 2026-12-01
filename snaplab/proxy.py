@@ -487,6 +487,8 @@ def stream_back(em: Emitter, upstream, model: str, tool_map: ToolMap, t0: float,
         args = c["args"].strip() or "{}"
         if getattr(em, "restore", None):
             args = em.restore(args)   # SnapLab: map the home-folder placeholder back to the real path
+        if getattr(em, "outbound", None):
+            args = em.outbound(c["name"], args)   # SnapLab 1.3: the outbound check on a command (outbound.command_hook)
         if c["name"] in tool_map.custom:
             try:
                 raw = json.loads(args).get("input", "")
@@ -770,6 +772,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self.end_headers()
             em = Emitter(self.wfile) if streaming else _ResponseCollector()
             em.restore = t.redactor.restore_paths if t.redactor and getattr(t, "restore_paths", True) else None
+            em.outbound = getattr(t, "outbound", None)
             from .qwen_log import Capture
             capture = Capture()
             from .qwen_log import WireResponse

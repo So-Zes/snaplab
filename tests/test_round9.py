@@ -174,8 +174,9 @@ class Round9Test(unittest.TestCase):
         init = self.rpc("initialize", {"protocolVersion": "2025-03-26"})["result"]
         self.assertEqual(init["protocolVersion"], "2025-03-26")
         self.assertIn("untrusted", init["instructions"])
-        self.assertEqual({x["name"] for x in self.rpc("tools/list")["result"]["tools"]}, {"web_search", "read_page"})
-        denied = {t["function"]["name"] for t in CHAT_TOOLS} - {"web_search", "read_page", "generate_image"}
+        # 1.3: fill_login (saved logins typed by SnapLab, never shown to the agent) joins the two web tools
+        self.assertEqual({x["name"] for x in self.rpc("tools/list")["result"]["tools"]}, {"web_search", "read_page", "fill_login"})
+        denied = {t["function"]["name"] for t in CHAT_TOOLS} - {"web_search", "read_page", "generate_image", "fill_login"}
         denied.update({"write_file", "shell", "exec_command", "mcp__snaplab_web__web_search"})
         with patch("snaplab.web_mcp.Toolbox") as toolbox:
             for name in sorted(denied):
