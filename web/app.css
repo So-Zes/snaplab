@@ -968,6 +968,9 @@ b.plus { color: var(--good); font-weight: 750; } b.minus { color: var(--bad); fo
   font: inherit; font-size: 14px; font-weight: 600; text-align: left; cursor: pointer; box-shadow: var(--shadow-1); }
 .health-band.show { display: flex; }
 body.offline .health-band { display: none; }
+/* The band sits over the top of the page: while it shows, the page starts below it, so it hides nothing (2026-12-01:
+   it covered the first card, the settings jump row and, on a PC, the first tab of the rail). */
+#app:has(> .health-band.show) > .content { padding-top: calc(var(--top-h) + var(--safe-t) + 58px); }
 .health-band .hb-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .health-band .ic { width: 16px; height: 16px; flex: none; }
 .health-rows { display: flex; flex-direction: column; gap: 10px; }
@@ -1629,6 +1632,7 @@ button.ubar:focus-visible { outline: 2px solid var(--chart); outline-offset: 1px
   #app:has(> .tabbar:not(.rail-only)) > .content { padding-bottom: 32px; }
   .tabbar.rail-only { display: grid; }
   #app:has(> .tabbar) > .composer { left: var(--rail-w); }
+  #app:has(> .tabbar) > .health-band { left: calc(var(--rail-w) + 16px); }
   #app:has(> .tabbar) .fab { bottom: 24px; right: 28px; }
   #app:has(> .tabbar) .page { max-width: 760px; }
   .screen-chats .content, .screen-projects .content, .screen-bots .content { padding-bottom: 110px; }

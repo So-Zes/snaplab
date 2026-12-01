@@ -2,6 +2,15 @@
 
 Newest first. Each entry: the date, what changed, and why.
 
+## 2026-12-01 Version 1.2.2: the warning band no longer hides the page
+
+Why: found while the 1.2.1 fixes were checked on a copy of the owner's own SnapLab. When something needs attention (for
+example, the model has no API key), a band shows under the top bar. It lay over the top of the page, so it hid the
+first card on Home, the jump row in Settings and, on a PC, the first tab of the left rail ("Chats").
+
+- While the band shows, the page starts below it (`#app:has(> .health-band.show) > .content`).
+- On a PC with the left rail, the band starts to the right of the rail.
+
 ## 2026-12-01 Version 1.2.1: third review fixes
 
 Why: a third round of reviews, each in a fresh session without earlier context — a hands-on user review (Gemini 4
