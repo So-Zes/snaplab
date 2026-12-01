@@ -367,7 +367,23 @@ In `config.json` the same servers can be written by hand, and Streamable HTTP se
   for, especially when two entries point at the same kind of server (for example two accounts on one service).
 - `bearer_env` names an environment variable whose value is sent as `Authorization: Bearer ...`.
 - The tool list is cached in `data/mcp_tools.json`: if the server is down when SnapLab starts, bots keep the
-  tools and a call returns an error they can explain. **Check** in Settings lists the tools again.
+  tools and a call returns an error they can explain. **Check** in Settings lists the tools again. A server that is
+  removed leaves the cache too (`mcp_client.forget_cached`).
+- Bots can add, change, reload and remove servers themselves with the `mcp_server` tool (for example one SnapCode
+  built in a project folder); such a server shows "Added by <bot>" in Settings. See [connectors.md](connectors.md).
+
+### Connectors (OAuth sign-in, mail and calendar)
+
+**Settings > Connectors** connects remote MCP servers that need an OAuth sign-in (one click where the service allows
+self-registration), mail accounts (IMAP and SMTP) and calendars (CalDAV, iCal addresses); see
+[connectors.md](connectors.md). For developers:
+
+- A service joins the catalog with one entry in `snaplab/connector_catalog.py` (`id`, `name`, `category`, `url`,
+  `auth`: `dynamic`, `client` or `metadata`, `about`, `docs`); note what you checked and where.
+- A connected service is an MCP server like any other: `connectors.mcp_entries` hands it to `mcp_admin.merged`
+  with an `auth_provider` (`mcp_oauth.Bearer`) that `MCPClient` asks for its Authorization header.
+- New mail: `mail_events.subscribe(fn)` or an `app.triggers` object with `emit(kind, payload)` receives
+  `("mail.new", payload)` for each arriving message (connectors.md, "the new email hook").
 
 ---
 

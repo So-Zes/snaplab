@@ -19,6 +19,7 @@ import importlib
 from pathlib import Path
 import json
 
+from . import connectors
 from . import mcp_client
 from . import prompts
 from . import people as people_mod
@@ -249,7 +250,8 @@ class ContextBuilder:
             "rules": prompts.house_rules(lang, self.app.cfg) + ("\n" + prompts.ROOM_RULES if room.get("kind") == "group" else ""),
             "tools": "\n\n".join(x for x in (prompts.tools_hint(lang, self.app.cfg),
                                               mcp_client.prompt_block(chat_mcp),
-                                              mcp_client.chat_note(getattr(self.app, "plugin_tools", None) or {})) if x),
+                                              mcp_client.chat_note(getattr(self.app, "plugin_tools", None) or {}),
+                                              connectors.prompt_block(self.app)) if x),
             "skills": skills_mod.context_block(self.app, bot, int(cfg["skills_tokens"])),
             "room": prompts.room_block(lang=lang, call_user=bot.get("call_user") or settings.get("user_name", ""),
                                        bot=bot, room=room, members=members, model=model),

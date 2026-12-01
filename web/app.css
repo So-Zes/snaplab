@@ -1951,3 +1951,31 @@ h2.goal-title { font-size: 22px; line-height: 1.25; }
 .teamwork-link { color: var(--ink); border-radius: 12px; }
 .teamwork-link > span { flex: 1; font-weight: 650; }
 .teamwork-link + .teamwork-link::before { left: 14px; }
+/* Connectors (Settings > Connectors and the Connect card in chats; app.js connectorsCard, connectorsMsgCard). */
+.connectors-h { margin: 14px 0 6px; font-size: 15px; }
+.connectors-list { display: grid; gap: 10px; }
+.connectors-row { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 8px 10px; align-items: start; padding: 12px;
+  border: 1px solid var(--line-2); border-radius: 14px; background: var(--surface); }
+.connectors-row > .ic { width: 22px; height: 22px; margin-top: 1px; }
+.connectors-row.off { opacity: .6; }
+.connectors-row.warn { border-color: var(--warn); background: var(--warn-soft); }
+.connectors-main { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+.connectors-main .tag { justify-self: start; width: fit-content; }
+.connectors-row .tag.good { background: var(--good-soft); color: var(--good); }
+.connectors-row .tag.bad { background: var(--bad-soft); color: var(--bad); }
+.connectors-actions { grid-column: 2; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; }
+.connectors-row > .btn, .connectors-row > .tag { grid-column: 2; justify-self: end; }
+.connectors-group { border: 1px solid var(--line-2); border-radius: 14px; padding: 8px 12px; background: var(--surface); }
+.connectors-group > summary { display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600; min-height: 32px; }
+.connectors-group > summary .ic { width: 20px; height: 20px; }
+.connectors-group[open] > summary { margin-bottom: 8px; }
+.connectors-group .connectors-row { border: 0; padding: 8px 0; border-top: 1px solid var(--line-2); border-radius: 0; background: none; }
+.connectors-fields { display: grid; gap: 10px; margin: 12px 0; }
+.connectors-advanced { display: grid; gap: 10px; }
+.connectors-advanced > summary { cursor: pointer; color: var(--ink-2); font-size: 14px; }
+.connectors-redirects { display: grid; gap: 4px; margin: 10px 0; }
+.connectors-redirects code { font-size: 13px; overflow-wrap: anywhere; user-select: all; }
+.connectors-open { margin: 10px 0; }
+.connectors-add { justify-content: flex-start; flex-wrap: wrap; }
+.connectors-card .qcard-q, .connectors-url { overflow-wrap: anywhere; }
+.connectors-url { display: block; margin: 6px 0; font-size: 13px; color: var(--ink-2); }

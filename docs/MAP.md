@@ -72,6 +72,21 @@ flowchart LR
 - `mcp_admin.py`: MCP servers added in Settings (`data/mcp_servers.json`, secrets in the OS credential store);
   each is tested before it is saved, and `app.reload_mcp(only=name)` applies a change without a restart, restarting
   only that server.
+- Connectors (Settings > Connectors, [connectors.md](connectors.md)):
+  - `connectors.py`: connected services, mail and calendar accounts (`data/connectors.json`, secrets only in the
+    credential store), the sign-in flow (`start` -> the service's page -> `GET /connectors/callback` -> `finish`; on
+    the PC the redirect address is `http://127.0.0.1:<port>`, from a phone the tailnet's https address; a pasted
+    address finishes it too), the Connect card in a chat and the wake-up with "connected", ready-made tasks, and
+    `POST /api/connectors`. Connected services join the MCP servers through `mcp_admin.merged` (`mcp_entries`).
+  - `mcp_oauth.py`: OAuth 2.1 for remote MCP servers (protected resource and authorization server discovery,
+    client ID metadata documents or Dynamic Client Registration, PKCE, `resource`, `iss`); tokens split over
+    credential store entries; `Bearer` gives `mcp_client.MCPClient` its header, refreshes, and marks "needs
+    sign-in".
+  - `connector_catalog.py`: the services with a Connect button (checked 2026-12-01).
+  - `connector_tools.py`: bot tools `request_connection`, `mcp_server` (bots register servers they built, from a
+    project folder, without a card), `call_mcp_tool`, and the mail and calendar tools while an account exists.
+  - `mail_client.py` (IMAP and SMTP with an app password), `caldav_client.py` (CalDAV and private iCal addresses),
+    `mail_events.py` (the "new email" hook: `subscribe(fn)` or `app.triggers.emit("mail.new", payload)`).
 
 ### Telegram channel
 Bots reachable from Telegram ([telegram.md](telegram.md)); bots themselves know nothing of it.
@@ -352,6 +367,8 @@ sequenceDiagram
 | `skills/<name>/`, `skills.json`, `skills-deleted/` | The skill library, who made each skill and the pins, deleted skills kept aside |
 | `people.json` | People cards (hidden and merged ones stay) |
 | `handoffs.jsonl` | Every handoff of a work item (who, what, to whom, when, the note) |
+| `connectors.json` | Connected services, mail and calendar accounts, client registrations (no secrets) |
+| `mcp_servers.json`, `mcp_tools.json` | MCP servers added in Settings or by bots, and the cached tool lists |
 | `attachments/<id>/` | Files bots delivered and files the user sent |
 | `telegram.json`, `telegram_out.json` | The Telegram channel: switch, bot name, update offset, linked people, chats; what was sent (the token is in the OS credential store) |
 | `spaces/<id>/` | A space: `space.json`, `versions/<n>.json`, `data.json`, `data-history/<rev>.json` (deleted ones in `spaces/.deleted/`) |
@@ -363,6 +380,7 @@ sequenceDiagram
 - `codex.backend`: `wsl` (the SnapCode workspace on this PC), `local` (Codex in the Windows sandbox, no desktop)
   or `ssh` (an advanced option: a Linux machine you prepare yourself).
 - `mcp_servers`: external MCP servers; `label` and `about` are what bots are told.
+- `connectors`: `redirect_base`, `client_metadata_url`, `mail_poll_minutes`, `mail_watch` ([connectors.md](connectors.md)).
 - `approvals`: which bot actions wait for the user's OK on a card (none by default).
 - `triggers` (`check_s`, `github_api`) and `suggestions` (`check_s`, `quiet_minutes`, `min_messages`):
   the dial itself is a setting (Settings, `suggest_dial`; per bot `suggest_dial` on the bot).
@@ -405,3 +423,6 @@ the same account in a Lima VM, see [mac.md](mac.md).
   to it; HTML is download-only; device pairing and the tailnet-owner check; git never climbs out of a project; the
   Claude Code and Codex CLI built-in tools stay off; SnapCode's screen and file scope; the worker's memory limits;
   the Codex and Pi feature switches.
+- Connections (since workstream C): bots may register and start MCP servers on this PC themselves (`mcp_server`),
+  which runs code as the user, as the owner decided; service sign-ins and passwords stay in the credential store and
+  the exit guard; mail and calendar text is untrusted material.

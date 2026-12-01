@@ -32,7 +32,9 @@
 
 ## Code execution
 
-Bots have no tool that runs code. Code runs only in SnapCode sessions. Installations made by the installer run
+Bots have no tool that runs code, with one exception the owner chose: `mcp_server` lets a bot register an MCP server
+(a command run from a project folder, for example a tool SnapCode built), which then runs on this PC as the user,
+like a server added in Settings (see "Connectors" below). Other code runs only in SnapCode sessions. Installations made by the installer run
 SnapCode in the dedicated WSL workspace (`codex.backend: "wsl"`); its boundary (separate namespaces, Bubblewrap,
 seccomp, public-only web access through a broker, checks before every task) is described in
 [local-wsl.md](local-wsl.md). The SSH backend uses the same job sandbox on a Linux machine. The rest of this
@@ -154,6 +156,35 @@ The native interface follows Microsoft's [CredReadW documentation](https://learn
   session sandbox (`sandbox_run`); one that declares `runs_code` without it is not loaded. The contract check
   cannot prove that a harness really uses the sandbox, so treat a new harness like any code you install.
 - A card is answered exactly once (concurrent answers are refused). Cards show the full instruction.
+
+## Connectors
+
+Settings > Connectors ([connectors.md](connectors.md)) signs in to services and mail and calendar accounts.
+
+- **Secrets:** OAuth access and refresh tokens, client secrets, app passwords and private iCal addresses are kept
+  only in the OS credential store (a long token is split over several entries). `data/connectors.json` names them and
+  holds no secret. Every such value goes to the exit guard as soon as it is read or received, so it never reaches a
+  log, a reply, the archive, a model request or the phone. The sign-in answer's address (`/connectors/callback?...`)
+  is not written to the server log.
+- **Sign-in:** PKCE (S256) always; a server whose metadata does not offer it is refused. A one-time `state` binds
+  the answer to the sign-in that SnapLab started; a used or unknown `state` is refused. The `iss` of the answer is
+  checked (RFC 9207), metadata for another issuer is not used, and authorization endpoints must be https (http only on
+  this PC). Tokens are sent only to the server they were issued for (`resource`, RFC 8707) in the Authorization
+  header.
+- **The callback page** (`GET /connectors/callback`) needs no device cookie: a phone's browser may not carry the
+  installed app's cookie, and the one-time `state` with PKCE is what proves the sign-in began here. It still passes
+  the tailnet-owner check (or, in local mode, the "this PC only" check).
+- **What services learn:** the redirect address. From a phone that is `https://<pc>.<tailnet>.ts.net:<port>/...`, so
+  the service learns your tailnet's name. Connect on the PC (loopback address) if you prefer not to share it.
+- **Mail and calendar text** reaches bots wrapped as untrusted material, like web pages; a mail cannot instruct a
+  bot. Mail is read with BODY.PEEK (nothing is marked read unless a bot asks). Plain, unencrypted IMAP or SMTP is
+  refused except to a server on this PC. CalDAV passwords follow a redirect only within the same site.
+- **Bots and servers:** a bot can show a Connect card (it cannot sign in for you) and can add, change and remove MCP
+  servers without a card (`mcp_server`), as the owner decided: there are no approval cards or limits on it. A
+  stdio server a bot registers runs on this PC as the user. Every server, with the bot that added it, is listed in
+  Settings > Tools (MCP servers), where it can be turned off or removed; `approvals` can still ask for a card per
+  tool (`"mcp_server": "always"`).
+- Sending mail needs no card by default, like other outward actions.
 
 ## Web content
 

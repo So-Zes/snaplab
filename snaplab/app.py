@@ -129,6 +129,8 @@ class App:
         from . import plugins as plugmod
         from .tools import builtin_tool_names
         self.plugin_tools = plugmod.load(cfg, builtin_tool_names(), log=self.log)
+        from . import connector_tools          # Settings > Connectors: request_connection, mcp_server, mail, calendar
+        connector_tools.install(self)
         self.mcp_clients: dict = {}
         self.mcp_errors: dict = {}
         self._mcp_lock = threading.Lock()
@@ -269,6 +271,7 @@ class App:
     def redact_log(self, text: str) -> str:
         import re
         text = re.sub(r"/pair/[A-Za-z0-9_-]+", "/pair/***", text)
+        text = re.sub(r"(/connectors/callback)\?\S*", r"\1?***", text)     # a sign-in code and its state
         return self.guard.clean(text)
 
     def _on_usage(self, **kw) -> None:

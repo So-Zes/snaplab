@@ -99,6 +99,10 @@ tailnet, on a paired device, gets in.
   live status, which its screen also shows as **Now**.
 - **External tools (MCP).** Add MCP servers in `config.json` (`mcp_servers`); their tools appear for bots and for
   SnapCode. See [docs/extending.md](docs/extending.md).
+- **Connectors.** Connect Notion, Linear, Atlassian, Sentry and more with one sign-in (Gmail, Google Calendar and
+  GitHub after you create a sign-in app with them once), and your mail and calendar with an app password; bots ask
+  for a service with a Connect card when they need one, and can register tools SnapCode built for them. See
+  [docs/connectors.md](docs/connectors.md).
 - **Files and photos.** Send photos, PDFs and documents from the chat; bots read them, and SnapCode can work on them.
 - **Home and dashboard.** Decisions waiting for you, running work, scheduled tasks, API usage, and widgets your bots
   keep up to date.
@@ -133,7 +137,8 @@ python snaplab.py check-secrets   # confirm the API key value is not inside any 
 ## Settings
 
 Tools: **Settings > Tools (MCP servers)** adds MCP servers (paste the JSON from a server's README, or a command
-or URL); bots and SnapCode (Pi and Codex) get their tools at once.
+or URL); bots and SnapCode (Pi and Codex) get their tools at once. **Settings > Connectors** signs in to services
+and adds mail and calendar accounts ([docs/connectors.md](docs/connectors.md)).
 
 Most people never need `config.json`. It is ignored by git and holds machine-specific values; everything has a
 default ([config.example.json](config.example.json) shows the common keys). Model providers, MCP servers,
