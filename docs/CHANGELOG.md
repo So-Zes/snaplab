@@ -2,7 +2,7 @@
 
 Newest first. Each entry: the date, what changed, and why.
 
-## 2026-12-02 Version 1.2.1: third review fixes
+## 2026-12-01 Version 1.2.1: third review fixes
 
 Why: a third round of reviews, each in a fresh session without earlier context — a hands-on user review (Gemini 4
 Neon) that ran SnapLab and real SnapCode work with an OpenAI gpt-6.1-terra model standing in for Snapscribe 1, and a
