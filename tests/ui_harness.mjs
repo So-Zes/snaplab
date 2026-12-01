@@ -45,7 +45,8 @@ class Element {
   toDataURL(mime) { assert.equal(mime, "image/png"); assert.equal(this.attrs.width, "256"); assert.equal(this.attrs.height, "256"); return "data:image/png;base64,PIXELS_ONLY"; }
 }
 
-export function makeUI() {
+// expose: more names from inside app.js for one test file (they join ui), without growing the shared list below.
+export function makeUI(expose = []) {
 const document = new Element("document");
 document.documentElement = document.appendChild(new Element("html"));
 document.body = document.documentElement.appendChild(new Element("body"));
@@ -67,7 +68,7 @@ const context = vm.createContext({
 });
 let source = fs.readFileSync(new URL("../web/app.js", import.meta.url), "utf8");
 assert.ok(source.includes("  start();\n})();"));
-source = source.replace("  start();\n})();", `
+source = source.replace("  start();\n})();", `  globalThis.uiExtra = () => ({ ${expose.join(", ")} });
   globalThis.ui = { S, api, avatar, avatarPicker, cropAvatar, applyTheme, recommendedFace,
     sheet, activeSheets, membersSheet, renderChats, parseRoute, TABS, homeAgenda, needsCount, pinButton, profileSheet, onEvent,
     projectPicker, pickProjectSheet, messageEl, questionCard, needsSheet, longPress, botMenu, archiveBot, restoreBot, freshCard, memoryCard, searchCard, watchCard,
@@ -81,5 +82,6 @@ source = source.replace("  start();\n})();", `
   };
 })();`);
 vm.runInContext(source, context);
+Object.assign(context.ui, context.uiExtra());
 return { context, ui: context.ui, document, requests, timers, sources };
 }

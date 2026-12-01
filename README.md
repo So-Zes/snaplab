@@ -89,6 +89,9 @@ tailnet, on a paired device, gets in.
 - **Home and dashboard.** Decisions waiting for you, running work, scheduled tasks, API usage, and widgets your bots
   keep up to date.
 - **Notifications.** Web Push to the installed app when a bot needs you or work finishes.
+- **Telegram.** Talk to your bots from Telegram, alone or in a group: replies, files, and question cards with
+  buttons. SnapLab fetches the messages from the PC, so nothing is opened to the internet, and only Telegram
+  accounts you link get in. Settings > Telegram; see [docs/telegram.md](docs/telegram.md).
 - **Protection.** API keys never leave SnapLab's process (SnapCode talks to a local translator with a per-turn
   token), private words such as your home folder and user name are replaced before anything is sent out, and web
   material is treated as untrusted. See [docs/security.md](docs/security.md).

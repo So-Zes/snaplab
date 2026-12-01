@@ -121,6 +121,7 @@ class Push:
         self.last_results: list[dict] = []
         self._sent_keys: dict[str, float] = {}
         self.revoked = None                         # device id -> True when revoked (set by the app)
+        self.also: list = []                        # other channels: fn(kind, title, body, url) (telegram.py)
 
     # ---------------------------------------------------------------- keys
 
@@ -202,6 +203,11 @@ class Push:
             if dedupe in self._sent_keys:
                 return
             self._sent_keys[dedupe] = now
+        for hook in list(self.also):                # each channel has its own switch (Telegram: Settings > Telegram)
+            try:
+                hook(kind, title, body, url)
+            except Exception:  # noqa: BLE001 - another channel must never stop a notification
+                pass
         if not force:
             settings = self.store.settings()
             if not settings.get("notify", {}).get(kind, False):

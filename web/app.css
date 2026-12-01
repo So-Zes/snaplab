@@ -1676,3 +1676,12 @@ button.ubar:focus-visible { outline: 2px solid var(--chart); outline-offset: 1px
 .card-h .tag { margin-left: auto; }
 .limited-note { display: flex; align-items: center; gap: 6px; margin: 2px 0 0; color: var(--warn); }
 .limited-note .ic { width: 16px; height: 16px; }
+
+/* Telegram (snaplab/telegram.py): a small mark on messages written in Telegram, and Settings > Telegram. */
+.telegram-badge { display: inline-flex; align-items: center; margin-right: 6px; padding: 0 7px; border-radius: 999px;
+  background: var(--surface-2); color: var(--muted); font-size: 12px; vertical-align: middle; }
+.telegram-chat { display: grid; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--line-2); }
+.telegram-chat:last-of-type { border-bottom: 0; }
+.telegram-pair { display: grid; gap: 8px; }
+.telegram-person { gap: 10px; }
+.telegram-replace { display: grid; gap: 8px; margin-top: 8px; }

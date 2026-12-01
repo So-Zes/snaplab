@@ -149,6 +149,8 @@ class App:
         self.tasks = Scheduler(self)
         from .decision_watch import DecisionWatch          # experimental; on by default, switched in Settings
         self.decision_watch = DecisionWatch(self)
+        from .telegram import Telegram                     # Telegram channel; polls once the background work starts
+        self.telegram = Telegram(self)
         from .ledger import StateLedger
         from .facts import MemoryFacts
         self.ledger = StateLedger(self)

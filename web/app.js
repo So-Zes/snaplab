@@ -835,6 +835,7 @@
       case "bot": return renderBot(r.id);
       case "settings": return renderSettings();
       case "phone": return renderPhone();
+      case "telegram": return renderTelegram();
       case "browser": return renderBrowser(r.id);
       default: return renderChats();
     }
@@ -1139,6 +1140,118 @@
       append(card, [h("h3", { class: "card-h" }, icon("check"), t("phone.done")), h("p", { class: "hint" }, t("phone.done.body")),
         h("button", { class: "btn primary wide", type: "button", onclick: () => api("/api/phone", { action: "ack" }).catch(() => {}).then(() => go("#/home")) }, t("phone.finish"))]);
     }
+    return out;
+  }
+
+  // ------------------------------------------------------------------ Telegram (snaplab/telegram.py)
+  // Settings > Telegram: the bot token from @BotFather (sent once, never shown again), linked people, connected
+  // chats and two options. The page asks the PC every few seconds, so a link made in Telegram shows up at once.
+
+  function telegramCard() {
+    return h("div", { class: "card form", id: "set-telegram" }, h("h3", { class: "card-h" }, icon("chat"), t("telegram.title")),
+      h("p", { class: "hint" }, t("telegram.settings.body")),
+      h("a", { class: "btn ghost", href: "#/telegram" }, t("telegram.open"), icon("right")));
+  }
+
+  function telegramBadge(m) {
+    const who = (m.tg && m.tg.name) ? " · " + m.tg.name : "";
+    return h("span", { class: "telegram-badge", title: t("telegram.badge.title") }, t("telegram.badge") + who);
+  }
+
+  function renderTelegram() {
+    const body = h("div", { class: "page telegram-page" });
+    screen({ back: "#/settings", title: t("telegram.title"), tab: "settings" }, body);
+    let last = "";
+    const paint = (tg) => {
+      const key = JSON.stringify(tg);
+      if (key === last || typingIn(body)) return;
+      last = key;
+      body.replaceChildren(...telegramView(tg, (next) => { last = ""; paint(next); }));
+    };
+    const poll = async () => {
+      if (S.route.name !== "telegram") return;
+      try { paint((await api("/api/telegram")).telegram); } catch (e) { /* offline: try again */ }
+      clearTimeout(S.telegramTimer);
+      S.telegramTimer = setTimeout(poll, 3000);
+    };
+    poll();
+  }
+
+  function telegramView(tg, paint) {
+    const run = async (body, done) => {
+      try { const j = await api("/api/telegram", body); if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); paint(j.telegram); if (done) toast(done); return j; }
+      catch (e) { fail(e); return null; }
+    };
+    const st = (tg.status || {}).state || "off";
+    const bot = tg.bot || {};
+    const out = [h("div", { class: "card form" }, h("h3", { class: "card-h" }, icon("shield"), t("telegram.how")), h("p", { class: "hint" }, t("telegram.how.body")))];
+    const tokenForm = () => {
+      const input = h("input", { class: "input mono", type: "password", autocomplete: "off", spellcheck: "false", placeholder: t("telegram.token.ph") });
+      const go_ = h("button", { class: "btn primary", type: "button" }, icon("check"), t("telegram.token.save"));
+      go_.addEventListener("click", async () => {
+        if (!input.value.trim()) { input.focus(); return; }
+        go_.disabled = true;
+        const j = await run({ action: "token", token: input.value.trim() }, t("telegram.token.saved"));
+        if (j) input.value = "";
+        go_.disabled = false;
+      });
+      return [h("ol", { class: "phone-list" },
+        h("li", {}, t("telegram.token.step1"), " ", h("a", { href: "https://t.me/BotFather", target: "_blank", rel: "noopener" }, "@BotFather")),
+        h("li", {}, t("telegram.token.step2")), h("li", {}, t("telegram.token.step3"))),
+        input, h("p", { class: "hint" }, t("telegram.token.note")), h("div", { class: "qcard-actions" }, go_)];
+    };
+    if (!tg.configured) {
+      out.push(h("div", { class: "card form telegram-token" }, h("h3", { class: "card-h" }, icon("chat"), t("telegram.token.title")), tokenForm()));
+      return out;
+    }
+    const tag = st === "ok" ? "good" : ["token", "error", "conflict"].includes(st) ? "bad" : "";
+    const enabled = h("input", { type: "checkbox", checked: !!tg.enabled, onchange: (e) => run({ action: "enable", enabled: e.target.checked }) });
+    const replace = h("div", { class: "telegram-replace hide" }, tokenForm());
+    let replacing = false;
+    out.push(h("div", { class: "card form telegram-bot" }, h("h3", { class: "card-h" }, icon("chat"), t("telegram.bot")),
+      h("div", { class: "kv" }, bot.username ? h("a", { href: "https://t.me/" + bot.username, target: "_blank", rel: "noopener" }, "@" + bot.username) : h("span", {}, bot.name || ""),
+        h("span", { class: "tag " + tag }, t("telegram.state." + st))),
+      st !== "ok" && st !== "off" ? h("p", { class: "hint" }, t("telegram.state." + st + ".note")) : null,
+      h("label", { class: "toggle-row" }, h("span", {}, t("telegram.enabled")), h("span", { class: "switch" }, enabled, h("span", { class: "knob" }))),
+      h("div", { class: "qcard-actions" },
+        h("button", { class: "btn ghost", type: "button", onclick: () => { replacing = !replacing; replace.classList.toggle("hide", !replacing); } }, icon("refresh"), t("telegram.replace")),
+        h("button", { class: "btn ghost", type: "button", onclick: async () => {
+          if (await confirmSheet(t("telegram.remove.title"), t("telegram.remove.body"), t("telegram.remove"))) run({ action: "remove" });
+        } }, icon("trash"), t("telegram.remove"))),
+      replace));
+    const pair = tg.pairing;
+    let pairBox;
+    if (pair) {
+      const qr = h("div", { class: "phone-qr", role: "img", "aria-label": t("telegram.link") });
+      qr.innerHTML = pair.qr || "";
+      pairBox = h("div", { class: "telegram-pair" }, h("p", { class: "hint" }, t("telegram.link.steps")), qr,
+        h("a", { class: "btn primary wide", href: pair.link, target: "_blank", rel: "noopener" }, t("telegram.link.open")),
+        h("p", { class: "hint" }, t("telegram.link.or", { bot: "@" + (bot.username || "") })), h("code", { class: "phone-url" }, "/start " + pair.code),
+        h("p", { class: "hint" }, t("telegram.link.until", { time: clockTime(pair.expires) })));
+    } else {
+      pairBox = h("button", { class: "btn ghost", type: "button", disabled: !tg.enabled, onclick: () => run({ action: "pair" }) }, icon("person-add"), t("telegram.link"));
+    }
+    const people = (tg.links || []).map((p) => h("div", { class: "kv telegram-person" },
+      h("span", {}, p.name + (p.username ? " (@" + p.username + ")" : "")),
+      h("button", { class: "btn ghost small", type: "button", onclick: async () => {
+        if (await confirmSheet(t("telegram.unlink.title", { name: p.name }), t("telegram.unlink.body"), t("telegram.unlink"))) run({ action: "unlink", user: p.id });
+      } }, t("telegram.unlink"))));
+    out.push(h("div", { class: "card form telegram-people" }, h("h3", { class: "card-h" }, icon("users"), t("telegram.people")),
+      h("p", { class: "hint" }, t("telegram.people.note")), people.length ? people : h("p", { class: "hint" }, t("telegram.people.none")), pairBox));
+    const chats = (tg.chats || []).map((c) => {
+      const sel = h("select", { class: "input", "aria-label": t("telegram.chats.room"), onchange: (e) => run({ action: "room", chat: c.id, room: e.target.value }) },
+        (S.rooms || []).map((r) => h("option", { value: r.id, selected: r.id === c.room }, r.name || r.id)));
+      return h("div", { class: "telegram-chat" },
+        h("div", { class: "kv" }, h("b", {}, c.title || c.id), h("span", { class: "tag" }, t("telegram.chats." + (c.kind === "group" ? "group" : "private")))),
+        field(t("telegram.chats.room"), sel),
+        c.kind === "group" ? h("button", { class: "btn ghost small", type: "button", onclick: () => run({ action: "forget", chat: c.id }) }, t("telegram.chats.forget")) : null);
+    });
+    out.push(h("div", { class: "card form telegram-chats" }, h("h3", { class: "card-h" }, icon("layers"), t("telegram.chats")),
+      chats.length ? chats : h("p", { class: "hint" }, t("telegram.chats.none")), h("p", { class: "hint" }, t("telegram.groups.note"))));
+    const option = (k) => [h("label", { class: "toggle-row" }, h("span", {}, t("telegram." + k)), h("span", { class: "switch" },
+      h("input", { type: "checkbox", checked: !!tg[k], onchange: (e) => run({ action: "options", [k]: e.target.checked }) }), h("span", { class: "knob" }))),
+      h("p", { class: "hint" }, t("telegram." + k + ".note"))];
+    out.push(h("div", { class: "card form telegram-options" }, h("h3", { class: "card-h" }, icon("gear"), t("telegram.options")), option("mirror"), option("notify")));
     return out;
   }
 
@@ -1650,7 +1763,7 @@
       return h("div", { class: "msg me", "data-mid": m.id },
         m.answer_to ? h("div", { class: "answer-to" }, icon("help"), h("span", {}, m.answer_to)) : null, myFilesEl(m),
         m.text || !(m.attachments || []).length ? foldable(h("div", { class: "bubble" }, h("div", { class: "bubble-body", html: md(m.text) })), (m.text || "").length > 700) : null,
-        h("div", { class: "meta" }, clockTime(m.ts)));
+        h("div", { class: "meta" }, m.source === "telegram" ? telegramBadge(m) : null, clockTime(m.ts)));
     }
     if (m.role === "system" && m.result && m.session && !m.result_notification) {
       const head = m.title ? t("rc.headline", { title: m.title, project: m.project_name || "" }) : m.text.split("\n")[0];
@@ -3474,6 +3587,7 @@
       h("div", { class: "card form", id: "set-notify" }, h("h3", { class: "card-h" }, icon("bell"), t("settings.notify")), pushState, needOn, toggles, h("p", { class: "hint" }, t("settings.notify.three"))),
       h("div", { class: "card form" }, h("h3", { class: "card-h" }, icon("phone"), t("phone.title")), h("p", { class: "hint" }, t("phone.settings.body")),
         h("a", { class: "btn ghost", href: "#/phone" }, t("phone.open"), icon("right"))),
+      telegramCard(),
       h("div", { class: "card form" }, h("h3", { class: "card-h" }, icon("sail"), t("settings.install")), h("p", { class: "hint" }, t("settings.install.body")), installBtn()),
       modelsCard(),
       mcpCard(),

@@ -9,6 +9,7 @@ import time
 import urllib.error
 import urllib.request
 
+sys.stdout.reconfigure(encoding="utf-8")   # like the real CLI; a Japanese Windows console would write cp932
 args = sys.argv[1:]
 user = json.loads(sys.stdin.readline())
 prompt = "".join(b.get("text", "") for b in user["message"]["content"] if b.get("type") == "text")

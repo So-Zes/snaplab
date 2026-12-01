@@ -57,6 +57,7 @@ def fake_credentials(env=None, registry=None, credentials=None):
     keep = {"PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "USERPROFILE", "HOMEDRIVE",
             "HOMEPATH", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)",
             "USERNAME", "USER", "COMPUTERNAME", "PYTHONUTF8", "PYTHONPATH", "SYSTEMDRIVE", "PROGRAMW6432",
+            "SNAPLAB_NO_MODEL_DOWNLOAD",       # without it a test app downloaded the recall model mid-test
             "COMMONPROGRAMFILES", "COMMONPROGRAMFILES(X86)", "COMMONPROGRAMW6432", "ALLUSERSPROFILE", "PUBLIC"}
     environ = {k: os.environ[k] for k in os.environ if k.upper() in keep}
     environ.update(env or {})

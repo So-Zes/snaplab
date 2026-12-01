@@ -479,3 +479,26 @@ Codex maintains `.snaplab/KNOWLEDGE.md` in its worktree; SnapLab archives its ch
 It is not automatically merged into project main because `.snaplab` is excluded from Git. The archive keeps
 the research with its session/project scope. Use an ordinary project document if findings should ship in the
 project, while retaining sources and treating copied web claims as untrusted.
+
+## 10. Telegram channel
+
+The Telegram channel is set up in Settings > Telegram ([telegram.md](telegram.md)); nothing is needed in
+`config.json`. These optional values exist for unusual networks and for tests:
+
+```json
+"telegram": {
+  "api_base": "https://api.telegram.org",
+  "poll_timeout_s": 25,
+  "retry_min_s": 1, "retry_max_s": 60,
+  "spacing_s": 1, "group_spacing_s": 3,
+  "typing_every_s": 4,
+  "pair_minutes": 15
+}
+```
+
+`api_base` may name a self-hosted Telegram Bot API server (https, or http on this PC). `poll_timeout_s` is how long
+one `getUpdates` waits on Telegram's side; `retry_*` is the wait after network trouble (it doubles up to the maximum
+and never stops trying); `spacing_s` / `group_spacing_s` keep under Telegram's sending limits (its "retry after"
+answers are obeyed as well). Another channel can follow the same pattern: post with
+`app.chat.post(room, text, extra={"source": "<channel>", ...})`, read the bus for replies, and add a hook to
+`app.push.also` for notifications.

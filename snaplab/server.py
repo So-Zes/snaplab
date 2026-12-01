@@ -376,6 +376,9 @@ class Handler(BaseHTTPRequestHandler):
             from . import mcp_admin
             self.send_json(200, {"ok": True, "servers": mcp_admin.view(app)})
             return
+        if path == "/api/telegram":                 # Settings > Telegram (telegram.py); the token is never sent
+            self.send_json(200, {"ok": True, **app.telegram.view()})
+            return
         if path == "/api/cli":
             from . import cli_admin
             fresh = (parse_qs(u.query).get("fresh") or [""])[0] == "1"
@@ -783,6 +786,8 @@ class Handler(BaseHTTPRequestHandler):
             return configure(app, b, add=True)
         if path == "/api/decision-watch":
             return {"decision_watch": app.decision_watch.set_enabled(bool(b.get("enabled")))}
+        if path == "/api/telegram":
+            return app.telegram.action(b)
         if path == "/api/search":
             from .setup import search_key
             return search_key(app, b)
@@ -1064,6 +1069,7 @@ def serve_forever(app, host: str, port: int) -> None:
         app.housekeeper.start()
         app.tasks.start()
         app.decision_watch.start()                  # experimental; checks only while switched on
+        app.telegram.start()                        # Telegram long polling; idle until a token is saved
     from . import deploy
     deploy.begin(app, stopping, background)     # after an update, once the updater has checked the data
     try:
@@ -1073,6 +1079,7 @@ def serve_forever(app, host: str, port: int) -> None:
         srv.server_close()
         app._status_stop.set()
         app.housekeeper.stop.set()
+        app.telegram.stop()
         if app.translator:
             app.translator.stop()
         app.close_mcp()
