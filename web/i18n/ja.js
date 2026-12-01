@@ -441,7 +441,7 @@ window.SNAPLAB_I18N.ja = {
   "updates.current": "使っているバージョン",
   "updates.latest": "最新のリリース",
   "updates.latest.unknown": "まだ確認していません",
-  "updates.checked": "{when}に確認しました",
+  "updates.checked": "{when}確認しました",
   "updates.checking": "確認しています…",
   "updates.check": "今すぐ確認する",
   "updates.install": "今すぐ更新する",

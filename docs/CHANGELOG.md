@@ -16,7 +16,9 @@ version until the next sign-in. The owner wants updates to reach people without 
 - Modes (Settings > Updates, `settings.json` `updates_mode`; config `updates.mode` sets the default): **Automatically
   (recommended)**, the default: installs after two quiet looks in a row (no reply being written, no SnapCode session
   running or queued); an update that has waited a day without a quiet moment installs at night (2 to 5 o'clock).
-  **Ask me first**: one notification with an Update button and a card on Home. **Off**: no looking by itself.
+  **Ask me first**: one notification with an Update button and a card on Home (only for a copy Update would work on).
+  **Off**: no looking by itself. The demo tools (`tools/demo_server.py`, `tools/spaces_browser_fixture.py`) set
+  `updates.mode` to off, so a demo never moves the checkout it runs from.
 - Applying, only for a git clone of the official repository on `main` or a release tag, without changed tracked files
   and without commits of its own (anything else is left alone and the screen says why): the tag is fetched from the
   official address (a local tag of the same name is replaced), its `snaplab/__init__.py` must name the version,
@@ -53,6 +55,11 @@ version until the next sign-in. The owner wants updates to reach people without 
   releases API with ETags and a refusal; a stand-in server that really stops and starts, so the runner's update,
   rollback and the copied runner as its own process run for real; the quiet-time rule, the modes, the routes),
   `node tests/updates_ui.mjs` (Settings card, Home card, escaped release notes, strings in en, ja and ru).
+- End to end on Windows with throwaway installations (2026-12-02, ports 18610-18615, no WSL, no logon task): the
+  automatic mode installed 1.3.1 when quiet (restart and check in 28 s); in ask mode Update now over the API tried a
+  1.3.2 that cannot start, SnapLab went back to 1.3.1 by itself in 21 s and did not try 1.3.2 again. SnapLab-Setup.exe
+  run again over a 1.2.2 installation stopped it and started 1.3.0, which then updated itself with its `.venv` Python.
+  Settings > Updates and the Home card were looked at in Chrome at phone width, in English and Japanese.
 
 ### Review fixes (2026-12-01)
 

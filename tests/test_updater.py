@@ -460,6 +460,15 @@ class PolicyTest(UpdaterTestBase):
         self.assertEqual(kw["url"], "/#/settings/updates")
         apply.assert_not_called()
 
+    def test_ask_does_not_ask_about_a_copy_it_cannot_update(self):
+        self.api.publish("1.3.0")
+        sh(self.root, "checkout", "-q", "-b", "mine")
+        u = self.updater()
+        u.set_mode("ask")
+        with patch.object(self.app.push, "notify") as notify:
+            self.assertIsNone(u.tick(first=True))
+        notify.assert_not_called()
+
     def test_auto_installs_when_quiet_twice_and_waits_while_busy(self):
         self.api.publish("1.3.0")
         u = self.updater()

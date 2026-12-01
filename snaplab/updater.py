@@ -373,7 +373,8 @@ class Updater:
             self.quiet_looks = 0
             return None
         if mode == "ask":
-            if s.get("asked") != avail["version"]:
+            # Asked once per version, and only when Update would work (a developer's branch is not asked about).
+            if s.get("asked") != avail["version"] and self.copy_state(fresh=True)[0]:
                 self._save(asked=avail["version"])
                 t = self.app.t
                 self.app.push.notify("needs_you", t("push.update.ready.title", version=avail["version"]),

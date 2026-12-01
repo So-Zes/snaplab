@@ -85,5 +85,11 @@ the isolation checks (about 4 minutes), then `--uninstall --delete-data`, which 
 Start menu entry, sign-in entry and Installed apps entry. The first run found that Git for Windows checks files out
 with CRLF line endings, which broke the shell scripts copied into Linux; `.gitattributes` now keeps LF everywhere.
 
+Running setup again and updates (2026-12-02): a separate installation (`--name SnapLab-E2E`, its own profile, app and
+data folders, port 18612, `--skip-wsl --no-startup --no-shortcut --no-launch`) from a local copy of the repository.
+Setup installed 1.2.2 from it; with `main` moved to the 1.3 code, setup run again stopped the running 1.2.2, fast-forwarded,
+installed `requirements.txt` and started 1.3.0 (a new process); then a new tag v1.3.1 and a stand-in releases API made
+that 1.3.0 update itself, restarted with the `.venv` Python the way `tools/launch.py` had started it.
+
 Not tested on a real PC yet: the administrator part itself (turning WSL on, installing Python and Git) and the
 restart-and-continue path, because the test PC already had them and the UAC prompt needs a person at the screen.

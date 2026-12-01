@@ -6,7 +6,7 @@
   "use strict";
   const U = window.SnapLabUI;
   if (!U) return;
-  const { S, EXT, h, t, api, icon, fail, toast, md, relTime } = U;
+  const { S, EXT, h, t, api, icon, fail, toast, md, whenAt } = U;
   const MODES = ["auto", "ask", "off"];
   let polling = null, down = false, checking = false;
 
@@ -103,7 +103,7 @@
       h("div", { class: "kv" }, h("span", {}, t("updates.latest")),
         h("code", {}, lt ? "SnapLab " + lt.version : t("updates.latest.unknown"))));
     card.appendChild(rows);
-    if (v.checked) card.appendChild(h("p", { class: "hint upd-checked" }, t("updates.checked", { when: relTime(v.checked) })));
+    if (v.checked) card.appendChild(h("p", { class: "hint upd-checked" }, t("updates.checked", { when: whenAt(v.checked) })));
     if (v.error) card.appendChild(h("p", { class: "hint warn" }, t("updates.error." + v.error)));
     const b = v.busy;
     if (b) {
@@ -169,7 +169,7 @@
     }
     return null;
   }
-  EXT.home.push(() => homeCard() || h("div", { id: "home-update", hidden: true }));
+  EXT.home.unshift(() => homeCard() || h("div", { id: "home-update", hidden: true }));    // first: it is about SnapLab itself
 
   window.SnapLabUpdates = { settingsCard, homeCard, setView, resultText, poll: () => poll(), isDown: () => down };
 })();
