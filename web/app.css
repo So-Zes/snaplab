@@ -1832,6 +1832,8 @@ button.ubar:focus-visible { outline: 2px solid var(--chart); outline-offset: 1px
   border-radius: 12px; background: var(--surface-2); }
 .tg-copy-label { grid-column: 1 / -1; font-size: 13px; color: var(--ink-2); }
 .tg-copy code { font-size: 15px; overflow-wrap: anywhere; }
+.tg-copy code.plain { font-family: var(--font); font-weight: 650; }
+.text-link { color: var(--brand); text-decoration: underline; text-underline-offset: 2px; }
 .tg-waiting { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--ink-2); font-size: 14px; }
 .tg-more summary { cursor: pointer; color: var(--ink-2); font-size: 14px; }
 .tg-more[open] { display: grid; gap: 8px; }

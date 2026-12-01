@@ -1649,7 +1649,7 @@
   // "@BotFather" in a sentence becomes a link to it (it opens the Telegram app on a phone)
   function withBotFather(text) {
     const parts = String(text).split("@BotFather");
-    return parts.flatMap((p, i) => (i ? [h("a", { href: "https://t.me/BotFather", target: "_blank", rel: "noopener" }, "@BotFather"), p] : [p]));
+    return h("span", {}, parts.flatMap((p, i) => (i ? [h("a", { class: "text-link", href: "https://t.me/BotFather", target: "_blank", rel: "noopener" }, "@BotFather"), p] : [p])));
   }
 
   // Settings > Telegram. Not linked yet: three steps (make a bot in BotFather, paste the token, connect your own
@@ -1712,7 +1712,7 @@
       body.length ? h("div", { class: "tg-step-body" }, ...body) : null);
     if (!linked) {
       const sug = telegramSuggest();
-      const row = (label, value) => h("div", { class: "tg-copy" }, h("span", { class: "tg-copy-label" }, label), h("code", {}, value), copyBtn(value));
+      const row = (label, value, mono) => h("div", { class: "tg-copy" }, h("span", { class: "tg-copy-label" }, label), h("code", { class: mono ? "" : "plain" }, value), copyBtn(value));
       const s1 = tg.configured ? "done" : "now", s2 = tg.configured ? "done" : "now", s3 = tg.configured ? "now" : "todo";
       let third = [h("p", { class: "hint" }, t("telegram.step3.later"))];
       if (tg.configured) {
@@ -1739,7 +1739,7 @@
           step(1, s1, t("telegram.step1.title"),
             h("p", {}, t("telegram.step1.body")),
             h("a", { class: "btn primary wide big", href: "https://t.me/BotFather", target: "_blank", rel: "noopener" }, icon("chat"), t("telegram.step1.open")),
-            row(t("telegram.step1.cmd"), "/newbot"), row(t("telegram.step1.name"), sug.name), row(t("telegram.step1.user"), sug.username)),
+            row(t("telegram.step1.cmd"), "/newbot", true), row(t("telegram.step1.name"), sug.name, false), row(t("telegram.step1.user"), sug.username, true)),
           step(2, s2, tg.configured ? t("telegram.step2.done", { bot: "@" + (bot.username || bot.name || "") }) : t("telegram.step2.title"),
             ...(tg.configured ? [] : [h("p", {}, t("telegram.step2.body")), ...tokenForm()])),
           step(3, s3, t("telegram.step3.title"), ...third))));
