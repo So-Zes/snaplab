@@ -55,7 +55,7 @@ async function navigate(req) {
 async function offline() {
   const cached = await caches.match("/offline.html");
   const html = cached ? await cached.text() : `<!doctype html><meta charset=utf-8><title>SnapLab</title><p>Cannot reach your PC.</p><script>
-    let lang=navigator.language;try{lang=localStorage.getItem('snaplab-lang')||lang}catch{}
+    let lang='en';try{lang=localStorage.getItem('snaplab-lang')||lang}catch{}
     if(String(lang).toLowerCase().startsWith('ru')){document.documentElement.lang='ru';document.querySelector('p').textContent='Не удалось подключиться к вашему компьютеру.'}
   </script>`;
   return new Response(html, { status: 200, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });

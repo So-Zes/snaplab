@@ -76,7 +76,9 @@ flowchart LR
   Linux and macOS: a Python environment per commit in `~/.snaplab/searxng/` (`_Host`). Windows: its own WSL
   distribution `SnapLab-Search` with a standalone CPython, run as the account `searxng` (`_Wsl`; WSL forwards
   127.0.0.1). Listens on 127.0.0.1:29484, JSON on, limiter off, random `secret_key`. Profiles full (default),
-  standard and clean choose the engines (`settings_text`). `tools/searxng_pin.py` pins another commit;
+  standard and clean choose the engines (`settings_text`); full turns on every engine SearXNG ships turned off (the
+  pin's `engines_off`, about 180, written by `tools/searxng_pin.py`), and `max_request_timeout` (6 s) keeps one search
+  from waiting longer than before for the slowest of them. `tools/searxng_pin.py` pins another commit;
   `tools/setup_searxng.py` installs, stops or removes it by hand.
   `rustxng.py`: a RustXNG an earlier SnapLab downloaded (its source left GitHub in November 2026) still starts and is
   used only while SearXNG is not ready; nothing is downloaded any more.
@@ -324,13 +326,15 @@ flowchart LR
 
 ### Updates (1.3)
 SnapLab updates itself from the official repository's release tags (So-Zes/snaplab). Settings > Updates
-(`web/updates.js` through `EXT.about`, its Home card through `EXT.home`); `GET/POST /api/updates`.
+(`web/updates.js` through `EXT.about`, its Home card through `EXT.home`, the Update button at the top right through
+`EXT.top`); `GET/POST /api/updates`.
 - `updater.py` (`app.updater`, started with the background work): looks once at start and every `updates.check_hours`
   (6): GitHub's `releases/latest` with an ETag (a 304 costs nothing), else `git ls-remote --tags`; versions compare as
   x.y.z. The mode is the user's (`settings.json` `updates_mode`): `auto` (default) installs after two quiet looks in a
-  row (`quiet()`: no reply in `chat.live`, no session running or queued), or at night (`night_hours`, 2-5) once an
-  update has waited `wait_hours` (24); `ask` sends one notification with an Update button (`push.notify(actions=)`,
-  `web/sw.js` posts `apply`) and shows a Home card; `off` looks only when asked. Only a git clone whose origin is the
+  row (`quiet()`: no reply in `chat.live`, no session running or queued) and only then, however long that takes (1.3.1;
+  1.3.0 also installed at night); `ask` sends one notification with an Update button (`push.notify(actions=)`,
+  `web/sw.js` posts `apply`); in both, a ready version shows the Update button at the top right of the app (its sheet
+  has the notes and Update now); `off` looks only when asked. Only a git clone whose origin is the
   official address, on `main` or a release tag, without changed tracked files (`copy_state`) and without commits of its
   own is updated; anything else is left alone and the screen says why. A version that did not start is `skipped` by the
   automatic mode (Update now still tries it).
@@ -486,7 +490,7 @@ sequenceDiagram
 - `spaces`: `{"web": false}` stops spaces' apps from loading and connecting to https addresses (on by default since
   2026-12-01; they keep their own opaque origin either way).
 - `updates`: `check_hours` (6), `mode` (the default until the user chooses: `auto`, `ask` or `off`; a developer's
-  checkout can set `off`), `night_hours` ([2, 5]), `wait_hours` (24), `quiet_looks` (2), `tick_s` (60),
+  checkout can set `off`), `quiet_looks` (2), `tick_s` (60),
   `start_timeout_s` (240), and `repo` / `api` (the official repository and its releases API; a fork or a test points
   them elsewhere).
 

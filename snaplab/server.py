@@ -200,11 +200,12 @@ class Handler(BaseHTTPRequestHandler):
         requested = self.headers.get("X-SnapLab-Language") or cookie
         if requested in i18n.codes():
             return requested
-        for item in self.headers.get("Accept-Language", "").split(","):
-            code = item.split(";")[0].strip().lower().split("-")[0]
-            if code in i18n.codes():
-                return code
-        return "en"
+        # English unless a language was chosen (here or in Settings); the browser's language does not decide (2026-12-02)
+        try:
+            chosen = self.app.store.settings().get("lang")
+        except Exception:  # noqa: BLE001 - a page about a broken store still shows
+            chosen = None
+        return chosen if chosen in i18n.codes() else "en"
 
     def page(self, status: int, title: str, body_html: str, script: str | None = None):
         s = f'<script src="/i18n.js"></script><script src="{script}"></script>' if script else ""

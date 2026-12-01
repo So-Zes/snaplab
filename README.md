@@ -76,9 +76,10 @@ SnapLab keeps itself up to date from the official releases, so you never need to
 a new release when it starts and every 6 hours, and **Settings > Updates** shows your version, the newest one and
 what is new in it. You choose how updates come:
 
-- **Automatically (recommended, the default):** SnapLab installs a new version when no reply is being written and no
-  SnapCode turn is running. If that never happens for a whole day, it installs at night. A notification tells you.
-- **Ask me first:** a card on Home and a notification with an **Update** button.
+- **Automatically (recommended, the default):** SnapLab installs a new version in the background when no reply is
+  being written and no SnapCode turn is running. It never stops work that is going on; until it installs, an
+  **Update** button at the top right lets you install it now. A notification tells you when it is done.
+- **Ask me first:** an **Update** button at the top right and a notification; it installs when you press **Update now**.
 - **Off:** SnapLab does not look by itself; **Check now** and **Update now** still work.
 
 An update takes about a minute. SnapLab restarts, and replies and SnapCode work that were running continue. Your
@@ -147,7 +148,8 @@ install lines above again.
   separate check stops only real secrets going where they do not belong. Logins you save in Settings › Logins are
   typed by SnapLab itself, so no model sees the password. See [docs/security.md](docs/security.md).
 
-The interface is in English, Japanese and Russian; it follows the phone's language, and English is the default.
+The interface is in English, Japanese and Russian. It starts in English, whatever the language of the phone or the
+PC; the first setup and Settings switch it.
 Another language is one file in `web/i18n/`.
 
 ## Everyday commands

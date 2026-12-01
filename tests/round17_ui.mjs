@@ -14,5 +14,9 @@ assert.equal(window.snapT('ru','projects.session1'),'1 задача SnapCode');
 assert.equal(window.snapT('ru','bots.projects',{n:22}),'22 проекта');
 assert.equal(window.snapT('ru','chats.questions.n',{n:21}),'21 вопрос ждёт ответа');
 assert.equal(window.snapPickLang('ru-RU'),'ru');
-assert.equal(window.snapBrowserLang(),'ru');
+// English unless a language was picked before, whatever the browser says (2026-12-02)
+assert.equal(window.snapBrowserLang(),'en');
+const picked = vm.createContext({window:{},Intl,document:{cookie:''},navigator:{language:'en-US'},localStorage:{getItem(){return 'ja';},setItem(){}}});
+for(const code of ['core','en','ja']) vm.runInContext(fs.readFileSync(new URL('../web/i18n/'+code+'.js',import.meta.url),'utf8'),picked);
+assert.equal(picked.window.snapBrowserLang(),'ja');
 console.log('round17 UI: catalog, plural forms, legacy events and browser language passed');

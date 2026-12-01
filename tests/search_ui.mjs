@@ -88,7 +88,7 @@ for (const lang of ["en", "ja", "ru"]) {
   const buttons = seg.querySelectorAll("button");
   assert.equal(buttons.length, 3);
   assert.equal(buttons[0].className, "on");
-  assert.match(box.textContent, /Google、Bing、Yahoo、Qwant/);
+  assert.match(box.textContent, /約 260。Google、Bing、Brave、Yahoo、Yandex、Naver/);
   context.reply = (path) => path === "/api/search" ? { ok: true, search: { ...base, searxng: sx({ state: "starting", installed: true, profile: "standard" }) } } : {};
   requests.length = 0;
   await buttons[1].emit("click");

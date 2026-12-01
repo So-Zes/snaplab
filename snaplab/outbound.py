@@ -483,7 +483,9 @@ class OutboundPolicy:
                 rooms.append(s["room"])
         for rid in dict.fromkeys(rooms):
             try:
-                texts += [m.get("text") or "" for m in st.messages(rid, 200) if m.get("role") == "user"]
+                # the whole chat (0 = no limit): a value the user wrote long ago is still theirs (2026-12-02;
+                # before, only the last 200 messages were read)
+                texts += [m.get("text") or "" for m in st.messages(rid, 0) if m.get("role") == "user"]
             except Exception:  # noqa: BLE001 - a missing room gives nothing
                 continue
         return [t for t in texts if t]

@@ -2,6 +2,30 @@
 
 Newest first. Each entry: the date, what changed, and why.
 
+## 2026-12-02 Version 1.3.1: every SearXNG engine, the Update button, English first
+
+Why: the owner's answers to the 1.3.0 questions: "Bot" everywhere, English as the standard, every SearXNG restriction
+removed, and updates either installed in the background while SnapLab is not working or shown at the top right.
+- **Words:** the Japanese screens say "Bot" everywhere (44 places, mostly Telegram and connectors, said "ボット").
+- **English first:** SnapLab starts in English whatever the language of the browser, the phone or Windows. A language
+  picked in the first setup or in Settings is kept as before (`snapBrowserLang`, `ui_language` on the server: a
+  chosen language, else the one in Settings, else English). The installer is in English
+  (`SnapLab-Setup.exe --lang=ja` still shows Japanese).
+- **SearXNG, every engine:** the full profile (the default) turns on every engine SearXNG ships turned off, about 180
+  (Brave, Yandex, Baidu, Naver, small independent indexes, and the news, image, video, science, IT and file
+  engines; Google, Bing, Yahoo and Qwant were already on), listed in `searxng_pin.json` as `engines_off` by `tools/searxng_pin.py`. Engines SearXNG itself marks
+  inactive are not loaded by it. Measured with six real queries on this PC: 45 to 144 results from 6 to 18 engines
+  instead of 21 to 39 from 3 to 4. Some engines set 20 s for themselves, so each search took 20 s;
+  `outgoing.max_request_timeout` (6 s) keeps the wait at the old worst case (results of slower engines are left out).
+- **web_search, no count cap:** a bot asks for any number of results (it was 1 to 10). SearXNG reads further pages
+  until the count is reached or a page adds nothing; Brave and Tavily give up to their own maximum of 20.
+- **Outbound check:** "the user wrote this value" looks at the whole chat, not only the last 200 messages.
+- **Updates:** the automatic mode installs only when SnapLab is quiet (no reply being written, no SnapCode turn),
+  however long that takes; 1.3.0 also installed at night after a day without a quiet moment, stopping work.
+  Meanwhile, and always in "Ask me first", an **Update** button at the top right of every screen opens the notes and
+  Update now (the Home card for a ready version is gone; the cards for an update running or done stay). Only on
+  screens narrower than 360 px is the button the icon alone. `updates.night_hours` and `updates.wait_hours` are gone.
+
 ## 2026-12-02 Version 1.3.0: Telegram, skills, spaces, triggers, connectors and automatic updates
 
 Why: the owner compared SnapLab with xAI's Grok Bot and Meta's Muse and chose what to add; seven workstreams were

@@ -98,18 +98,33 @@ const VIEW = { current: "1.3.0", latest: LATEST, available: true, mode: "auto", 
   assert.ok(text(upd.homeCard()).includes("updates.home.kept"));
 }
 
-{ // ask mode: a card on Home with Update now and Not now; Not now hides it for this version
-  const { upd, requests, context } = load();
+{ // 1.3.1: a version that is ready is the Update button at the top right (ask and auto), not a card on Home
+  const { upd, ui, requests, context } = load();
+  const EXT = context.window.SnapLabUI.EXT;
+  assert.ok(Array.isArray(EXT.top), "app.js has the top bar extension point");
+  assert.ok(EXT.top.includes(upd.pill), "updates.js put its button in the top bar");
   upd.setView({ ...VIEW, mode: "ask" });
-  const home = upd.homeCard();
-  assert.ok(text(home).includes('updates.home.ready{"version":"1.3.1"}'));
-  context.reply = () => ({ updates: { ...VIEW, mode: "ask", dismissed: "1.3.1" } });
-  await byText(home, "button", "updates.home.later").emit("click");
+  assert.equal(upd.homeCard(), null, "no card on Home");
+  const p = upd.pill();
+  assert.equal(p.attrs.id, "upd-pill");
+  assert.ok(!("hidden" in p.attrs) && text(p).includes("updates.pill"), text(p));
+  await p.emit("click");
+  const sh = ui.activeSheets.at(-1).panel;
+  assert.ok(text(sh).includes('updates.home.ready{"version":"1.3.1"}'), text(sh));
+  assert.ok(sh.querySelector(".upd-notes-body").html.includes("<strong>New:</strong>"), "the notes are in it");
+  context.reply = () => ({ updates: { ...VIEW, busy: { step: "prepare", to: "1.3.1", from: "1.3.0" } } });
+  await byText(sh, "button", "updates.install").emit("click");
   await settle();
-  assert.deepEqual(body(requests.at(-1)), { action: "dismiss" });
-  assert.equal(upd.homeCard(), null);
+  assert.deepEqual(body(requests.filter((r) => r.options.method === "POST").at(-1)), { action: "apply" });
+  assert.ok(text(upd.pill()).includes("updates.pill.busy"), "while it runs, the button says so");
   upd.setView({ ...VIEW, mode: "auto" });
-  assert.equal(upd.homeCard(), null, "the automatic mode shows no card before it installs");
+  assert.ok(!("hidden" in upd.pill().attrs), "auto: shown until it installs by itself");
+  assert.ok(text(upd.settingsCard()).includes("updates.waiting"));
+  for (const v of [{ ...VIEW, mode: "off" }, { ...VIEW, available: false }, { ...VIEW, installable: false, why_not: "local_edits" },
+                   { ...VIEW, skipped: ["1.3.1"] }]) {
+    upd.setView(v);
+    assert.ok("hidden" in upd.pill().attrs, JSON.stringify(v).slice(0, 80));
+  }
 }
 
 { // the language files have every string the screen and the server use

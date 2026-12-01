@@ -40,7 +40,7 @@
     msgs: {}, live: {}, fetching: {}, sessionDetail: {}, connected: false, route: { name: "boot" }, ob: null, version: "",
   };
   // Screens and cards kept in other files (web/auto.js: triggers, goals, suggestions) register here (1.3).
-  const EXT = { routes: {}, events: {}, load: [], home: [], bot: [], settings: [], about: [], dash: [], taskCards: [], taskRow: [], message: [], decorate: [] };
+  const EXT = { routes: {}, events: {}, load: [], home: [], bot: [], settings: [], about: [], dash: [], taskCards: [], taskRow: [], message: [], decorate: [], top: [] };
   const t = (key, vars) => window.snapT(S.lang, key, vars);
   const loc = () => window.snapT(S.lang, "lang.locale");
   // a stored line (activity, note, timeline event) in the language the phone uses now: "@key" values are looked up too
@@ -624,7 +624,8 @@
     return h("header", { class: "top" + (opts.back ? " sub" : "") },
       left,
       opts.titleEl || (opts.title ? h("div", { class: "top-title" }, opts.title) : h("div", { class: "top-title" })),
-      h("div", { class: "top-actions" }, healthDot(), opts.back ? null : needsPill(), opts.actions || [],
+      // EXT.top: small buttons of other files in the top bar (the update button, web/updates.js)
+      h("div", { class: "top-actions" }, opts.back ? null : EXT.top.map((fn) => fn()), healthDot(), opts.back ? null : needsPill(), opts.actions || [],
         opts.back ? null : h("a", { class: "icon-btn", href: "#/settings", "aria-label": t("nav.settings"), onclick: () => { S.settingsFrom = location.hash; } }, icon("gear"))));
   }
 
@@ -4979,7 +4980,7 @@
     const app = $("#app");
     app.className = "screen-gate";
     app.innerHTML = "";
-    const lang = window.snapPickLang(navigator.language);
+    const lang = window.snapBrowserLang();
     S.lang = lang;
     app.appendChild(h("main", { class: "gate" }, h("div", { class: "gate-card" }, h("img", { class: "gate-logo", src: "/logo.png", alt: "SnapLab" }),
       h("h1", {}, t("err.notpaired")), h("p", {}, t("err.notpaired.body")))));

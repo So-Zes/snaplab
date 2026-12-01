@@ -237,8 +237,7 @@ class RunnerLockTest(unittest.TestCase):
 
 class QuietTimeRuleTest(unittest.TestCase):
     def rule(self, **kw):
-        args = dict(quiet_looks=0, need_looks=2, waiting_since=None, now=100 * 3600, wait_hours=24,
-                    night_hours=[2, 5], local_hour=12)
+        args = dict(quiet_looks=0, need_looks=2)
         args.update(kw)
         return up.should_install(**args)
 
@@ -246,14 +245,9 @@ class QuietTimeRuleTest(unittest.TestCase):
         self.assertIsNone(self.rule(quiet_looks=1))
         self.assertEqual(self.rule(quiet_looks=2), "quiet")
 
-    def test_never_quiet_for_a_day_installs_at_night_only(self):
-        day_ago = 100 * 3600 - 25 * 3600
-        self.assertIsNone(self.rule(waiting_since=day_ago, local_hour=12))
-        self.assertEqual(self.rule(waiting_since=day_ago, local_hour=3), "night")
-        self.assertIsNone(self.rule(waiting_since=100 * 3600 - 3600, local_hour=3), "an hour is not a day")
-        self.assertEqual(self.rule(waiting_since=day_ago, local_hour=23, night_hours=[22, 4]), "night")
-        self.assertEqual(self.rule(waiting_since=day_ago, local_hour=1, night_hours=[22, 4]), "night")
-        self.assertIsNone(self.rule(waiting_since=day_ago, local_hour=12, night_hours=[22, 4]))
+    def test_only_a_quiet_moment_installs(self):
+        # 1.3.1: no night install while work goes on (So, 2026-12-02); the Update button is there meanwhile.
+        self.assertIsNone(self.rule(quiet_looks=0))
 
 
 class CheckTest(UpdaterTestBase):
@@ -502,16 +496,19 @@ class PolicyTest(UpdaterTestBase):
         self.app.store.save_session({"id": "s-0000abcd", "status": "done", "project": "p"})
         self.assertTrue(u.quiet())
 
-    def test_never_quiet_for_a_day_installs_at_night(self):
+    def test_busy_for_days_never_installs_by_itself(self):
+        # 1.3.0 installed at night after a day without a quiet moment; 1.3.1 waits for a quiet moment however long.
         self.api.publish("1.3.0")
         night = time.mktime((2026, 12, 3, 3, 0, 0, 0, 0, -1))
         u = self.updater(clock=lambda: night)
-        u._save(waiting_since=night - 25 * 3600)
+        u._save(waiting_since=night - 3 * 24 * 3600)
         self.app.chat.live["m-1"] = {"id": "m-1"}
         try:
             with patch.object(u, "apply") as apply:
-                self.assertEqual(u.tick(first=True), "night")
-                apply.assert_called_once_with(by="night")
+                self.assertIsNone(u.tick(first=True))
+                self.assertIsNone(u.tick())
+                apply.assert_not_called()
+            self.assertTrue(u.view()["available"], "the Update button at the top right shows it meanwhile")
         finally:
             self.app.chat.live.clear()
 

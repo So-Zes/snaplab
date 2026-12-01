@@ -5,9 +5,10 @@ What it does
   public releases API (`releases/latest` of So-Zes/snaplab, with an ETag, so an unchanged answer costs nothing), or,
   when the API cannot be reached, `git ls-remote --tags` of the same repository. Versions are compared as x.y.z.
 - Installs it the way the user chose (Settings > Updates; settings.json "updates_mode"):
-  "auto" (the default): when SnapLab is quiet (no reply being written, no SnapCode turn running) at two looks in a row;
-  when it has not been quiet for `updates.wait_hours` (24), at night (`updates.night_hours`, 2 to 5 o'clock) anyway.
-  "ask": a card on Home and a notification with an Update button. "off": no looking by itself; Check now still works.
+  "auto" (the default): in the background when SnapLab is quiet (no reply being written, no SnapCode turn running) at
+  two looks in a row, and only then: work that is going on is never stopped for an update (1.3.1; 1.3.0 also installed
+  at night after a day without a quiet moment). Until then the app shows an Update button at the top right.
+  "ask": the Update button at the top right and a notification. "off": no looking by itself; Check now still works.
 - Applying: only an app folder that is a git clone of the official repository (its origin is the expected address), on
   main or on a release tag, without changed tracked files and without commits of its own. The tag is fetched from the
   official address, its snaplab/__init__.py must name the version, and config.json and the small JSON files of the
@@ -41,7 +42,7 @@ OFFICIAL_REPO = "https://github.com/So-Zes/snaplab.git"
 OFFICIAL_API = "https://api.github.com/repos/So-Zes/snaplab/releases/latest"
 OFFICIAL_PAGE = "https://github.com/So-Zes/snaplab/releases"
 MODES = ("auto", "ask", "off")
-DEFAULTS = {"check_hours": 6, "repo": OFFICIAL_REPO, "api": OFFICIAL_API, "night_hours": [2, 5], "wait_hours": 24,
+DEFAULTS = {"check_hours": 6, "repo": OFFICIAL_REPO, "api": OFFICIAL_API,
             "quiet_looks": 2, "tick_s": 60, "start_timeout_s": 240, "mode": "auto"}
 NOTES_MAX = 20000                  # release notes kept for the screen (the release body)
 SMALL_JSON = 2_000_000             # data/*.json files up to this size are copied before an update
@@ -56,16 +57,12 @@ class Refused(Exception):
         self.code, self.detail = code, detail or ""
 
 
-def should_install(*, quiet_looks: int, need_looks: int, waiting_since: float | None, now: float,
-                   wait_hours: float, night_hours, local_hour: int) -> str | None:
-    """The automatic mode's rule. "quiet": SnapLab was quiet at need_looks looks in a row. "night": an update has
-    waited wait_hours without a quiet moment, and it is night. None: wait."""
+def should_install(*, quiet_looks: int, need_looks: int) -> str | None:
+    """The automatic mode's rule. "quiet": SnapLab was quiet at need_looks looks in a row. None: wait, however long
+    (2026-12-02, So: install it in the background while SnapLab is not working; the Update button at the top right
+    is there meanwhile)."""
     if quiet_looks >= max(1, need_looks):
         return "quiet"
-    if waiting_since is not None and now - waiting_since >= wait_hours * 3600:
-        start, end = (list(night_hours or [2, 5]) + [2, 5])[:2]
-        if (start <= local_hour < end) if start <= end else (local_hour >= start or local_hour < end):
-            return "night"
     return None
 
 
@@ -387,13 +384,10 @@ class Updater:
         if not s.get("waiting_since"):
             s = self._save(waiting_since=self.clock())
         self.quiet_looks = self.quiet_looks + 1 if self.quiet() else 0
-        when = should_install(quiet_looks=self.quiet_looks, need_looks=int(self.cfg["quiet_looks"]),
-                              waiting_since=s.get("waiting_since"), now=self.clock(),
-                              wait_hours=float(self.cfg["wait_hours"]), night_hours=self.cfg["night_hours"],
-                              local_hour=dt.datetime.fromtimestamp(self.clock()).hour)
+        when = should_install(quiet_looks=self.quiet_looks, need_looks=int(self.cfg["quiet_looks"]))
         if when:
             self.quiet_looks = 0
-            self.apply(by="auto" if when == "quiet" else "night")
+            self.apply(by="auto")
             return when
         return None
 

@@ -252,7 +252,8 @@ class Round9Test(unittest.TestCase):
         self.assertEqual({r["session"] for r in pages}, {self.session["id"], session["id"]})
 
     def test_bad_arguments_and_private_pages_keep_existing_boundaries(self):
-        for args in ({"query": ""}, {"query": "x", "count": True}, {"query": "x", "count": 100}, {"query": "x", "extra": "x"}):
+        # 1.3.1: any count of 1 or more is allowed (100 was refused while the cap was 10)
+        for args in ({"query": ""}, {"query": "x", "count": True}, {"query": "x", "count": 0}, {"query": "x", "extra": "x"}):
             self.assertTrue(self.call("web_search", args)["result"]["isError"])
         self.app._page_reader = None
         with patch("snaplab.websearch._http") as http:

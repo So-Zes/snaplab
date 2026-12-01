@@ -864,6 +864,15 @@ html:lang(ja) .lead-badge { text-transform: none; letter-spacing: 0; }
 }
 .needs-pill.show { display: inline-flex; animation: pillIn .35s var(--ease); }
 .needs-pill .ic { width: 17px; height: 17px; }
+/* A new SnapLab version is ready (web/updates.js): the button at the top right */
+.upd-pill {
+  display: inline-flex; align-items: center; gap: 5px; height: 34px; padding: 0 11px 0 9px; border-radius: 999px; border: 0; cursor: pointer;
+  background: var(--brand-soft); color: var(--brand-ink); font-weight: 750; font-size: 14px; white-space: nowrap;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brand) 30%, transparent); animation: pillIn .35s var(--ease);
+}
+.upd-pill .ic { width: 17px; height: 17px; }
+.upd-pill .spinner { width: 15px; height: 15px; }
+@media (max-width: 360px) { .upd-pill { padding: 0 9px; } .upd-pill .upd-pill-t { display: none; } }
 @keyframes pillIn { from { transform: scale(.6); opacity: 0; } }
 .needs-body { display: flex; flex-direction: column; gap: 12px; }
 .needs-body .section { margin-top: 2px; }

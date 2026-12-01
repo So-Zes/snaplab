@@ -16,6 +16,7 @@ import json
 import re
 import subprocess
 import sys
+import tarfile
 import tempfile
 from pathlib import Path
 
@@ -59,10 +60,15 @@ def main() -> None:
         searxng._download(f"{REPO}/archive/{commit}.tar.gz", tarball)
         searxng.verify_source(tarball, {**pin, "tree": tree})
         size = tarball.stat().st_size
+        # The full profile turns on every engine this version ships turned off (searxng.engines_off).
+        with tarfile.open(tarball) as tf:
+            member = next(m for m in tf.getmembers() if m.name.split("/", 1)[-1] == "searx/settings.yml")
+            pin["engines_off"] = searxng.engines_off(tf.extractfile(member).read().decode("utf-8"))
     with open(searxng.PIN_FILE, "w", encoding="utf-8", newline="") as f:
         f.write(json.dumps(pin, indent=1) + "\n")
     searxng.load_pin()                                  # the written pin checks out as SnapLab reads it
-    print(f"Pinned SearXNG {pin['version']} ({commit}); the {size:,}-byte tarball holds exactly tree {tree}.")
+    print(f"Pinned SearXNG {pin['version']} ({commit}); the {size:,}-byte tarball holds exactly tree {tree}; "
+          f"{len(pin['engines_off'])} engines it ships turned off are turned on by the full profile.")
 
 
 if __name__ == "__main__":

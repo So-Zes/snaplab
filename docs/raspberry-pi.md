@@ -173,7 +173,7 @@ too.
   start (a few minutes, about 200 MB of disk; about 150 MB of memory while it runs). It needs the 64-bit Raspberry Pi
   OS; on a 32-bit system Settings says so and bots use the other sources. See
   [linux.md](linux.md#web-search-searxng).
-- **Updates.** SnapLab updates itself (Settings > Updates; by default when it is quiet, otherwise at night), restarts
+- **Updates.** SnapLab updates itself (Settings > Updates; by default when it is quiet, never in the middle of work), restarts
   the `snaplab` service and goes back to the old version if the new one does not start ([linux.md](linux.md#updates)).
   On a Pi a restart can take a minute or two; SnapLab waits up to 4 minutes for the new version. Running
   `sh ~/.snaplab/app/install.sh` again also updates (from 1.2.2 or earlier, use the `curl` lines of step 3 once).

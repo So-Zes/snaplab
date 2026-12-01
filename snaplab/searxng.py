@@ -25,7 +25,10 @@ requirements.txt pins (from PyPI), and Granian, the server SearXNG's own contain
 built-in server). Settings: JSON output on, the limiter and bot detection off (SnapLab is its only client), a random
 secret_key, image proxy off, and contact_url (Wikipedia, Wikidata and OpenStreetMap need contact details in the
 User-Agent; search.searxng.contact_url sets your own). The profile (Settings > Web search) chooses the engines:
-- full (default): SearXNG's defaults plus Google, Bing, Yahoo and Qwant, whose terms may forbid automated access.
+- full (default): every engine SearXNG has. Its own defaults plus the about 180 it ships turned off (Google, Bing,
+  Brave, Yahoo, Yandex, Baidu, Naver, Qwant and the rest, in every category), listed in the pin as "engines_off"
+  (2026-12-02, So: "remove every SearXNG restriction"). Engines SearXNG marks inactive (broken or needing a key)
+  are not loaded by SearXNG itself. Some sites' terms may forbid automated access.
 - standard: the engines SearXNG turns on by itself (DuckDuckGo, Wikipedia, Wikidata and specialist sources).
 - clean: only sources with a public API for programs (Wikipedia, Wikidata, GitHub, Stack Overflow, arXiv and others).
 
@@ -58,7 +61,8 @@ from pathlib import Path
 PORT = 29484
 PIN_FILE = Path(__file__).with_name("searxng_pin.json")
 PROFILES = ("full", "standard", "clean")
-FULL_EXTRA = ("google", "bing", "yahoo", "qwant")
+FULL_EXTRA = ("google", "bing", "yahoo", "qwant")      # the full profile of a pin without "engines_off" (before 1.3.1)
+MAX_WAIT_S = 6.0                                       # the longest one search waits for its engines
 CLEAN = ("wikipedia", "wikidata", "github", "stackoverflow", "arxiv", "openalex", "crossref", "hackernews")
 NO_WINDOW = 0x08000000
 # Wikipedia, Wikidata and OpenStreetMap require contact details in the User-Agent (Wikimedia's User-Agent policy);
@@ -196,6 +200,42 @@ def version_frozen(pin: dict) -> str:
 
 # ------------------------------------------------------------------ settings
 
+def engines_off(settings_yml: str) -> list[str]:
+    """The engines a SearXNG settings.yml ships turned off (disabled: true) that SearXNG still loads (not inactive).
+    Read line by line from its fixed layout ("  - name: x" and "    disabled: true" under it), so no YAML library."""
+    out, name, flags = [], None, set()
+
+    def done():
+        if name and "disabled" in flags and "inactive" not in flags:
+            out.append(name)
+
+    inside = False
+    for line in settings_yml.splitlines():
+        if not inside:
+            inside = line.rstrip() == "engines:"
+            continue
+        if line and not line.startswith((" ", "#")):          # the next top-level key ends the list
+            break
+        m = re.match(r"^  - name: *(.+?) *$", line)
+        if m:
+            done()
+            name, flags = m.group(1).strip("'\""), set()
+            continue
+        m = re.match(r"^    (disabled|inactive): *(true|True|yes) *$", line)
+        if m and name:
+            flags.add(m.group(1))
+    done()
+    return out
+
+
+def pin_engines_off() -> list[str]:
+    try:
+        names = json.loads(PIN_FILE.read_text(encoding="utf-8")).get("engines_off")
+    except (OSError, ValueError):
+        names = None
+    return [str(n) for n in names] if isinstance(names, list) and names else list(FULL_EXTRA)
+
+
 def settings_text(profile: str, port: int, secret: str, contact: str = CONTACT) -> str:
     """settings.yml as JSON (YAML reads JSON), merged by SearXNG with its own defaults."""
     wiki = {"name": "wikipedia", "display_type": ["infobox", "list"]}
@@ -206,10 +246,13 @@ def settings_text(profile: str, port: int, secret: str, contact: str = CONTACT) 
         "server": {"bind_address": "127.0.0.1", "port": port, "secret_key": secret, "limiter": False,
                    "public_instance": False, "image_proxy": False, "method": "GET"},
         "valkey": {"url": False},
-        "outgoing": {"request_timeout": 5.0},
+        # A search waits for its slowest engine. Some engines set 20 s for themselves; with every engine on, each
+        # search then took 20 s (2026-12-02). max_request_timeout keeps the wait where it was before (6 s): what
+        # a slow engine has not answered by then is left out of that search.
+        "outgoing": {"request_timeout": 5.0, "max_request_timeout": MAX_WAIT_S},
     }
     if profile == "full":
-        cfg["engines"] = [wiki] + [{"name": n, "disabled": False} for n in FULL_EXTRA]
+        cfg["engines"] = [wiki] + [{"name": n, "disabled": False} for n in pin_engines_off() if n != "wikipedia"]
     elif profile == "clean":
         cfg["use_default_settings"] = {"engines": {"keep_only": list(CLEAN)}}
         cfg["engines"] = [{**wiki, "disabled": False}, {"name": "wikidata", "display_type": ["infobox", "list"]}] + [

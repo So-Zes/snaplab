@@ -118,8 +118,8 @@ class WebMCP:
                     raise ValueError("unknown web argument")
                 if not isinstance(args.get(field), str) or not args[field].strip() or len(args[field]) > (2000 if field == "query" else 8000):
                     raise ValueError("web argument is empty or too long")
-                if name == "web_search" and (type(args.get("count", 5)) is not int or not 1 <= args.get("count", 5) <= 10):
-                    raise ValueError("count must be between 1 and 10")
+                if name == "web_search" and (type(args.get("count", 5)) is not int or args.get("count", 5) < 1):
+                    raise ValueError("count must be a whole number of 1 or more")
                 with self.lock:
                     turn = self.turns.get(sid)
                 if not turn or not self.authorized(sid, token):

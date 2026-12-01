@@ -345,7 +345,8 @@ def search_duckduckgo(query: str, count: int) -> list[dict]:
 
 
 def search_brave(query: str, count: int, key: str) -> list[dict]:
-    url = "https://api.search.brave.com/res/v1/web/search?" + urllib.parse.urlencode({"q": query, "count": count})
+    # Brave's API answers 422 above 20 results per request (its own maximum).
+    url = "https://api.search.brave.com/res/v1/web/search?" + urllib.parse.urlencode({"q": query, "count": min(count, 20)})
     status, hdrs, body, _ = _http(url, headers={"Accept": "application/json", "X-Subscription-Token": key})
     if status == 429:
         raise SearchError("limit", "Brave Search says the key's limit is used up for now", _retry_after(hdrs))
@@ -361,7 +362,7 @@ def search_brave(query: str, count: int, key: str) -> list[dict]:
 
 def search_tavily(query: str, count: int, key: str | None) -> list[dict]:
     """With key=None this is Tavily's keyless access: free, limited per connection (docs.tavily.com, "keyless")."""
-    payload = json.dumps({"query": query, "max_results": count}).encode()
+    payload = json.dumps({"query": query, "max_results": min(count, 20)}).encode()   # Tavily's own maximum is 20
     headers = {"Content-Type": "application/json"}
     if key:
         headers["Authorization"] = f"Bearer {key}"
@@ -426,10 +427,8 @@ KANA = re.compile("[\u3040-\u30ff]")
 REFUSALS = ("captcha", "access denied", "too many requests", "suspended")
 
 
-def search_searxng(query: str, count: int, url: str) -> list[dict]:
-    """The JSON API of SearXNG (normally the one SnapLab installed on 127.0.0.1, see searxng.py). Japanese text asks
-    for Japanese pages. No results while engines failed is an error that names them."""
-    params = {"q": query, "format": "json", "pageno": 1}
+def _searxng_page(query: str, url: str, pageno: int) -> dict:
+    params = {"q": query, "format": "json", "pageno": pageno}
     if KANA.search(query):
         params["language"] = "ja"
     # X-Real-IP: SearXNG trusts it from 127.0.0.1 and does not log a missing client address for each search.
@@ -449,21 +448,39 @@ def search_searxng(query: str, count: int, url: str) -> list[dict]:
     if status != 200:
         raise SearchError("http", f"SearXNG answered HTTP {status}")
     try:
-        data = json.loads(body.decode("utf-8", "replace"))
+        return json.loads(body.decode("utf-8", "replace"))
     except ValueError:
         raise SearchError("http", "SearXNG did not answer with JSON") from None
-    out, seen = [], set()
-    for r in data.get("results") or []:
-        link = str(r.get("url") or "")
-        if not link.startswith(("http://", "https://")) or link in seen:
-            continue
-        seen.add(link)
-        out.append({"title": " ".join(html.unescape(str(r.get("title") or "")).split())[:200], "url": link[:2000],
-                    "snippet": " ".join(html.unescape(str(r.get("content") or "")).split())[:400]})
-        if len(out) >= count:
+
+
+def search_searxng(query: str, count: int, url: str) -> list[dict]:
+    """The JSON API of SearXNG (normally the one SnapLab installed on 127.0.0.1, see searxng.py). Japanese text asks
+    for Japanese pages. No results while engines failed is an error that names them. When the first page has fewer
+    results than asked for, the next pages are asked too, until the count is reached or a page adds nothing new."""
+    out, seen, failed, pageno = [], set(), [], 1
+    while len(out) < count:
+        try:
+            data = _searxng_page(query, url, pageno)
+        except SearchError:
+            if pageno == 1:
+                raise
+            break                                    # a later page failing keeps what the earlier ones gave
+        before = len(out)
+        for r in data.get("results") or []:
+            link = str(r.get("url") or "")
+            if not link.startswith(("http://", "https://")) or link in seen:
+                continue
+            seen.add(link)
+            out.append({"title": " ".join(html.unescape(str(r.get("title") or "")).split())[:200], "url": link[:2000],
+                        "snippet": " ".join(html.unescape(str(r.get("content") or "")).split())[:400]})
+            if len(out) >= count:
+                break
+        if pageno == 1:
+            failed = [(str(e[0]), str(e[1])) for e in data.get("unresponsive_engines") or []
+                      if isinstance(e, (list, tuple)) and len(e) == 2]
+        if len(out) == before:
             break
-    failed = [(str(e[0]), str(e[1])) for e in data.get("unresponsive_engines") or []
-              if isinstance(e, (list, tuple)) and len(e) == 2]
+        pageno += 1
     if not out and failed:
         said = "; ".join(f"{n}: {why}" for n, why in failed)[:400]
         refused = any(w in why.lower() for _, why in failed for w in REFUSALS)
@@ -559,7 +576,9 @@ class Searcher:
             raise SearchError("config", "empty query")
         if self.redactor:
             query = self.redactor.clean(query)
-        count = max(1, min(int(count or 5), 10))
+        # No cap of our own (2026-12-02): each service gives what it has (Brave and Tavily up to 20 per search, SearXNG
+        # pages until the count is reached or a page adds nothing new).
+        count = max(1, int(count or 5))
         sx = self.searxng
         if sx is not None and sx.enabled and sx.state == "error":
             sx.revive(every_s=120)               # it failed earlier: try again in the background for later searches

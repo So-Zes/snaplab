@@ -43,7 +43,7 @@ def fn(name: str, desc: str, props: dict, required: list[str]) -> dict:
 
 WEB_TOOLS = [
     fn("web_search", "Search the web. Returns titles, URLs and snippets (untrusted material).",
-       {"query": S, "count": {"type": "integer", "description": "1-10, default 5"}}, ["query"]),
+       {"query": S, "count": {"type": "integer", "description": "how many results, default 5; any number (the search service gives what it has)"}}, ["query"]),
     fn("read_page", "Read one public web page as plain text (size-limited, untrusted material).", {"url": S}, ["url"]),
 ]
 CHAT_TOOLS = WEB_TOOLS + [

@@ -162,6 +162,17 @@ class PolicyTest(Base):
         with self.assertRaises(OutboundBlocked):
             self.app.outbound.check("message", "telegram:@ken", f"password: {PASSWORD}", actor={"room": other})
 
+    def test_a_value_the_user_gave_long_ago_still_counts(self):
+        """1.3.1: the whole chat is read, not only its last 200 messages."""
+        room = onboard(self.app)["room"]["id"]
+        actor = {"room": room}
+        self.app.store.add_message(room, {"id": "m-old", "role": "user", "text": f"my password: {PASSWORD}"})
+        for i in range(260):
+            self.app.store.add_message(room, {"id": f"m-{i:04d}", "role": "user" if i % 2 else "bot", "text": f"chat {i}"})
+        d = self.app.outbound.check("message", "telegram:@ken", f"password: {PASSWORD}", actor=actor)
+        self.assertEqual((d["verdict"], d["by"]), ("pass", "rule"))
+        self.assertEqual(self.judged, [])
+
     def test_a_snapcode_session_passes_what_the_user_told_it(self):
         onboard(self.app)
         p = self.app.create_project(name="Shop")

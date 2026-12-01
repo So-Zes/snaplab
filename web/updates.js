@@ -39,6 +39,7 @@
   function repaint() {
     const old = document.getElementById("set-updates");
     if (old && old.replaceWith) old.replaceWith(settingsCard());
+    document.querySelectorAll("#upd-pill").forEach((el) => { if (el.replaceWith) el.replaceWith(pill()); });
     const home = document.getElementById("home-update");
     if (S.route && S.route.name === "home" && !U.typingIn(U.$("#app"))) {
       if (home && home.replaceWith) home.replaceWith(homeCard() || h("div", { id: "home-update", hidden: true }));
@@ -159,17 +160,40 @@
         h("div", { class: "qcard-actions" }, more,
           h("button", { class: "btn ghost small", type: "button", onclick: () => act({ action: "dismiss" }) }, t("common.close")))));
     }
-    if (v.mode === "ask" && v.available && v.installable && v.dismissed !== lt.version) {
-      return wrap("ready", h("div", { class: "card upd-home-card" },
-        h("b", {}, t("updates.home.ready", { version: lt.version })),
-        h("p", { class: "hint" }, t("updates.home.ready.d")),
-        h("div", { class: "qcard-actions" }, more,
-          h("button", { class: "btn ghost small", type: "button", onclick: () => act({ action: "dismiss" }) }, t("updates.home.later")),
-          h("button", { class: "btn primary small", type: "button", onclick: install }, t("updates.install")))));
-    }
-    return null;
+    return null;      // a version that is ready but not installed yet is the button at the top right (pill below)
   }
   EXT.home.unshift(() => homeCard() || h("div", { id: "home-update", hidden: true }));    // first: it is about SnapLab itself
 
-  window.SnapLabUpdates = { settingsCard, homeCard, setView, resultText, poll: () => poll(), isDown: () => down };
+  // ------------------------------------------------------------------ the button at the top right (2026-12-02)
+  // So: "when an update has come, install it in the background while SnapLab is not working, or show at the top
+  // right that an update has come when the app is opened". Both: "auto" installs it when nothing is running, and
+  // until then (and always in "ask") this button shows that it has come; it opens the notes and Update now.
+  const ready = (v) => v && !v.busy && v.available && v.installable && v.mode !== "off" && v.latest &&
+    !(v.skipped || []).includes(v.latest.version);
+  function pill() {
+    const v = V();
+    if (v && v.busy) {
+      return h("button", { class: "upd-pill busy", id: "upd-pill", type: "button", "aria-label": t("updates.busy", { version: v.busy.to || "" }),
+        onclick: () => U.go("#/settings/updates") }, h("span", { class: "spinner" }), h("span", { class: "upd-pill-t" }, t("updates.pill.busy")));
+    }
+    if (!ready(v)) return h("span", { id: "upd-pill", hidden: true });
+    return h("button", { class: "upd-pill", id: "upd-pill", type: "button", title: t("updates.home.ready", { version: v.latest.version }),
+      "aria-label": t("updates.home.ready", { version: v.latest.version }), onclick: readySheet },
+      icon("refresh"), h("span", { class: "upd-pill-t" }, t("updates.pill")));
+  }
+  function readySheet() {
+    const v = V();
+    if (!ready(v)) return;
+    const lt = v.latest;
+    let sh = null;
+    const now = h("button", { class: "btn primary wide", type: "button", onclick: () => { if (sh) sh.close(); install(); } }, icon("refresh"), t("updates.install"));
+    const later = h("button", { class: "btn ghost wide", type: "button", onclick: () => { if (sh) sh.close(); } }, t("updates.home.later"));
+    sh = U.sheet(t("updates.home.ready", { version: lt.version }), [
+      h("p", { class: "lead-text" }, t("updates.home.ready.d")),
+      v.mode === "auto" ? h("p", { class: "hint" }, t("updates.waiting", { version: lt.version })) : null,
+      notes(v, true), now, later].filter(Boolean));
+  }
+  EXT.top.push(pill);
+
+  window.SnapLabUpdates = { settingsCard, homeCard, pill, readySheet, setView, resultText, poll: () => poll(), isDown: () => down };
 })();

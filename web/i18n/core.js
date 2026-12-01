@@ -30,10 +30,12 @@ window.snapRememberLang = function (lang) {
   try { localStorage.setItem("snaplab-lang", lang); } catch (_) {}
   document.cookie = "snaplab_lang=" + encodeURIComponent(lang) + "; Path=/; SameSite=Strict; Max-Age=31536000";
 };
+/* The language picked on this browser before (first setup, Settings); English otherwise. SnapLab starts in English
+   whatever the browser's or the PC's language is (2026-12-02); Japanese and the others are one tap away. */
 window.snapBrowserLang = function () {
   var saved;
   try { saved = localStorage.getItem("snaplab-lang"); } catch (_) {}
-  return window.snapPickLang(saved || navigator.language);
+  return window.snapPickLang(saved || "en");
 };
 /* The languages that have a file, in the order the server sent them: [{code, name, hello, locale}]. */
 window.snapLangs = function () {

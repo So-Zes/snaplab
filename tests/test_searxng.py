@@ -54,7 +54,10 @@ class FakeSearXNG:
                     return self.reply(outer.status, b"")
                 if path == "/search":
                     q = urllib.parse.parse_qs(query)
-                    return self.reply(200, json.dumps({"query": q.get("q", [""])[0], "results": outer.results,
+                    results = outer.results
+                    if callable(results):                    # a function of the page number (paging tests)
+                        results = results(int(q.get("pageno", ["1"])[0]))
+                    return self.reply(200, json.dumps({"query": q.get("q", [""])[0], "results": results,
                                                        "unresponsive_engines": outer.unresponsive}).encode())
                 self.reply(404, b"")
 
@@ -189,7 +192,14 @@ class SettingsFileTest(unittest.TestCase):
         full = self.load(searxng.settings_text("full", 1, "x"))
         self.assertIs(full["use_default_settings"], True)
         on = {e["name"] for e in full["engines"] if e.get("disabled") is False}
-        self.assertEqual(on, {"google", "bing", "yahoo", "qwant"})
+        # 1.3.1: every engine the pinned SearXNG ships turned off is turned on (So: remove every SearXNG restriction)
+        self.assertEqual(on, set(searxng.load_pin()["engines_off"]) - {"wikipedia"})
+        self.assertGreater(len(on), 150)
+        self.assertTrue({"google", "bing", "yahoo", "qwant", "brave", "yandex", "naver"} <= on)
+        self.assertEqual(full["outgoing"]["max_request_timeout"], searxng.MAX_WAIT_S, "a 20-second engine does not hold a search")
+        with patch.object(searxng, "PIN_FILE", Path(tempfile.gettempdir()) / "no-such-pin.json"):
+            old = self.load(searxng.settings_text("full", 1, "x"))      # a pin without the list: 1.3.0's four
+            self.assertEqual({e["name"] for e in old["engines"] if e.get("disabled") is False}, set(searxng.FULL_EXTRA))
         standard = self.load(searxng.settings_text("standard", 1, "x"))
         self.assertEqual([e["name"] for e in standard["engines"]], ["wikipedia"])
         clean = self.load(searxng.settings_text("clean", 1, "x"))
@@ -197,6 +207,17 @@ class SettingsFileTest(unittest.TestCase):
         self.assertTrue(all(e.get("disabled") is not True for e in clean["engines"]))
         self.assertEqual(self.load(searxng.settings_text("full", 1, "x", "mailto:me@example.com"))["general"]["contact_url"],
                          "mailto:me@example.com")
+
+    def test_engines_off_reads_settings_yml(self):
+        text = "\n".join([
+            "general:", "  debug: false", "engines:",
+            "  - name: google", "    engine: google", "    shortcut: go", "    disabled: true", "",
+            "  - name: duckduckgo", "    engine: duckduckgo",                      # on by default: not listed
+            "  # - name: commented", "  #   disabled: true",
+            "  - name: broken", "    engine: x", "    disabled: true", "    inactive: true",   # SearXNG does not load it
+            "  - name: \"360search videos\"", "    timeout: 20.0", "    disabled: true",
+            "doi_resolvers:", "  - name: not-an-engine", "    disabled: true", ""])
+        self.assertEqual(searxng.engines_off(text), ["google", "360search videos"])
 
     def test_the_secret_is_random_and_kept(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"SNAPLAB_SEARXNG_HOME": tmp}):
@@ -225,6 +246,28 @@ class JsonApiTest(unittest.TestCase):
         self.assertEqual(q["format"], ["json"])
         self.assertNotIn("language", q)
         self.assertEqual({k.lower(): v for k, v in headers.items()}.get("x-real-ip"), "127.0.0.1")
+
+    def test_more_than_a_page_reads_the_next_pages(self):
+        # 1.3.1: no cap of 10; pages are read until the count is reached or a page adds nothing new
+        page = lambda n: [{"title": f"r{n}-{i}", "url": f"https://example.com/{n}/{i}", "content": ""} for i in range(10)] if n <= 3 else []
+        self.fake.results = page
+        out = websearch.search_searxng("q", 25, self.fake.url)
+        self.assertEqual(len(out), 25)
+        self.assertEqual([urllib.parse.parse_qs(p.partition("?")[2])["pageno"] for p, _ in self.fake.requests], [["1"], ["2"], ["3"]])
+        self.fake.requests.clear()
+        self.assertEqual(len(websearch.search_searxng("q", 500, self.fake.url)), 30, "it stops when a page adds nothing")
+        self.assertEqual(len(self.fake.requests), 4)
+        self.fake.requests.clear()
+        self.assertEqual(len(websearch.search_searxng("q", 3, self.fake.url)), 3)
+        self.assertEqual(len(self.fake.requests), 1, "one page when it is enough")
+
+    def test_the_searcher_has_no_cap_of_its_own(self):
+        s = Searcher({"provider": "searxng"})
+        seen = []
+        with patch.object(s, "chain", return_value=[("searxng", "http://127.0.0.1:1")]), \
+             patch.object(s, "run", side_effect=lambda name, q, count, key: seen.append(count) or []):
+            s.search("q", 40)
+        self.assertEqual(seen, [40])
 
     def test_japanese_text_asks_for_japanese_pages(self):
         websearch.search_searxng("検索エンジン", 5, self.fake.url)

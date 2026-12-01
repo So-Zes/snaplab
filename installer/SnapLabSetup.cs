@@ -25,8 +25,8 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("SnapLab Setup")]
 [assembly: AssemblyProduct("SnapLab")]
 [assembly: AssemblyCompany("So-Zes")]
-[assembly: AssemblyVersion("1.3.0.0")]
-[assembly: AssemblyFileVersion("1.3.0.0")]
+[assembly: AssemblyVersion("1.3.1.0")]
+[assembly: AssemblyFileVersion("1.3.1.0")]
 
 namespace SnapLabSetup
 {
@@ -276,10 +276,11 @@ namespace SnapLabSetup
         }
     }
 
-    // Messages in English and Japanese; other languages use English.
+    // Messages in English, whatever the language of Windows (2026-12-02: SnapLab is English by default). The Japanese
+    // texts are kept for `SnapLab-Setup.exe --lang=ja`.
     static class T
     {
-        static readonly bool Ja = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "ja";
+        public static readonly bool Ja = Array.IndexOf(Environment.GetCommandLineArgs(), "--lang=ja") >= 0;
         static readonly Dictionary<string, string[]> S = new Dictionary<string, string[]>
         {
             { "title", new[] { "SnapLab Setup", "SnapLab セットアップ" } },
@@ -881,7 +882,7 @@ namespace SnapLabSetup
             Text = T.Get("title");
             AutoScaleMode = AutoScaleMode.Dpi;
             AutoScaleDimensions = new SizeF(96F, 96F);
-            string face = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "ja" ? "Yu Gothic UI" : "Segoe UI";
+            string face = T.Ja ? "Yu Gothic UI" : "Segoe UI";
             body = new Font(face, 10F);
             heading = new Font(face, 16F, FontStyle.Bold);
             small = new Font(face, 9F);
