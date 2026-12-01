@@ -313,8 +313,10 @@ class Outbound:
             if m.get("work_notice"):                     # "... started SnapCode ...": one quiet line
                 return "", "<i>" + escape(text.split("\n")[0]) + "</i>"
             return text, ""
-        head = f"<i>{escape(self.app.t('telegram.from_app'))}</i>"
-        return m.get("text") or "", head
+        if m.get("source") == "telegram":                # written in another Telegram chat of this room
+            who = (m.get("tg") or {}).get("name") or self.app.t("telegram.badge")
+            return m.get("text") or "", f"<i>{escape(who)}</i>"
+        return m.get("text") or "", f"<i>{escape(self.app.t('telegram.from_app'))}</i>"
 
     def reply_target(self, chat_id, m: dict, room: dict):
         """In a group, a reply points at the Telegram message it answers."""

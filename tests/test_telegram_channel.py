@@ -231,6 +231,12 @@ class RoutingTest(Channel):
         self.assertIn("[Rita, on Telegram] Hi, Rita here", text)
         # both people's chats show the room's replies
         self.assertTrue(self.fake.wait(lambda: self.fake.texts(444) and self.fake.texts(444)[-1] == "Hello from the bot."))
+        # with mirroring, what one person wrote reaches the other's chat under their name (and not their own chat)
+        self.tg.action({"action": "options", "mirror": True})
+        self.fake.message("Second from Rita", user_id=444, first_name="Rita")
+        self.assertTrue(self.fake.wait(lambda: "<i>Rita</i>\nSecond from Rita" in self.fake.texts(111)))
+        time.sleep(0.3)
+        self.assertFalse(any("Second from Rita" in t for t in self.fake.texts(444)))
 
     def test_commands_switch_rooms_and_bots(self):
         wren = self.app.create_bot(name="Wren", role="research")
