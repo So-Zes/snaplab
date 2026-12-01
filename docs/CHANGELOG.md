@@ -43,7 +43,8 @@ for 1.3. The lead bot has full authority, including reassigning any bot's work (
   merge, forget and show again), Team work (every bot's open work, hand over with a note), and the Now and skills
   cards on a bot's screen. They are reached from a new fold on the Dashboard; a scheduled task shows its skill.
 - API: `/api/skills`, `/api/people`, `/api/teamwork` (`teamwork_api.py`). Tests: `tests/test_skills_library.py`,
-  `tests/test_people_cards.py`, `tests/test_teamwork_handoff.py`, `node tests/teamwork_ui.mjs`.
+  `tests/test_people_cards.py`, `tests/test_teamwork_handoff.py`, `tests/test_teamwork_server.py` (over HTTP),
+  `node tests/teamwork_ui.mjs`.
 
 ## 2026-12-01 Version 1.2.2: the warning band no longer hides the page
 

@@ -251,7 +251,7 @@ def find_item(app, ref: str) -> dict:
                   "owner": _bot_owner(s), "status": s.get("status"), "room": s.get("room"), "provider": "session",
                   "can_hand_off": True}
     if it is None:
-        raise LookupError(f"no open work item {ref!r}; team_overview lists them")
+        raise LookupError(f"no such open work item {ref!r}; team_overview lists them")
     return it
 
 

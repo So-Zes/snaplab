@@ -93,7 +93,7 @@ class TeamworkTest(unittest.TestCase):
         self.assertIn("cannot be handed over", call(self.box, "hand_off", item="card:" + q["id"], to="Wi").content)
         self.assertIn("already", call(self.box, "hand_off", item="s-0000aaaa", to="Marlin").content)
         self.assertIn("no bot", call(self.box, "hand_off", item="s-0000aaaa", to="Nobody").content)
-        self.assertIn("no open work item", call(self.box, "hand_off", item="t-ffffffff", to="Wi").content)
+        self.assertIn("no such open work item", call(self.box, "hand_off", item="t-ffffffff", to="Wi").content)
 
     def test_any_bot_hands_over_its_own_work_and_the_user_reassigns_anything(self):
         wbox = Toolbox(self.app, self.wi, room=self.wi_dm, lang="en")
