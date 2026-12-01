@@ -136,9 +136,10 @@ sudo bash tools/setup_worker.sh
 ```
 
 The script installs the same desktop packages, sets the slice limits above and enables the account's systemd user
-manager. Install Codex and Chrome or Chromium (found on `PATH` as `chromium`, `chromium-browser` or
-`google-chrome`) separately; snap-packaged browsers may not work in Bubblewrap. No provider key belongs on the
-worker. Configure `codex.remote.host` and `ssh_exe`. The desktop is on by default for Codex and Pi turns
+manager. Install Codex and a browser separately: Google Chrome (x86-64 or ARM64; each job's sandbox shows
+`/opt/google/chrome` read-only) or a Chromium installed under `/usr`, found on `PATH` as `chromium`,
+`chromium-browser` or `google-chrome`. Snap-packaged browsers do not start in Bubblewrap. No provider key belongs on
+the worker. Configure `codex.remote.host` and `ssh_exe`. The desktop is on by default for Codex and Pi turns
 (`codex.remote.desktop=false` turns it off). `codex.remote.desktop_size`, for example `"1280x800"`, changes the
 screen size (default 1024x768). The helpers are sent with each task.
 

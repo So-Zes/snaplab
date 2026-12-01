@@ -2,6 +2,21 @@
 
 Newest first. Each entry: the date, what changed, and why.
 
+## Unreleased
+
+### 2026-12-01 ARM64 and a Raspberry Pi 5 that stays on
+
+Why: a collaborator wants to run SnapLab day and night on a Raspberry Pi 5 (ARM64) as his "software factory". On
+ARM64 the workspace setup installed no browser (Google Chrome only on x86-64), so SnapCode's browser and desktop work
+failed with "Chromium is not installed here", and Linux had been tried only on Ubuntu 24.04 x86-64.
+
+- **Chrome inside a Linux worker's job sandbox** (`remote_worker.isolated_command`): the sandbox now shows
+  `/opt/google/chrome` read-only. `/usr/local/bin/chromium` links there, but only the WSL wrapper bound that folder,
+  so on every Linux worker, x86-64 included, a job reported "Chromium is not installed here". Checked on Debian 13
+  x86-64: the 1.2.2 sandbox fails that way, the new one opens a page with WebGL.
+- **`browser.mjs` exits on an error**: `open FILE` with no browser printed the error and then waited forever (the file
+  server it had opened kept Node alive, with no time limit). It now exits after writing the error.
+
 ## 2026-12-01 Version 1.2.2: the warning band no longer hides the page
 
 Why: found while the 1.2.1 fixes were checked on a copy of the owner's own SnapLab. When something needs attention (for

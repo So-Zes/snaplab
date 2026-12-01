@@ -693,4 +693,8 @@ async function main() {
   process.exitCode = out.steps.every((s) => s.ok !== false) ? 0 : 1;
 }
 
-main().catch((e) => { console.log(JSON.stringify({ ok: false, error: String(e && e.message || e) })); process.exitCode = 1; });
+// Exit after the error is written: a file server opened before it (open FILE with no browser installed) would
+// otherwise keep Node waiting, with no time limit.
+main().catch((e) => {
+  process.stdout.write(JSON.stringify({ ok: false, error: String(e && e.message || e) }) + "\n", () => process.exit(1));
+});
