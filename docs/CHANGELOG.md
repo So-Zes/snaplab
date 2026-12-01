@@ -4,6 +4,21 @@ Newest first. Each entry: the date, what changed, and why.
 
 ## Unreleased
 
+### Review fixes (2026-12-01)
+
+Why: a hands-on review of the 1.3 candidate (a fresh installation, Codex CLI as the model, PC and phone sizes, light
+and dark, Japanese and English) found raw keys, English in the Japanese screens, a check-in left behind by a handoff
+and layout faults where the seven workstreams meet.
+
+- Team work: goals and triggers have names in every language (`teamwork.kind.goal`, `teamwork.kind.trigger` showed as
+  keys on the screen and in handoff notes). A test checks that every registered kind has a name in en, ja and ru.
+- Handing a goal over moves its check-in too (`teamwork_auto._move_checkin`): the same scheduled task gets the new
+  owner and a chat it is in, and the wake-up note says so. Before, the check-in kept running for the old bot.
+- Work items carry their raw values in `ui` (schedule, next run, skill, steps, due date, trigger source, project,
+  plan) and the Team work screen and the Now card say them in the user's language ("毎日 19:00 · 次：明日 19:00"
+  instead of "every day at 19:00, next 2026-12-02T19:00:00+09:00"; states such as "active" in words). Bots still get
+  the English lines; `teamwork.lean` leaves `ui` out of `team_overview` and `my_status`.
+
 ### Putting the 1.3 workstreams together (2026-12-01)
 
 Why: seven workstreams were built side by side; where they meet, each should see the others.

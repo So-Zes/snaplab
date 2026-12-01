@@ -55,7 +55,9 @@ def _sessions(app) -> list[dict]:
             detail += f", step {pl.get('done', 0)}/{pl['total']}" + (f": {pl['now']}" if pl.get("now") else "")
         out.append({"id": "session:" + s["id"], "kind": "session", "title": s.get("title") or s["id"],
                     "owner": _bot_owner(s), "status": s.get("status"), "room": s.get("room"), "detail": detail,
-                    "ref": f"#/session/{s['id']}", "since": s.get("updated") or s.get("created")})
+                    "ref": f"#/session/{s['id']}", "since": s.get("updated") or s.get("created"),
+                    "ui": {"project": names.get(s.get("project"), s.get("project")),
+                           "plan": {k: pl.get(k) for k in ("done", "total", "now")} if pl.get("total") else None}})
     return out
 
 
@@ -98,7 +100,8 @@ def _tasks(app) -> list[dict]:
                     "owner": t.get("bot"), "status": t.get("status"), "room": t.get("room"),
                     "detail": describe(t["schedule"]) + (f", next {t['next_run']}" if t.get("next_run") else "")
                     + (f", skill {t['skill']}" if t.get("skill") else ""),
-                    "ref": "#/dashboard", "since": t.get("created")})
+                    "ref": "#/dashboard", "since": t.get("created"),
+                    "ui": {"schedule": t["schedule"], "next_run": t.get("next_run"), "skill": t.get("skill")}})
     return out
 
 
@@ -131,7 +134,8 @@ def _projects(app) -> list[dict]:
         out.append({"id": "project:" + p["id"], "kind": "project", "title": p["name"], "owner": p.get("bot"),
                     "status": "owner", "detail": (p.get("description") or "")[:160]
                     + (f" (shared with {', '.join(shared)})" if shared else ""),
-                    "ref": f"#/project/{p['id']}", "since": p.get("created")})
+                    "ref": f"#/project/{p['id']}", "since": p.get("created"),
+                    "ui": {"description": (p.get("description") or "")[:160], "shared": shared}})
     return out
 
 
@@ -156,7 +160,7 @@ def _project_reassign(app, item, to):
 def _cards(app) -> list[dict]:
     return [{"id": "card:" + q["id"], "kind": "card", "title": q.get("question", "")[:120], "owner": q.get("bot"),
              "status": "waiting for the user", "room": q.get("room"), "detail": q.get("kind"),
-             "ref": f"#/room/{q.get('room')}", "since": q.get("created")}
+             "ref": f"#/room/{q.get('room')}", "since": q.get("created"), "ui": {}}
             for q in app.store.questions() if q.get("status") == "open"]
 
 
@@ -334,13 +338,13 @@ def status(app, bot: dict, toolbox=None) -> dict:
         sessions.append(row)
     tasks = [{"id": t["id"], "title": t.get("title"), "kind": "wake-up" if t["schedule"]["kind"] == "once" else "task",
               "when": describe(t["schedule"]), "next_run": t.get("next_run"), "status": t.get("status"),
-              **({"skill": t["skill"]} if t.get("skill") else {})}
+              **({"skill": t["skill"]} if t.get("skill") else {}), "ui": {"schedule": t["schedule"]}}
              for t in app.tasks.for_bot(b["id"]) if t.get("status") in ("active", "paused")]
     cards = [{"id": q["id"], "question": q.get("question"), "room": q.get("room"), "since": q.get("created")}
              for q in st.questions() if q.get("status") == "open" and q.get("bot") == b["id"]]
     projects = [{"id": p["id"], "name": p["name"], "as": "owner" if p.get("bot") == b["id"] else "shared"}
                 for p in st.projects() if p.get("bot") == b["id"] or b["id"] in (p.get("shared_with") or [])]
-    other = [{k: it.get(k) for k in ("id", "kind", "title", "status", "detail")} for it in mine
+    other = [{k: it.get(k) for k in ("id", "kind", "title", "status", "detail", "ref", "ui")} for it in mine
              if it["kind"] not in ("session", "task", "wakeup", "project", "card")]
     box = toolbox or tools_mod.Toolbox(app, b)
     names = [t["function"]["name"] for t in box.schemas()]
@@ -380,6 +384,16 @@ def status(app, bot: dict, toolbox=None) -> dict:
     }
 
 
+def lean(view):
+    """A view for a bot: without the "ui" parts (raw schedules, numbers) the screens use to say it in the user's
+    language; the English "detail" and "when" say the same to a model."""
+    if isinstance(view, dict):
+        return {k: lean(v) for k, v in view.items() if k != "ui"}
+    if isinstance(view, list):
+        return [lean(v) for v in view]
+    return view
+
+
 # ------------------------------------------------------------------ bot tools
 
 def _fn(name: str, desc: str, props: dict, required: list[str]) -> dict:
@@ -409,7 +423,7 @@ class WorkTools:
 
     def t_team_overview(self, bot: str = "") -> ToolResult:
         view = overview(self.app, bot)
-        return ToolResult(json.dumps(view, ensure_ascii=False), chip={"detail": f"{len(view['bots'])} bots"})
+        return ToolResult(json.dumps(lean(view), ensure_ascii=False), chip={"detail": f"{len(view['bots'])} bots"})
 
     def t_hand_off(self, item: str, to: str, note: str = "") -> ToolResult:
         out = handoff(self.app, item, to, note=note, actor=self.bot, source_room=(self.room or {}).get("id"),
@@ -420,4 +434,4 @@ class WorkTools:
     def t_my_status(self) -> ToolResult:
         view = status(self.app, self.bot, toolbox=self)
         view["now"]["this_reply"] = "you are writing it now (this turn)" if self.room else None
-        return ToolResult(json.dumps(view, ensure_ascii=False), chip={"detail": self.bot["name"]})
+        return ToolResult(json.dumps(lean(view), ensure_ascii=False), chip={"detail": self.bot["name"]})

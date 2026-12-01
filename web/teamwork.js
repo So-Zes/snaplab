@@ -9,8 +9,40 @@
   // Fill an element anew. Kids may be null (left out) or lists, as with h(); replaceChildren would add "null".
   const put = (el, ...kids) => { el.replaceChildren(); U.append(el, kids); return el; };
 
-  const kindIcon = { session: "terminal", task: "calendar", wakeup: "clock", project: "folder", card: "help" };
+  const kindIcon = { session: "terminal", task: "calendar", wakeup: "clock", project: "folder", card: "help", goal: "steps", trigger: "connection" };
   const botName = (id) => (U.bot(id) || {}).name || "";
+  // Whether a string exists (in this language or in English). Without the language files (the UI tests) every key does.
+  const has = (key) => { const all = window.SNAPLAB_I18N; return !all || key in (all[U.S.lang] || {}) || key in (all.en || {}); };
+  const dayText = (d) => { const x = new Date(String(d) + "T00:00:00"); return isNaN(x) ? String(d) : x.toLocaleDateString(t("lang.locale"), { month: "short", day: "numeric" }); };
+  const normSt = (st) => (["running", "queued"].includes(st) ? st : st === "done" || st === "idle" ? "done" : st);
+
+  // A work item said in the user's language: its kind, its state and a few details (the server sends the raw values in
+  // "ui"; "detail" is the English line the bots read, shown only for a kind this screen does not know).
+  function kindText(it) { return has("teamwork.kind." + it.kind) ? t("teamwork.kind." + it.kind) : it.kind; }
+  function statusText(it) {
+    const st = it.status || "";
+    if (it.kind === "session") return has("session.status." + normSt(st)) ? t("session.status." + normSt(st)) : st;
+    if (it.kind === "goal") return has("goal.status." + st) ? t("goal.status." + st) : st;
+    if (["task", "wakeup", "trigger"].includes(it.kind)) return st === "paused" ? t("task.paused") : "";
+    if (it.kind === "project") return t("teamwork.status.owner");
+    if (it.kind === "card") return t("teamwork.now.waiting");
+    return has("teamwork.status." + st) ? t("teamwork.status." + st) : st;
+  }
+  function detailParts(it) {
+    const u = it.ui;
+    if (!u) return it.detail ? [it.detail] : [];
+    if (it.kind === "task" || it.kind === "wakeup") return [u.schedule ? U.whenText(u.schedule) : "",
+      u.next_run && it.status !== "paused" ? t("task.next", { when: U.relDay(u.next_run) }) : "", u.skill ? t("teamwork.d.skill", { name: u.skill }) : ""];
+    if (it.kind === "goal") return [u.steps_total ? t("goal.steps", { done: u.steps_done || 0, total: u.steps_total }) : t("teamwork.d.nosteps"),
+      u.due ? t("goal.due", { date: dayText(u.due) }) : ""];
+    if (it.kind === "trigger") return [has("teamwork.src." + u.source) ? t("teamwork.src." + u.source) : t("teamwork.src.other", { kind: u.source || "" })];
+    if (it.kind === "session") return [u.project ? t("teamwork.d.project", { name: u.project }) : "",
+      u.plan && u.plan.total ? t("home.steps", { done: u.plan.done || 0, total: u.plan.total }) + (u.plan.now ? " · " + u.plan.now : "") : ""];
+    if (it.kind === "project") return [u.description || "", (u.shared || []).length ? t("teamwork.d.shared", { names: u.shared.map((id) => botName(id) || id).join(t("list.sep")) }) : ""];
+    if (it.kind === "card") return [];
+    return it.detail ? [it.detail] : [];
+  }
+  function itemLine(it) { return [kindText(it), statusText(it), ...detailParts(it)].filter(Boolean).join(" · "); }
 
   async function loadSkills() { X.skills = await api("/api/skills"); return X.skills; }
   async function loadPeople() { X.people = await api("/api/people"); return X.people; }
@@ -302,7 +334,7 @@
   function itemRow(it, onDone) {
     return h("div", { class: "teamwork-item" },
       h("a", { class: "teamwork-item-main", href: it.ref || "#/dashboard" }, icon(kindIcon[it.kind] || "spark"),
-        h("span", { class: "teamwork-item-text" }, h("b", {}, it.title), h("span", { class: "muted" }, t("teamwork.kind." + it.kind) + (it.status ? " · " + it.status : "") + (it.detail ? " · " + it.detail : "")))),
+        h("span", { class: "teamwork-item-text" }, h("b", {}, it.title), h("span", { class: "muted" }, itemLine(it)))),
       it.can_hand_off ? h("button", { class: "btn ghost small", type: "button", onclick: () => handSheet(it, onDone) }, icon("users"), t("teamwork.hand")) : null);
   }
 
@@ -335,12 +367,15 @@
       n.replying.forEach((r) => rows.push(h("p", { class: "teamwork-live" }, h("span", { class: "spinner sm" }),
         t("teamwork.now.replying", { where: r.room_name || r.room }) + ((r.tools || []).length ? " · " + r.tools.map((c) => c.name).join(", ") : ""))));
       n.sessions.forEach((s) => rows.push(h("a", { class: "teamwork-item-main", href: "#/session/" + s.id }, icon("terminal"),
-        h("span", { class: "teamwork-item-text" }, h("b", {}, s.title || s.id), h("span", { class: "muted" }, s.status + (s.step ? " · " + s.step : "") + (s.doing ? " · " + s.doing : ""))))));
+        h("span", { class: "teamwork-item-text" }, h("b", {}, s.title || s.id), h("span", { class: "muted" },
+          [statusText({ kind: "session", status: s.status }), s.step ? t("home.steps", { done: s.step.split("/")[0], total: s.step.split("/")[1] }) : "", s.doing || ""].filter(Boolean).join(" · "))))));
       n.tasks.slice(0, 4).forEach((x) => rows.push(h("div", { class: "teamwork-item-main" }, icon(x.kind === "wake-up" ? "clock" : "calendar"),
-        h("span", { class: "teamwork-item-text" }, h("b", {}, x.title), h("span", { class: "muted" }, x.when + (x.next_run ? " · " + U.relTime(x.next_run) : ""))))));
+        h("span", { class: "teamwork-item-text" }, h("b", {}, x.title), h("span", { class: "muted" },
+          [x.ui && x.ui.schedule ? U.whenText(x.ui.schedule) : x.when, x.status === "paused" ? t("task.paused") : x.next_run ? t("task.next", { when: U.relDay(x.next_run) }) : ""].filter(Boolean).join(" · "))))));
       n.waiting_cards.forEach((q) => rows.push(h("a", { class: "teamwork-item-main", href: "#/room/" + q.room }, icon("help"),
         h("span", { class: "teamwork-item-text" }, h("b", {}, q.question), h("span", { class: "muted" }, t("teamwork.now.waiting"))))));
-      (n.other_work || []).forEach((x) => rows.push(h("div", { class: "teamwork-item-main" }, icon("spark"), h("span", { class: "teamwork-item-text" }, h("b", {}, x.title), h("span", { class: "muted" }, x.kind)))));
+      (n.other_work || []).forEach((x) => rows.push(h(x.ref ? "a" : "div", { class: "teamwork-item-main", href: x.ref || null }, icon(kindIcon[x.kind] || "spark"),
+        h("span", { class: "teamwork-item-text" }, h("b", {}, x.title), h("span", { class: "muted" }, itemLine(x))))));
       if (!rows.length) rows.push(h("p", { class: "hint" }, t("teamwork.now.idle", { name: b.name })));
       put(card, h("div", { class: "card-h row" }, icon("progress"), h("span", {}, t("teamwork.now"))), ...rows,
         h("details", { class: "teamwork-access" }, h("summary", {}, t("teamwork.access", { n: a.tools.length, m: a.mcp_servers.length })),

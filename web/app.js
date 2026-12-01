@@ -4841,7 +4841,7 @@
   // event handlers, and draw with the helpers below (SnapLab 1.3: Skills, People and Team work are in teamwork.js).
   const ext = (name) => (window.snapExt || {})[name];
   window.snapUI = {
-    S, h, append, $, $$, t, tv, icon, api, go, render: () => render(), esc, md, plain, relTime, clockTime, bot, avatar,
+    S, h, append, $, $$, t, tv, icon, api, go, render: () => render(), esc, md, plain, relTime, clockTime, bot, avatar, whenText, relDay,
     screen: (opts, body, extra) => screen(opts, body, extra), sheet: (title, body, onClose) => sheet(title, body, onClose),
     confirmSheet: (title, body, ok) => confirmSheet(title, body, ok), toast: (text, kind) => toast(text, kind),
     fail: (e) => fail(e), field, autosize, typingIn, statusPill, sessionRow, dashboardFold, fab,

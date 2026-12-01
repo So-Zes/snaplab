@@ -114,13 +114,22 @@ const byText = (root, tag, text) => root.querySelectorAll(tag).find((x) => x.tex
       { id: "b-00000001", name: "Lead", lead: true, replying_in: ["Lead"], items: [
         { id: "session:s-00000001", kind: "session", title: "Fix login", status: "review", can_hand_off: true, owner: "b-00000001", ref: "#/session/s-00000001" },
         { id: "card:q-00000001", kind: "card", title: "Which colour?", can_hand_off: false, owner: "b-00000001" }] },
-      { id: "b-00000002", name: "Wi", lead: false, replying_in: [], items: [] }], unowned: [], recent_handoffs: [] };
+      { id: "b-00000002", name: "Wi", lead: false, replying_in: [], items: [
+        { id: "goal:g-1", kind: "goal", title: "Trip", status: "active", detail: "0/3 steps, due 2026-12-06", can_hand_off: true, owner: "b-00000002",
+          ui: { steps_done: 0, steps_total: 3, due: "2026-12-06" } },
+        { id: "trigger:tr-1", kind: "trigger", title: "Parcel", status: "active", detail: "webhook trigger", can_hand_off: true, owner: "b-00000002", ui: { source: "webhook" } },
+        { id: "task:t-1", kind: "task", title: "Check in", status: "active", detail: "every day at 19:00, next 2026-12-02T19:00:00+09:00", can_hand_off: true,
+          owner: "b-00000002", ui: { schedule: { kind: "daily", time: "19:00" }, next_run: "2026-12-02T19:00:00+09:00", skill: null } }] }], unowned: [], recent_handoffs: [] };
     return { to: "Wi" };
   };
   tw.renderTeamwork(); await settle();
   assert.ok(shown.body.textContent.includes("teamwork.replying"));
+  // Review 2026-12-01: kinds, states and details are said in the user's language, never as keys or English lines
+  const text = shown.body.textContent;
+  for (const k of ["teamwork.kind.goal", "goal.status.active", "goal.steps", "goal.due", "teamwork.kind.trigger", "teamwork.src.webhook", "task.when.daily", "task.next"]) assert.ok(text.includes(k), k);
+  for (const raw of ["0/3 steps", "webhook trigger", "every day at", "T19:00:00", " · active"]) assert.ok(!text.includes(raw), raw);
   const buttons = shown.body.querySelectorAll("button").filter((b) => b.textContent.includes("teamwork.hand"));
-  assert.equal(buttons.length, 1, "a card for the user cannot be handed over");
+  assert.equal(buttons.length, 4, "a card for the user cannot be handed over (the session, goal, trigger and task can)");
   await buttons[0].emit("click");
   const sheet = ui.activeSheets.at(-1).panel;
   sheet.querySelector("textarea").value = "Please finish it";
@@ -134,7 +143,8 @@ const byText = (root, tag, text) => root.querySelectorAll(tag).find((x) => x.tex
   context.reply = (path) => {
     if (path === "/api/teamwork/now/b-00000002") return { now: {
       now: { replying: [], sessions: [{ id: "s-00000001", title: "Fix login", status: "running", step: "2/5", doing: "Writing tests" }],
-             tasks: [{ id: "t-1", title: "Morning news", kind: "task", when: "every day at 08:00", next_run: null }], waiting_cards: [], other_work: [], handoffs: [] },
+             tasks: [{ id: "t-1", title: "Morning news", kind: "task", when: "every day at 08:00", next_run: "2030-01-01T08:00:00+09:00", ui: { schedule: { kind: "daily", time: "08:00" } } }], waiting_cards: [],
+             other_work: [{ id: "goal:g-1", kind: "goal", title: "Trip", status: "active", detail: "no steps yet", ref: "#/goal/g-1", ui: { steps_done: 0, steps_total: 0 } }], handoffs: [] },
       access: { tools: ["web_search", "hand_off"], mcp_servers: [{ server: "notes", label: "Notes", tools: 3 }], permissions: "Every bot in SnapLab has every tool.", skills: { pinned: [] } } } };
     if (path === "/api/skills") return { skills: [{ name: "weekly-report", description: "d" }], bots: { "b-00000002": ["weekly-report"] } };
     return {};
@@ -142,8 +152,11 @@ const byText = (root, tag, text) => root.querySelectorAll(tag).find((x) => x.tex
   const now = tw.nowCard({ id: "b-00000002", name: "Wi" });
   const sk = tw.skillsCard({ id: "b-00000002", name: "Wi" });
   await settle();
-  assert.ok(now.textContent.includes("Fix login") && now.textContent.includes("2/5"), "running work with its progress");
+  assert.ok(now.textContent.includes("Fix login") && now.textContent.includes("home.steps") && now.textContent.includes('"done":"2"'), "running work with its progress");
+  assert.ok(now.textContent.includes("session.status.running"), "the state in words");
   assert.ok(now.textContent.includes("Morning news"));
+  assert.ok(now.textContent.includes("task.when.daily") && now.textContent.includes("task.next") && !now.textContent.includes("every day at"), "the schedule in words");
+  assert.ok(now.textContent.includes("teamwork.kind.goal") && now.textContent.includes("teamwork.d.nosteps") && !now.textContent.includes("no steps yet"));
   assert.ok(now.textContent.includes("Every bot in SnapLab has every tool."), "the permissions are said plainly");
   assert.ok(now.textContent.includes("Notes (3)"));
   assert.deepEqual(sk.querySelectorAll("a").map((a) => a.attrs.href).filter((x) => x.startsWith("#/skills/")), ["#/skills/weekly-report"]);
