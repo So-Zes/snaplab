@@ -400,6 +400,7 @@
         break;
       }
       case "state.reload": load().then(redraw).catch(() => {}); break;
+      default: if (ext("onEvent")) ext("onEvent")(ev);        // skills.updated, people.updated, teamwork.updated
     }
   }
   // Redraw the current screen with new data. A room or a SnapCode page only updates its content, never its
@@ -836,7 +837,7 @@
       case "settings": return renderSettings();
       case "phone": return renderPhone();
       case "browser": return renderBrowser(r.id);
-      default: return renderChats();
+      default: return ((ext("screens") || {})[r.name] || renderChats)(r);      // skills, people, teamwork (teamwork.js)
     }
   }
 
@@ -1668,7 +1669,7 @@
       const first = text.split("\n")[0], rest = text.split("\n").slice(1).join("\n");
       const pill = m.linked_room ? h("a", { class: "sys-pill wrap dialogue-note", href: "#/room/" + m.linked_room }, icon("users"), h("span", {}, first), icon("right"))
         : m.session ? h("a", { class: "sys-pill", href: "#/session/" + m.session }, icon(m.key ? "check" : "terminal"), h("span", {}, first), icon("right"))
-        : h("div", { class: "sys-pill" + (m.assignment || (m.key || "").startsWith("srv.fresh") ? " wrap" : "") + ((m.key || "").startsWith("dialogue.") ? " wrap dialogue-note" : "") }, icon(m.assignment ? "folder" : "spark"), h("span", {}, m.assignment ? text : first));
+        : h("div", { class: "sys-pill" + (m.assignment || m.handoff || (m.key || "").startsWith("srv.fresh") ? " wrap" : "") + ((m.key || "").startsWith("dialogue.") ? " wrap dialogue-note" : "") }, icon(m.assignment ? "folder" : m.handoff ? "users" : "spark"), h("span", {}, m.assignment || m.handoff ? text : first));
       return h("div", { class: "msg sys", "data-mid": m.id }, pill, !m.result_notification && !m.assignment && rest && !m.key ? h("div", { class: "sys-detail", html: md(rest) }) : null, attachmentsEl(m));
     }
     const b = bot(m.bot) || (S.archivedBots || []).find((x) => x.id === m.bot) || (S.formerBots || []).find((x) => x.id === m.bot) || { name: "Bot", color: "#888", initials: "?" };
@@ -2594,6 +2595,7 @@
         h("div", { class: "sess-list" }, history.length ? history.map(sessionRow) : h("p", {}, t("dash.history.empty")))),
       dashboardFold("tasks", "calendar", t("task.title"), tasksCard(null) || h("p", {}, t("task.empty"))),
       dashboardFold("team", "users", t("dash.team"), teamCard()),
+      ext("dashboardFolds") ? ext("dashboardFolds")() : null,        // Team work, Skills, People (teamwork.js)
       dashboardFold("activity", "clock", t("dash.activity"), h("div", { id: "activity-card" }, activityCard())));
     screen({ title: t("dash.title") }, body);
     renderUsageCard();
@@ -2636,6 +2638,7 @@
     return h("div", { class: "task-row" + (tk.status === "paused" ? " paused" : "") },
       h("div", { class: "task-main" }, h("b", {}, tk.title),
         h("span", { class: "task-when" }, icon("repeat"), whenText(tk.schedule)),
+        tk.skill ? h("a", { class: "skills-task-chip", href: "#/skills/" + tk.skill }, icon("spark"), tk.skill) : null,
         h("span", { class: "task-next" }, tk.status === "paused" ? t("task.paused") : t("task.next", { when: tk.next_run ? relDay(tk.next_run) : "-" }),
           b ? h("span", { class: "who" }, avatar(b, "xs"), b.name) : null)),
       h("div", { class: "task-acts" },
@@ -3141,7 +3144,8 @@
     const freshHost = h("div", {});
     const mem = memoryCard(b);
     const search = archiveSearch(b);
-    const body = h("div", { class: "page inside" }, hero, ctxHost, freshHost, projHost, workHost, taskHost, mem.el, search.el);
+    const body = h("div", { class: "page inside" }, hero, ext("botCards") ? ext("botCards")(b) : null,   // Now, skills (teamwork.js)
+      ctxHost, freshHost, projHost, workHost, taskHost, mem.el, search.el);
     screen({ back: roomId ? "#/room/" + roomId : "#/chats", title: b.name, tab: "chats", cls: "bot" }, body);
     mem.load();
     const paintTasks = () => { taskHost.innerHTML = ""; taskHost.appendChild(tasksCard(b.id)); };
@@ -3888,5 +3892,16 @@
     setInterval(refreshHome, 60000);
     document.addEventListener("visibilitychange", refreshHome);
   }
+
+  // ------------------------------------------------------------------ extensions (web/teamwork.js)
+  // Other scripts add screens (window.snapExt.screens[name] for #/name), dashboard folds, cards on a bot's screen and
+  // event handlers, and draw with the helpers below (SnapLab 1.3: Skills, People and Team work are in teamwork.js).
+  const ext = (name) => (window.snapExt || {})[name];
+  window.snapUI = {
+    S, h, append, $, $$, t, tv, icon, api, go, render: () => render(), esc, md, plain, relTime, clockTime, bot, avatar,
+    screen: (opts, body, extra) => screen(opts, body, extra), sheet: (title, body, onClose) => sheet(title, body, onClose),
+    confirmSheet: (title, body, ok) => confirmSheet(title, body, ok), toast: (text, kind) => toast(text, kind),
+    fail: (e) => fail(e), field, autosize, typingIn, statusPill, sessionRow, dashboardFold, fab,
+  };
   start();
 })();

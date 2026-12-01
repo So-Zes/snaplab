@@ -28,6 +28,7 @@ from .store import now_iso
 STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/teamwork.js": ("teamwork.js", "text/javascript; charset=utf-8"),
     "/update.js": ("update.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
     "/i18n.js": ("i18n/core.js", "text/javascript; charset=utf-8"),      # served as core + every language file
@@ -320,7 +321,7 @@ class Handler(BaseHTTPRequestHandler):
         u = urlsplit(self.path)
         path = u.path
         asset_version = None
-        if m := re.fullmatch(r"/assets/([a-zA-Z0-9_-]+)/(app\.js|app\.css|i18n\.js|update\.js)", path):
+        if m := re.fullmatch(r"/assets/([a-zA-Z0-9_-]+)/(app\.js|app\.css|i18n\.js|update\.js|teamwork\.js)", path):
             asset_version, path = m.group(1), "/" + m.group(2)
         if path == "/healthz":
             health = {"ok": True, "app": "snaplab", "version": self.app.version}
@@ -525,6 +526,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(400, {"ok": False, "error": str(e)})
                 return
             self.send_json(200, {"ok": True, **out})
+        elif path.startswith(("/api/skills", "/api/people", "/api/teamwork")):
+            from . import teamwork_api                 # the Skills, People and Team work screens
+            self.send_json(*teamwork_api.get(app, path, parse_qs(u.query)))
         else:
             self.send_json(404, {"ok": False, "error": "not found"})
 
@@ -973,6 +977,9 @@ class Handler(BaseHTTPRequestHandler):
             app.push.notify("needs_you", "SnapLab", app.t("push.test"),
                             url="/#/settings", tag="test", force=True, wait=True)
             return {"results": app.push.last_results}
+        if path.startswith(("/api/skills", "/api/people", "/api/teamwork")):
+            from . import teamwork_api                 # the Skills, People and Team work screens
+            return teamwork_api.post(app, path, b)
         raise LookupError("no such endpoint")
 
     def upload(self, room_id: str):

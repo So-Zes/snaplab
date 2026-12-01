@@ -7,10 +7,10 @@ const VERSION = "__SNAPLAB_VERSION__";
 const CACHE = "snaplab-shell-" + VERSION;
 const PUBLIC_SHELL = ["/offline.html", "/offline.js", "/manifest.webmanifest", "/logo.png", "/i18n.js", "/app.css",
   "/icons/icon-192.png", "/icons/icon-512.png", "/icons/badge-96.png"];
-const PRIVATE_SHELL = ["/app.js", "/update.js"];
+const PRIVATE_SHELL = ["/app.js", "/update.js", "/teamwork.js"];
 // The page loads these by versioned address; they never change under one address, so a start-up can read them
 // from the device without waiting for the PC (the version in the address changes with every build).
-const VERSIONED = ["app.js", "app.css", "i18n.js", "update.js"].map((f) => "/assets/" + VERSION + "/" + f);
+const VERSIONED = ["app.js", "app.css", "i18n.js", "update.js", "teamwork.js"].map((f) => "/assets/" + VERSION + "/" + f);
 const SHELL = new Set(PUBLIC_SHELL.concat(PRIVATE_SHELL));
 const NETWORK_ONLY = ["/api/", "/pair/", "/healthz", "/sw.js"];
 
@@ -38,7 +38,7 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
   if (NETWORK_ONLY.some((p) => url.pathname.startsWith(p))) return;
   if (req.mode === "navigate") { event.respondWith(navigate(req)); return; }
-  if (SHELL.has(url.pathname) || /^\/assets\/[a-zA-Z0-9_-]+\/(app\.js|app\.css|i18n\.js|update\.js)$/.test(url.pathname))
+  if (SHELL.has(url.pathname) || /^\/assets\/[a-zA-Z0-9_-]+\/(app\.js|app\.css|i18n\.js|update\.js|teamwork\.js)$/.test(url.pathname))
     event.respondWith(shell(req, url.pathname));
 });
 
