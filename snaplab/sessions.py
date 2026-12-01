@@ -386,6 +386,8 @@ class SessionManager:
              "tests": None, "goal": prompt[:2000], "last_prompt": prompt[:2000], "last_message": "", "error": None, "thread_id": None,
              "model": selected_model, "auto_harness": automatic, "required_files": required_files,
              "task_kind": task_type if task_type in ('code', 'web', 'desktop', 'research') else task_kind(prompt)}
+        if started_by == "user":         # what the user said themself (outbound.user_texts: what they give goes out)
+            s["user_prompts"] = [prompt[:4000]]
         if source:
             s["from_session"] = source["id"]
         pfolder = self.folder(project)
@@ -452,6 +454,8 @@ class SessionManager:
         with self.app.store.lock:
             s = self.app.store.session(sid)
             s["auto_continues"] = int(s.get("auto_continues") or 0) + 1 if auto else 0
+            if not requested_by and notice:           # the user's own instruction (not a bot's, not a resume)
+                s["user_prompts"] = (list(s.get("user_prompts") or []) + [prompt[:4000]])[-50:]
             self.app.store.save_session(s)
         if requested_by and requested_by.startswith("b-"):
             self.app.chat.dialogue.reserve_session(requested_by)

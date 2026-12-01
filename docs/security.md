@@ -275,12 +275,19 @@ How a send is checked (`snaplab/outbound.py`, `outbound_check(kind, destination,
 2. Two findings are decided in code. An API key SnapLab keeps is never sent, and this cannot be overridden. A saved
    login's password or authenticator secret is let through only to that login's own site; anywhere else it is
    stopped, and the user can allow it.
-3. Anything else that was found goes to the evaluator: a separate, small model call with its own short prompt (the
+3. Two kinds go through without asking anyone (the owner's rule of 2026-12-01: "Typing a password, and anything the
+   user explicitly told the bot to send, just goes through"): text typed into a password, one-time-code or other
+   login field on any site (a form send with such a `field`, or the `type:<selector>=<value>` parts of a SnapCode
+   browser command whose selector names a password, code, user, login or mail field), and a value that appears in
+   the user's own words: their messages in the chat the bot works in, in the chat a SnapCode session was started
+   from, and the instructions the user gave the session (`user_prompts`; a bot's follow-up is not counted).
+4. Anything else that was found goes to the evaluator: a separate, small model call with its own short prompt (the
    "background" model unless config `outbound.model` names another). It never sees the flagged values, only
    placeholders such as «password, 17 characters, lowercase + uppercase + digits», the surrounding text and where the
    send goes. It answers pass or block, and is told to pass anything that is not a genuinely dangerous secret going
-   where it does not belong (a password typed into the login form of its own site passes). If it cannot answer,
-   only the high-risk findings (keys, private keys, card details) are stopped.
+   where it does not belong. So it is left with secrets a bot or agent would send on its own initiative somewhere
+   the user did not ask. If it cannot answer, only the high-risk findings (keys, private keys, card details) are
+   stopped.
 
 Where it is applied: every web search, page read, connected-service (MCP) call and tool plugin call of a bot or of
 SnapCode (`Toolbox`, `check_tool`), and each shell command a SnapCode agent runs that types into the browser

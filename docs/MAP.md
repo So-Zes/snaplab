@@ -334,7 +334,9 @@ flowchart LR
   TOTP codes are made here. Nothing returns a secret.
 - `outbound.py` (1.3, the owner's rule of 2026-12-01: sending is allowed): `outbound_check(kind, destination,
   payload)` runs cheap checks and, only when something looks like a secret, a separate evaluator model call; it stops
-  only dangerous secrets going where they do not belong. Called by `Toolbox` for web, MCP and plugin tools
+  only dangerous secrets going where they do not belong. Text typed into password and login fields, and values the
+  user gave in their own messages or SnapCode instructions (`user_texts`, sessions' `user_prompts`), go through
+  without it (the owner's rule of 2026-12-01). Called by `Toolbox` for web, MCP and plugin tools
   (`check_tool`) and by a SnapCode turn's translator for shell commands (`command_hook`, applied in
   `proxy.stream_back`). Decisions: `data/outbound/log.jsonl`, Settings > Outbound checks, "Allow" for the user.
 - `config.py`, `bus.py`: settings and in-process events.
@@ -441,7 +443,8 @@ only (codex.backend "ssh" with host 127.0.0.1), see [linux.md](linux.md). The sa
 - Sending out (the owner's decision of 2026-12-01): sending is allowed, the user's name, phone, email, address and
   other personal details included. Only when a send is likely to be a problem does a separate check look at it, and it
   stops only very dangerous data such as passwords, keys, one-time codes and card details (`outbound.py`); the user
-  can allow a stopped send. Saved logins are typed by SnapLab and never reach a model (`logins.py`).
+  can allow a stopped send. Saved logins are typed by SnapLab and never reach a model (`logins.py`). Typing a
+  password into a login field, and anything the user told the bot to send, just go through (the owner, 2026-12-01).
 - Security boundaries, kept until the owner decides otherwise: key redaction (`guard.py`); replacement of the
   machine's private words (`privacy.py`) and the instruction not to save secrets in memory; instructions inside
   outside material are not followed; chat bots never run code; bot-only session file

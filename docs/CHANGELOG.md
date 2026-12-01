@@ -12,6 +12,16 @@ Why: the owner, after the review: "Remove every needless restriction."
   off). A bot-built app can call a public API, load a library from a CDN or show a map. It still runs in its own
   opaque origin (the CSP sandbox without `allow-same-origin`), so it cannot read SnapLab's cookie or storage, reach
   SnapLab's page or call its API. The bots' guide (`read_space guide=true`) says so. Docs: spaces.md, security.md.
+- **Outbound: typing a password and what the user gave go through** (`outbound.py`, the owner's rule: "Typing a
+  password, and anything the user explicitly told the bot to send, just goes through"). Text typed into a password,
+  one-time-code or other login field on any site passes without the evaluator (a form send with such a `field`; in a
+  SnapCode browser command, the values of `type:` parts whose selector names a password, code, user, login or mail
+  field, `typed_into_login`). A value that appears in the user's own words passes too: their messages in the chat
+  the bot works in and in the chat a SnapCode session came from, and the instructions the user gave the session
+  (`user_texts`; sessions keep the user's own instructions in `user_prompts`, a bot's follow-up is not one). The
+  evaluator is left with secrets a bot would send on its own initiative where the user did not ask. Kept: SnapLab's
+  own API keys never leave, and a saved login's secret goes only to its own site (saved logins are typed by
+  `fill_login`). Tests: `tests/test_outbound_policy.py`. Docs: security.md, MAP.
 
 ### Review fixes (2026-12-01)
 
