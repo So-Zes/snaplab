@@ -2,6 +2,54 @@
 
 Newest first. Each entry: the date, what changed, and why.
 
+## Unreleased
+
+### Connectors (2026-12-01, workstream C)
+
+Why: the owner compared SnapLab with xAI's Grok Bot (a plugin marketplace, one-click connect prompts in the chat when
+a tool is missing) and Meta's Muse (connectors with chosen permissions, a tool built when none exists, a mail review
+that says what matters) and approved items 6 to 9: one-click connectors, an in-chat Connect card, bots that build and
+register their own tools, and mail and calendar for bots.
+
+- **Settings > Connectors** (`connectors.py`, `connector_catalog.py`): a catalog of official remote MCP servers checked
+  on 2026-12-01 (Notion, Linear, Atlassian, Sentry, Stripe, Cloudflare, Canva, Hugging Face, Zapier, Dropbox,
+  monday.com, ClickUp, Todoist, Airtable, Intercom, PayPal, Webflow, Wix with one click; Gmail, Google Calendar,
+  Google Drive, GitHub, Slack, Asana, Box and Microsoft 365 Work IQ with the user's own sign-in app; Vercel with a
+  published client document), each with Connect, the account, the tools, "In chat" and Disconnect, plus "Another
+  service" for any OAuth MCP server address. Sources and steps are in docs/connectors.md.
+- **OAuth for remote MCP servers** (`mcp_oauth.py`, `mcp_client.MCPClient(auth=...)`): discovery from the 401
+  (RFC 9728, RFC 8414 and OpenID Connect, with the issuer checked), client ID metadata documents or Dynamic Client
+  Registration (one client per redirect address), PKCE S256 (servers without it are refused), `resource` (RFC 8707),
+  `iss` (RFC 9207), tokens only in the credential store (split over entries for Windows' 1280-character limit) and in
+  the exit guard, refresh before expiry and after a 401, "needs sign-in" when that fails (step-up scopes are asked
+  for next time). The redirect address is this PC's loopback address on the PC and the tailnet's https address on a
+  phone; a pasted address also finishes a sign-in. `GET /connectors/callback` needs no device cookie (the one-time
+  state proves the sign-in), and its query is not logged.
+- Connected services become tools without a restart (`app.reload_mcp(only=name)`); `mcp_admin.merged` includes them,
+  Settings > MCP lists them as "connector", and `data/mcp_tools.json` drops a server when it is removed
+  (`mcp_client.forget_cached`, also for servers removed in Settings).
+- **Connect card**: the bot tool `request_connection(service, reason)` posts a card in the chat; its Connect button
+  runs the same sign-in, and when it finishes the bot is woken in that chat with "connected" and its new tools. Bots
+  see a few lines listing what can be connected and what needs a new sign-in.
+- **Bots register tools they built**: `mcp_server` (list, add, update, remove, reload) adds a stdio server run from a
+  project folder or a session's copy (`prepare_packages` installs requirements.txt into `.venv-host` or runs npm), or
+  an https server, with no card (the owner's rule); `call_mcp_tool` calls a tool added in the same turn. Settings >
+  MCP shows "Added by <bot>".
+- **Mail and calendar without registering anything**: IMAP and SMTP with an app password (`mail_client.py`; Gmail,
+  iCloud, Fastmail, Yahoo presets) and CalDAV or a private iCal address (`caldav_client.py`; Google Calendar's secret
+  address, read only), tested before saving, with `mail_search` (`new_only`), `mail_read`, `mail_send` (replies,
+  drafts), `calendar_events`, `calendar_save_event` and `calendar_delete_event` while an account exists. Mail and
+  calendar text is untrusted material.
+- **Ready-made tasks**: morning mail summary, important mail (every 30 minutes, silent when nothing matters) and
+  tomorrow's schedule, one tap each.
+- **"New email" hook** (`mail_events.py`): `subscribe(fn)` or `app.triggers.emit("mail.new", payload)` for an event
+  layer; the watcher runs only while someone listens.
+- Shared files touched (small, grouped): `mcp_client.py` (auth, `forget_cached`), `mcp_admin.py` (merged, view,
+  remove, add `cwd`/`about`/`added_by`), `app.py` (install the tools, log redaction), `server.py` (routes, mail
+  watcher), `context.py` (the Connectors note), `web/app.js` (one block, three hooks, `err.code`), `web/app.css`,
+  `web/i18n/*.js` (`connectors.*`). Tests: `tests/test_connectors_*.py` with local fakes (`tests/fake_connectors.py`)
+  and `node tests/connectors_ui.mjs`.
+
 ## 2026-12-01 Version 1.2.2: the warning band no longer hides the page
 
 Why: found while the 1.2.1 fixes were checked on a copy of the owner's own SnapLab. When something needs attention (for

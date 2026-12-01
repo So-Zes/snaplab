@@ -32,8 +32,10 @@ def read(app) -> dict:
 
 
 def merged(app) -> dict:
-    """Servers from config.json plus those added in Settings (Settings wins on a name clash)."""
-    return {**(app.cfg.get("mcp_servers") or {}), **read(app)}
+    """Servers from config.json, services connected in Settings > Connectors (connectors.py) and those added in
+    Settings > MCP (Settings wins on a name clash)."""
+    from . import connectors
+    return {**(app.cfg.get("mcp_servers") or {}), **connectors.mcp_entries(app), **read(app)}
 
 
 def secret(target: str) -> str | None:
@@ -172,12 +174,13 @@ def view(app) -> list[dict]:
     for name, conf in merged(app).items():
         if not isinstance(conf, dict):
             continue
-        out.append({"name": name, "label": conf.get("label") or name, "source": "settings" if name in mine else "config",
+        source = "settings" if name in mine else "connector" if conf.get("connector") else "config"
+        out.append({"name": name, "label": conf.get("label") or name, "source": source,
                     "kind": "command" if conf.get("command") else "url",
                     "command": " ".join([conf.get("command") or ""] + [str(a) for a in conf.get("args") or []]).strip(),
                     "url": conf.get("url"), "env_keys": sorted(set(conf.get("env") or {}) | set(conf.get("env_secrets") or {})),
                     "enabled": conf.get("enabled") is not False, "chat": conf.get("chat") is not False,
-                    "tools": tool_names(app, name), "error": errors.get(name)})
+                    "tools": tool_names(app, name), "error": errors.get(name), "added_by": conf.get("added_by")})
     return out
 
 
@@ -204,13 +207,21 @@ def check(name: str, conf: dict, env: dict, token: str | None) -> list[dict]:
 
 def add(app, name: str, *, command: str | None = None, args=None, url: str | None = None, env=None,
         token: str | None = None, label: str | None = None, chat: bool = True, replace: bool = False,
-        secret_env=None) -> dict:
-    """secret_env: names of environment values the user marked as secret (besides names such as *_TOKEN, *_KEY)."""
+        secret_env=None, cwd: str | None = None, about: str | None = None, added_by: str | None = None) -> dict:
+    """secret_env: names of environment values the user marked as secret (besides names such as *_TOKEN, *_KEY).
+    cwd: the folder a command runs in (a server a bot registered from a project, connector_tools.py); about: what
+    bots are told it is for; added_by: the bot that registered it."""
     name = normalize_name(name)
     if name in merged(app) and not replace:
         raise ValueError(f"A server named {name} already exists. Remove it first or choose another name.")
     env = parse_env(env or {})
     conf: dict = {"label": (str(label).strip() or name)[:40] if label else name, "chat": bool(chat)}
+    if cwd:
+        conf["cwd"] = str(cwd)
+    if about:
+        conf["about"] = str(about).strip()[:600]
+    if added_by:
+        conf["added_by"] = str(added_by)
     if command:
         if args is None:
             command, args = split_command(command)
@@ -271,12 +282,18 @@ def remove(app, name: str) -> dict:
     data = read(app)
     conf = data.pop(name, None)
     if conf is None:
+        from . import connectors
+        if name in connectors.read(app)["mcp"]:          # a service connected in Settings > Connectors
+            connectors.disconnect(app, name)
+            return {"servers": view(app)}
         raise ValueError("Only servers added in Settings can be removed here; others are in config.json.")
     for target in list((conf.get("env_secrets") or {}).values()) + [conf.get("bearer_secret")]:
         if target:
             credentials.delete_credential(target)
     app.store.write_json(FILE, data)
     app.reload_mcp(only=name)
+    from .mcp_client import forget_cached
+    forget_cached(app.cfg, name)
     app.log(f"MCP server {name} removed in Settings")
     return {"servers": view(app)}
 

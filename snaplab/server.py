@@ -334,6 +334,20 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/pair/"):
             self.pair_page(path[len("/pair/"):])
             return
+        if path == "/connectors/callback":
+            # A service's sign-in sends the browser back here (connectors.py). No device cookie: a phone's browser may not
+            # carry the app's one, and the one-time state (with PKCE) proves the sign-in began in this SnapLab.
+            if self.gate(api=False, need_device=False) is None:
+                return
+            from . import connectors
+            ok, line = connectors.callback(self.app, u.query)
+            lang = self.ui_language()
+            key = "connectors.cb.ok" if ok else "connectors.cb.fail"
+            body = (f"<h1>{_esc(i18n.text(lang, key, service=line))}</h1>"
+                    f"<p>{_esc(i18n.text(lang, key + '.body', reason=line))}</p>"
+                    f"<p><a class='btn' href='/#/settings'>{_esc(i18n.text(lang, 'connectors.cb.back'))}</a></p>")
+            self.page(200 if ok else 400, i18n.text(lang, key, service=line), body)
+            return
         if path in STATIC:
             if self.gate(api=False, need_device=path not in NO_DEVICE_OK) is None:
                 return
@@ -375,6 +389,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/mcp":
             from . import mcp_admin
             self.send_json(200, {"ok": True, "servers": mcp_admin.view(app)})
+            return
+        if path == "/api/connectors":
+            from . import connectors
+            self.send_json(200, {"ok": True, "connectors": connectors.view(app, via_phone=self.via_phone)})
             return
         if path == "/api/cli":
             from . import cli_admin
@@ -745,6 +763,9 @@ class Handler(BaseHTTPRequestHandler):
             return {"avatar": avatars.save_upload(app.store, b.get("image"))}
         if not app.store.settings().get("onboarded"):
             raise ValueError("finish the first-run setup first")
+        if path == "/api/connectors":
+            from . import connectors
+            return connectors.api_post(app, b, via_phone=self.via_phone)
         if path == "/api/mcp":
             from . import mcp_admin
             action = str(b.get("action") or "")
@@ -1064,6 +1085,8 @@ def serve_forever(app, host: str, port: int) -> None:
         app.housekeeper.start()
         app.tasks.start()
         app.decision_watch.start()                  # experimental; checks only while switched on
+        from . import mail_events
+        mail_events.start(app)                      # new mail events (Settings > Connectors), only while someone listens
     from . import deploy
     deploy.begin(app, stopping, background)     # after an update, once the updater has checked the data
     try:
@@ -1076,6 +1099,8 @@ def serve_forever(app, host: str, port: int) -> None:
         if app.translator:
             app.translator.stop()
         app.close_mcp()
+        from . import mail_events
+        mail_events.stop(app)
         app.browsers.close_all()
         try:
             app.store.path("server.json").unlink()

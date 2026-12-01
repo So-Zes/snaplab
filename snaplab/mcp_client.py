@@ -111,11 +111,14 @@ class _Tools:
 class MCPClient(_Tools):
     """A small Streamable HTTP client: initialize once, then tools/list and tools/call."""
 
-    def __init__(self, name: str, url: str, *, token: str | None = None, timeout_s: float | None = 0):
+    def __init__(self, name: str, url: str, *, token: str | None = None, timeout_s: float | None = 0, auth=None):
         if not str(url).startswith(("http://", "https://")):
             raise MCPError(f"MCP server {name!r} needs an http(s) url")
         from .config import wait_s
         self.name, self.url, self.token, self.timeout_s = name, url, token, wait_s(timeout_s)   # None = no limit
+        # auth: an OAuth sign-in (mcp_oauth.Bearer, from Settings > Connectors): header(), on_unauthorized(challenge)
+        # and reauth_message(). It replaces a fixed token.
+        self.auth = auth
         self.session_id: str | None = None
         self.ready = False
         self.instructions = ""
@@ -127,7 +130,11 @@ class MCPClient(_Tools):
                    "MCP-Protocol-Version": PROTOCOL}
         if self.session_id:
             headers["Mcp-Session-Id"] = self.session_id
-        if self.token:
+        if self.auth is not None:
+            bearer = self.auth.header()
+            if bearer:
+                headers["Authorization"] = bearer
+        elif self.token:
             headers["Authorization"] = "Bearer " + self.token
         req = urllib.request.Request(self.url, data=json.dumps(payload).encode(), headers=headers, method="POST")
         try:
@@ -144,6 +151,8 @@ class MCPClient(_Tools):
                 # The server forgot our session (it restarted). Start again once.
                 self.session_id, self.ready = None, False
                 raise _Expired() from None
+            if e.code in (401, 403) and self.auth is not None:
+                raise _Unauthorized(e.headers.get("WWW-Authenticate") if e.headers else None) from None
             raise MCPError(f"{self.name} answered HTTP {e.code}") from None
         except RequestCancelled:
             raise MCPError(f"the call to {self.name} was stopped") from None
@@ -189,6 +198,11 @@ class MCPClient(_Tools):
                 except _Expired:
                     if attempt:
                         raise MCPError(f"{self.name} keeps dropping the session") from None
+                except _Unauthorized as e:
+                    # An OAuth connection: refresh the token once and try again; else the user signs in again.
+                    if attempt or not self.auth.on_unauthorized(e.challenge):
+                        raise MCPError(self.auth.reauth_message()) from None
+                    self.session_id, self.ready = None, False
             raise MCPError(f"{self.name} keeps dropping the session")
 
 
@@ -355,6 +369,12 @@ class StdioMCPClient(_Tools):
 
 class _Expired(Exception):
     pass
+
+
+class _Unauthorized(Exception):
+    def __init__(self, challenge: str | None = None):
+        super().__init__("unauthorized")
+        self.challenge = challenge
 
 
 def tool_name(server: str, tool: str) -> str:
@@ -556,7 +576,25 @@ def make_client(server: str, conf: dict, secret=None):
     token = os.environ.get(conf["bearer_env"]) if conf.get("bearer_env") else None
     if conf.get("bearer_secret") and secret:
         token = secret(conf["bearer_secret"]) or token
-    return MCPClient(server, conf.get("url") or "", token=token, timeout_s=conf.get("timeout_s", 0))
+    # "auth_provider": an OAuth sign-in made in Settings > Connectors (connectors.mcp_entries puts it here).
+    return MCPClient(server, conf.get("url") or "", token=token, timeout_s=conf.get("timeout_s", 0),
+                     auth=conf.get("auth_provider"))
+
+
+def forget_cached(cfg: dict, server: str) -> None:
+    """Drop a server's tools from <data>/mcp_tools.json once it is removed, so the cache only holds servers that
+    exist (a server added again under the same name lists its tools afresh)."""
+    path = _cache_path(cfg)
+    try:
+        cache = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except (OSError, ValueError):
+        return
+    if isinstance(cache, dict) and server in cache:
+        cache.pop(server)
+        try:
+            path.write_text(json.dumps(cache, ensure_ascii=False, indent=1), encoding="utf-8")
+        except OSError:
+            pass
 
 
 def load(cfg: dict, reserved: set[str], log=print, clients: dict | None = None, opened: dict | None = None,
