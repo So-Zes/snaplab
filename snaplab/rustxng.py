@@ -58,7 +58,12 @@ def _machine() -> str:
 
 
 def asset() -> tuple[str, str] | None:
-    return ASSETS.get((sys.platform, _machine()))
+    machine = _machine()
+    if sys.platform == "linux" and machine == "aarch64" and sys.maxsize <= 2 ** 32:
+        # A 32-bit system on a 64-bit kernel (32-bit Raspberry Pi OS on a Pi 4 or 5): uname says aarch64, but the
+        # 64-bit program would not find its libraries.
+        return None
+    return ASSETS.get((sys.platform, machine))
 
 
 def home() -> Path:

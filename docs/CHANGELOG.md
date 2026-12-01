@@ -10,12 +10,28 @@ Why: a collaborator wants to run SnapLab day and night on a Raspberry Pi 5 (ARM6
 ARM64 the workspace setup installed no browser (Google Chrome only on x86-64), so SnapCode's browser and desktop work
 failed with "Chromium is not installed here", and Linux had been tried only on Ubuntu 24.04 x86-64.
 
+- **Browser on ARM64** (`tools/setup_linux_worker.sh`): Google Chrome from Google's own repository on x86-64 and
+  ARM64. Google publishes `google-chrome-stable` for arm64 in the same apt repository as for amd64 (its `Release`
+  file lists both; 158.0.8127.88 on 2026-11-30), and installing the package adds that repository, so Chrome updates
+  with `apt upgrade`. Other architectures get the distribution's `chromium` (Debian, Raspberry Pi OS); a snap is never
+  used (Ubuntu's `chromium-browser` is one, and snaps do not start inside Bubblewrap). The Mac's Lima VM on Apple
+  silicon is ARM64 too and now gets Chrome as well.
 - **Chrome inside a Linux worker's job sandbox** (`remote_worker.isolated_command`): the sandbox now shows
   `/opt/google/chrome` read-only. `/usr/local/bin/chromium` links there, but only the WSL wrapper bound that folder,
   so on every Linux worker, x86-64 included, a job reported "Chromium is not installed here". Checked on Debian 13
   x86-64: the 1.2.2 sandbox fails that way, the new one opens a page with WebGL.
 - **`browser.mjs` exits on an error**: `open FILE` with no browser printed the error and then waited forever (the file
   server it had opened kept Node alive, with no time limit). It now exits after writing the error.
+- **Raspberry Pi memory controller**: Raspberry Pi kernels start with `cgroup_disable=memory`, so the memory limits of
+  SnapCode jobs did nothing. The setup adds Raspberry Pi's documented `cgroup_enable=memory` to
+  `/boot/firmware/cmdline.txt` (the old file is kept as `cmdline.txt.before-snaplab`) and asks for one restart.
+- **Memory for small boards** (`tools/setup_worker.sh`): the account's limit is all memory but 1.5 GiB, now at least
+  half of it instead of at least 3 GiB, which on a 4 GB Pi left SnapLab itself under 1 GiB (2 GB boards: the old
+  floor was above the board's memory). The 3 GiB per-job limit is unchanged.
+- **AppArmor**: when an older AppArmor cannot load the bwrap rule, the rule file is removed again (it would stop
+  AppArmor at the next boot) and the message says that user namespaces must be allowed.
+- **32-bit systems**: the workspace setup says that Codex and Chrome need 64-bit; RustXNG is not downloaded on a
+  32-bit system with a 64-bit kernel (32-bit Raspberry Pi OS on a Pi 4 or 5, where `uname` says aarch64).
 
 ## 2026-12-01 Version 1.2.2: the warning band no longer hides the page
 

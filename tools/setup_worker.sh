@@ -32,11 +32,13 @@ if [ "${2:-}" = "--wsl" ]; then
   echo 'Worker desktop dependencies installed; the WSL supervisor supplies resource limits.'
   exit 0
 fi
-# The worker's jobs together cannot exhaust the host: the account may use all memory but 1.5 GiB (at least 3 GiB).
-# Individual jobs get 3 GiB and 1024 tasks; a desktop job with Chrome and DevTools uses about 600 MiB and 240 tasks.
-# No MemoryHigh: throttling below the limit raises memory pressure, and systemd-oomd then kills whole jobs.
+# The worker's jobs together cannot exhaust the host: the account may use all memory but 1.5 GiB, and at least half
+# of it on a small board (4 GB: about 2.4 GiB; 8 GB: 6.3 GiB; 16 GB: 14 GiB). Until 1.3 the floor was 3 GiB, which
+# on a 4 GB Raspberry Pi left SnapLab itself less than 1 GiB. Individual jobs get 3 GiB and 1024 tasks (the
+# account's limit applies first on small boards); a desktop job with Chrome and DevTools uses about 600 MiB and 240
+# tasks. No MemoryHigh: throttling below the limit raises memory pressure, and systemd-oomd then kills whole jobs.
 total_mb=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
-max_mb=$((total_mb - 1536)); [ "$max_mb" -ge 3072 ] || max_mb=3072
+max_mb=$((total_mb - 1536)); [ "$max_mb" -ge $((total_mb / 2)) ] || max_mb=$((total_mb / 2))
 dir="/etc/systemd/system/user-${uid}.slice.d"
 mkdir -p "$dir"
 conf="$dir/50-snaplab.conf"

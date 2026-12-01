@@ -112,7 +112,8 @@ With the SSH backend each job runs in a systemd scope with `MemoryMax=3072M`, no
 `OOMPolicy=continue`. When a heavy page reaches the limit, the kernel kills one process (usually a browser tab,
 which Chrome shows as crashed) and the turn carries on. With systemd's default `OOMPolicy=stop` the whole scope
 would be stopped with SIGTERM and the turn would end with "exited with code -15". The worker account's slice is set
-by `tools/setup_worker.sh` (needs sudo): `MemoryMax` is the host memory minus 1.5 GiB (at least 3 GiB), there is no
+by `tools/setup_worker.sh` (needs sudo): `MemoryMax` is the host memory minus 1.5 GiB (at least half of the memory;
+until 1.3 at least 3 GiB, which left a 4 GB Raspberry Pi under 1 GiB for everything else), there is no
 `MemoryHigh` (throttling raises memory pressure, and Ubuntu's systemd-oomd kills whole jobs under pressure), and
 `TasksMax=8192`.
 

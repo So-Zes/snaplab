@@ -45,5 +45,56 @@ class SandboxBrowserTest(unittest.TestCase):
         self.assertNotIn("/opt/google/chrome", binds(self.command(wsl=True)))
 
 
+class RustXNGArchTest(unittest.TestCase):
+    def test_64_bit_arm_linux_has_a_release(self):
+        with patch.object(rustxng.sys, "platform", "linux"), patch.object(rustxng, "_machine", return_value="aarch64"):
+            self.assertEqual(rustxng.asset(), rustxng.ASSETS[("linux", "aarch64")])
+
+    def test_32_bit_system_on_a_64_bit_kernel_has_none(self):
+        with patch.object(rustxng.sys, "platform", "linux"), patch.object(rustxng, "_machine", return_value="aarch64"), \
+                patch.object(rustxng.sys, "maxsize", 2 ** 31 - 1):
+            self.assertIsNone(rustxng.asset())
+
+
+class SetupScriptTest(unittest.TestCase):
+    def test_chrome_comes_from_google_on_x86_64_and_arm64(self):
+        text = (ROOT / "tools" / "setup_linux_worker.sh").read_text(encoding="utf-8")
+        self.assertIn("google-chrome-stable_current_$arch.deb", text)
+        self.assertRegex(text, r"amd64\|arm64\)\s+echo 'Installing Google Chrome")
+
+    @unittest.skipUnless(SH, "needs sh")
+    def test_worker_memory_leaves_room_for_snaplab_on_small_boards(self):
+        line = next(l for l in (ROOT / "tools" / "setup_worker.sh").read_text(encoding="utf-8").splitlines()
+                    if l.startswith("max_mb="))
+        sized = {}
+        for total in (1950, 3950, 7950, 15950):
+            out = subprocess.run([SH, "-c", f"total_mb={total}; {line}; echo $max_mb"], capture_output=True, text=True)
+            sized[total] = int(out.stdout.strip())
+        self.assertEqual(sized, {1950: 975, 3950: 2414, 7950: 6414, 15950: 14414})
+
+    @unittest.skipUnless(SH, "needs sh")
+    def test_raspberry_pi_memory_controller_is_turned_on_for_the_next_start(self):
+        lines = (ROOT / "tools" / "setup_linux_worker.sh").read_text(encoding="utf-8").splitlines()
+        start = next(i for i, l in enumerate(lines) if l.startswith("if ! grep -qw memory /sys/fs/cgroup/cgroup.controllers"))
+        end = next(i for i in range(start, len(lines)) if lines[i] == "fi")
+        block = "\n".join(lines[start:end + 1])
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp).as_posix()
+            for name, text in (("controllers", "cpuset cpu io pids\n"),
+                               ("proc-cmdline", "coherent_pool=1M cgroup_disable=memory console=tty1 root=PARTUUID=1-02\n")):
+                Path(tmp, name).write_text(text, encoding="utf-8", newline="\n")
+            Path(tmp, "firmware").mkdir()
+            Path(tmp, "firmware", "cmdline.txt").write_text("console=tty1 root=PARTUUID=1-02 rootwait\n",
+                                                            encoding="utf-8", newline="\n")
+            block = (block.replace("/sys/fs/cgroup/cgroup.controllers", f"{t}/controllers")
+                     .replace("/proc/cmdline", f"{t}/proc-cmdline").replace("/boot/", f"{t}/"))
+            for _ in range(2):          # a second run adds nothing
+                out = subprocess.run([SH, "-c", block], capture_output=True, text=True)
+                self.assertIn("Restart this computer once", out.stdout)
+            self.assertEqual(Path(tmp, "firmware", "cmdline.txt").read_text(encoding="utf-8"),
+                             "console=tty1 root=PARTUUID=1-02 rootwait cgroup_enable=memory\n")
+            self.assertTrue(Path(tmp, "firmware", "cmdline.txt.before-snaplab").is_file())
+
+
 if __name__ == "__main__":
     unittest.main()
