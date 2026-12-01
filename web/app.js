@@ -1092,7 +1092,8 @@
     };
     const paintState = () => {
       const active = state.tabs.find((x) => x.active) || {};
-      if (document.activeElement !== url) url.value = active.url && active.url !== "about:blank" ? active.url : "";
+      url.dataset.full = active.url && active.url !== "about:blank" ? active.url : "";
+      if (document.activeElement !== url) url.value = shortUrl(url.dataset.full);
       $(".bp-tab-n", tabsBtn).textContent = String(state.tabs.length);
       const ready = state.status === "ready";
       veil.classList.toggle("hide", ready);
@@ -1436,6 +1437,11 @@
     };
 
     // ---------------------------------------------------------------- the screen
+    // A phone held upright has room for little of the address: it shows the site without "https://" and "www.", and
+    // while the field is focused it gets the whole bar and the whole address (review 2026-12-01).
+    function shortUrl(full) { return touch ? String(full || "").replace(/^https?:\/\//, "").replace(/^www\./, "") : String(full || ""); }
+    url.addEventListener("focus", () => { if (touch && url.dataset.full && url.value === shortUrl(url.dataset.full)) { url.value = url.dataset.full; setTimeout(() => url.select(), 0); } });
+    url.addEventListener("blur", () => { if (touch && url.value === url.dataset.full) url.value = shortUrl(url.dataset.full); });
     const form = h("form", { class: "bp-bar", onsubmit: (e) => { e.preventDefault(); if (url.value.trim()) nav("go", { url: url.value.trim() }); url.blur(); } },
       ...navButtons, url, tabsBtn, moreBtn);
     keyRow.classList.toggle("hide", !prefs.keys);
@@ -4039,9 +4045,9 @@
     } }, t(key));
     const body = h("div", { class: "page settings-page" },
       h("nav", { class: "settings-jump", "aria-label": t("settings.jump") },
-        jump("set-look", "settings.jump.look"), jump("set-you", "settings.you"), jump("set-notify", "settings.notify"),
+        jump("set-look", "settings.jump.look"), jump("set-you", "settings.you"), jump("set-notify", "settings.notify"), jump("set-telegram", "telegram.title"),
         jump("set-models", "settings.models"), jump("set-connectors", "connectors.title"), jump("set-mcp", "mcp.title"), jump("set-logins", "logins.title"), jump("set-outbound", "outbound.title"),
-        jump("set-search", "settings.search"), jump("set-advanced", "adv.title")),
+        jump("set-search", "settings.search"), EXT.settings.length ? jump("set-auto", "auto.settings.title") : null, jump("set-advanced", "adv.title")),
       h("div", { class: "card form", id: "set-look" }, h("h3", { class: "card-h" }, icon("globe"), t("settings.lang")), langSeg),
       h("div", { class: "card form" }, h("h3", { class: "card-h" }, icon("sun"), t("settings.theme")), themeSeg),
       h("div", { class: "card form" }, h("h3", { class: "card-h" }, icon("spark"), t("settings.icons")), iconSeg),

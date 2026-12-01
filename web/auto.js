@@ -62,7 +62,9 @@
       h("span", { style: { width: Math.max(0, Math.min(100, pct)) + "%" } }));
   }
   function ring(pct) {
-    return h("span", { class: "goal-ring", style: { "--p": Math.round(Math.max(0, Math.min(100, pct)) * 3.6) + "deg" }, "aria-hidden": "true" }, h("span", {}, String(pct)));
+    // the share of the plan that is done, with its % sign (a bare "0" said nothing, review 2026-12-01)
+    return h("span", { class: "goal-ring", style: { "--p": Math.round(Math.max(0, Math.min(100, pct)) * 3.6) + "deg" }, title: t("goal.progress", { n: pct }) },
+      h("span", {}, String(pct) + "%"));
   }
   function seg(values, current, labelOf, onPick, cls) {
     const wrap = h("div", { class: "seg auto-seg " + (cls || ""), role: "group" });

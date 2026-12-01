@@ -58,6 +58,14 @@ and layout faults where the seven workstreams meet.
     and untrusted-root sites are still refused (checked against badssl.com). A certificate failure now reads
     "could not verify the site's certificate".
   Tests: `tests/test_review_fixes_1201.py`, `node tests/auto_ui.mjs`.
+- Layout:
+  - SnapCode session: a long command or path in a reply's code block wraps instead of running into the right column.
+  - Home's next steps: the goal's ring says "0%" (with a tooltip "0% 進みました"), not a bare "0".
+  - Settings: the jump pills include Telegram and "Suggestions and change notices", and wrap onto a second line on a PC
+    instead of being cut at the right.
+  - Browser panel: the View sheet's three layout buttons keep one height when a label wraps. On an upright phone the
+    back, forward, reload and tabs buttons are compact, the address shows without "https://" and "www.", and while it
+    is being edited it takes the whole bar and the whole address.
 
 ### Putting the 1.3 workstreams together (2026-12-01)
 
