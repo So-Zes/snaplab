@@ -90,7 +90,9 @@ flowchart LR
 
 ### Telegram channel
 Bots reachable from Telegram ([telegram.md](telegram.md)); bots themselves know nothing of it.
-- `telegram.py`: Settings > Telegram (`GET/POST /api/telegram`, `view` / `action`): the bot token (checked with getMe,
+- `telegram.py`: Settings > Telegram (`GET/POST /api/telegram`, `view` / `action`; the page, `telegramView` in app.js,
+  walks through three steps until someone is linked: make the bot in BotFather, paste the token or BotFather's whole
+  message (`find_tokens`), connect your own Telegram with a link code made by itself): the bot token (checked with getMe,
   kept in the OS credential store under a name per data folder, added to the exit guard, never sent back), on/off,
   one-time link codes (`t.me/<bot>?start=<code>`, 15 minutes, only the hash is saved), linked people, chat → room
   mappings and the options `mirror` and `notify`. State in `data/telegram.json`. Polling starts with the other

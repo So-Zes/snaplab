@@ -301,20 +301,43 @@ class Telegram:
             raise ValueError("unknown action")
         return self.view()
 
+    @staticmethod
+    def find_tokens(text: str) -> list[str]:
+        """The token in what was pasted, the token alone or BotFather's whole message, as the candidates to try. A
+        text field drops line breaks, so the token can run into the next word ("...AbCKeep your token"): then the first
+        35 characters after the colon (the length of Telegram's tokens) are tried as well."""
+        import re
+        text = str(text or "").strip()
+        m = re.search(r"(?<!\d)(\d{3,20}):([A-Za-z0-9_-]{30,80})(?![A-Za-z0-9_-])", text)
+        if not m:
+            m = re.search(r"(?<!\d)(\d{3,20}):([A-Za-z0-9_-]{35})", text)
+        if not m:
+            return [text]
+        out = [f"{m.group(1)}:{m.group(2)}"]
+        if len(m.group(2)) > 35:
+            out.append(f"{m.group(1)}:{m.group(2)[:35]}")
+        return out
+
     def save_token(self, token: str) -> None:
         import re
-        token = token.strip()
-        if not re.fullmatch(TOKEN_RE, token):
+        tokens = [x for x in self.find_tokens(token) if re.fullmatch(TOKEN_RE, x)]
+        if not tokens:
             raise CodedError("telegram.token_format", "Paste the whole token from @BotFather (numbers, a colon, then letters).")
-        self.app.guard.add(token)
-        try:
-            me = TelegramAPI(token, self.cfg["api_base"]).call("getMe", timeout=30)
-        except TelegramError as e:
-            if e.network:
-                raise CodedError("telegram.unreachable", "SnapLab could not reach Telegram. Check the internet connection and "
-                                 "try again.") from None
-            raise CodedError("telegram.token_refused", "Telegram did not accept this token. Copy it again from @BotFather.") from None
-        if not isinstance(me, dict) or not me.get("is_bot"):
+        me = None
+        for token in tokens:
+            self.app.guard.add(token)
+            try:
+                me = TelegramAPI(token, self.cfg["api_base"]).call("getMe", timeout=30)
+            except TelegramError as e:
+                if e.network:
+                    raise CodedError("telegram.unreachable", "SnapLab could not reach Telegram. Check the internet connection "
+                                     "and try again.") from None
+                me = None
+                continue
+            if isinstance(me, dict) and me.get("is_bot"):
+                break
+            me = None
+        if not me:
             raise CodedError("telegram.token_refused", "Telegram did not accept this token. Copy it again from @BotFather.")
         credentials.write_credential(self.target(), token)
         with self.lock:

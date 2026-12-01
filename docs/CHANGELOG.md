@@ -22,6 +22,19 @@ Why: the owner, after the review: "Remove every needless restriction."
   evaluator is left with secrets a bot would send on its own initiative where the user did not ask. Kept: SnapLab's
   own API keys never leave, and a saved login's secret goes only to its own site (saved logins are typed by
   `fill_login`). Tests: `tests/test_outbound_policy.py`. Docs: security.md, MAP.
+- **Telegram in three plain steps** (Settings > Telegram, `telegramView` in app.js; the owner: "extremely simple for
+  any user"). Until someone is linked the page shows three numbered steps and moves on by itself: (1) a big "Open
+  BotFather in Telegram" button (a phone opens the app) and the three lines to send, each with Copy: `/newbot`, a
+  suggested name and a username such as `taro42_snaplab_bot`; (2) paste the token, or BotFather's whole message
+  (the token is found in it, also when a text field dropped the line breaks: `Telegram.find_tokens`), with a Paste
+  button where the browser allows it; a paste is checked with Telegram at once, and a refusal is said in the user's
+  language under the field until the field is edited (review item: it was an English toast that vanished); (3)
+  connect your own Telegram: the link code is made by itself; a phone gets one "Open my bot in Telegram" button (tap
+  Start), a PC the QR code and a link; the page notices the Start and says "Connected as <name>". People, chats and
+  options show once someone is linked. @BotFather in the text is a link. The first-run tour's last card offers "Use
+  Telegram". Only linked accounts reach SnapLab, as before. docs/telegram.md: the new steps, and Telegram's managed
+  bots as a possible future option (they need a central manager bot; not built). Tests: `node tests/telegram_ui.mjs`,
+  `tests/test_telegram_channel.py`.
 
 ### Review fixes (2026-12-01)
 

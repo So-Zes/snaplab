@@ -9,37 +9,42 @@ messages wait at Telegram (for up to 24 hours) and arrive when SnapLab is back.
 Your messages and the bots' replies pass through Telegram's servers, as any Telegram chat does. API keys and
 other secrets SnapLab keeps are removed from everything sent there.
 
-## Set it up (about five minutes)
+## Set it up (three steps, a few minutes)
 
-### 1. Make a Telegram bot of your own
+Open **Settings > Telegram** in SnapLab (on the PC or the phone; the first-run tour offers it too with **Use
+Telegram**). The page walks through three steps and moves on by itself.
 
-1. In Telegram, open the chat with **@BotFather** (the official bot for making bots; it has a blue check mark).
-2. Send `/newbot`.
-3. Choose a name (anything, for example "My SnapLab") and a username that ends in `bot` (for example
-   `my_snaplab_bot`). The username must not be taken yet.
-4. BotFather answers with a **token**: numbers, a colon and a long row of letters, for example
-   `123456789:AAH...`. Copy it. Anyone with this token can act as your bot, so do not share it.
+### 1. Make your bot in Telegram
 
-### 2. Paste the token into SnapLab
+1. Press **Open BotFather in Telegram**. BotFather is Telegram's official bot for making bots (it has a blue check
+   mark); on a phone the Telegram app opens.
+2. Send it the three lines the page shows, one at a time, each with its **Copy** button: `/newbot`, a name (the page
+   suggests one, any name works) and a username that ends in `bot` (the page suggests one such as
+   `taro42_snaplab_bot`; if BotFather says it is taken, change the number).
 
-1. In SnapLab open **Settings > Telegram > Set up Telegram**.
-2. Paste the token and press **Connect**. SnapLab checks it with Telegram and shows your bot's @username.
+### 2. Paste the token
+
+BotFather answers with a **token**: numbers, a colon and a long row of letters (`123456789:AAH...`). Copy its whole
+message and paste it into the field, or press **Paste** (when the browser allows it). SnapLab finds the token in the
+message and checks it with Telegram at once; the page then shows your bot's @username. If the token is wrong, the
+reason stays under the field until you change it. Anyone with the token can act as your bot, so do not share it.
 
 The token is kept in the PC's credential store (Windows Credential Manager, macOS Keychain or the Linux secret
 service) and is never shown again. To use another bot later, choose **Use another bot**; **Disconnect** removes the
 token.
 
-### 3. Link your Telegram account
+### 3. Connect your own Telegram
 
-Only Telegram accounts you link can talk to SnapLab; anyone else gets a short polite reply and nothing more.
+Only Telegram accounts you connect can talk to SnapLab; anyone else gets a short polite reply and nothing more.
 
-1. On the Telegram page in SnapLab, press **Link a Telegram account**. A QR code and a link appear.
-2. On the phone with Telegram, scan the code with the camera (or open the link) and tap **Start**.
-   (Or send `/start <code>` to your bot; the page shows the exact line.)
-3. The bot answers "Linked." Your private chat with the bot now talks to your lead bot.
+- On a phone: press **Open my bot in Telegram** and tap **Start** in Telegram.
+- On a PC: scan the QR code with the phone's camera, open it in Telegram and tap **Start** (or **Open it in Telegram
+  on this PC**). "Another way" shows the `/start <code>` line to send to your bot.
 
-A code works once, for 15 minutes. Make a new one for each account you link. **Unlink** on the same page removes
-an account; a linked person can also send `/unlink`.
+The page notices the Start by itself and shows "Connected as <your name>". Your private chat with the bot now talks
+to your lead bot. A code works once, for 15 minutes; the page makes a new one when it is needed. To connect another
+person later, use **Link a Telegram account** on the same page. **Unlink** removes an account; a linked person can
+also send `/unlink`.
 
 **Important:** SnapLab has one user. Everyone you link acts as you: they can talk in your rooms, switch to any room,
 see what the bots answer there and answer your question and approval cards. Link only people you trust with your
@@ -125,3 +130,11 @@ sent, so a restart neither repeats nor drops a message.
 
 `telegram.api_base` points SnapLab at another Bot API server (https, or http on this PC); the tests use a fake one
 (`tests/fake_telegram.py`).
+
+## Later: Telegram's managed bots
+
+Telegram has [managed bots](https://core.telegram.org/api/bots/managed-bots): a user creates a bot that they own, and
+a manager bot (one with "can manage bots" switched on in BotFather) is told about it and can fetch its token, so
+neither BotFather nor copying a token would be needed. For SnapLab that needs one central manager bot that every
+installation relies on to hand the token to the user's own PC; each SnapLab is the user's own and has no such
+service. It is a possible future option and is not built (2026-12-01).

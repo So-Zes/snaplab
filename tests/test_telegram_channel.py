@@ -96,6 +96,18 @@ class TokenTest(Channel):
         self.assertFalse(view["configured"])
         self.assertEqual(self.saved, {})
 
+    def test_the_whole_botfather_message_can_be_pasted(self):
+        """2026-12-01 (simple setup): the user may paste BotFather's whole answer; the token is found in it."""
+        message = ("Done! Congratulations on your new bot. You will find it at t.me/snaplab_test_bot.\n\n"
+                   f"Use this token to access the HTTP API:\n{TOKEN}\nKeep your token secure and store it safely.")
+        view = self.tg.action({"action": "token", "token": message})["telegram"]
+        self.assertEqual(view["bot"]["username"], "snaplab_test_bot")
+        self.assertEqual(list(self.saved.values()), [TOKEN])
+        from snaplab.telegram import Telegram
+        tok = "123456789:AAH" + "x" * 32                       # Telegram's tokens: 35 characters after the colon
+        self.assertEqual(Telegram.find_tokens(f"HTTP API:{tok}Keep your token secure")[-1], tok,
+                         "a field without line breaks: the token's own length is tried too")
+
     def test_nothing_is_read_from_telegram_before_the_background_work_starts(self):
         self.tg.action({"action": "token", "token": TOKEN})
         self.fake.message("hello")

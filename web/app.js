@@ -1489,7 +1489,8 @@
       await remember();
       if (!phone) api("/api/phone", { action: "decline" }).catch(() => {});
       sh.close();
-      if (phone) go("#/phone");
+      if (phone === "telegram") go("#/telegram");          // Telegram instead of the phone app: its three steps
+      else if (phone) go("#/phone");
     };
     const paint = () => {
       const [ic, key] = slides[i];
@@ -1502,6 +1503,7 @@
         h("div", { class: "qcard-actions" },
           last ? h("button", { class: "btn ghost", type: "button", onclick: () => finish(false) }, t("tour.notnow"))
             : i > 0 ? h("button", { class: "btn ghost", type: "button", onclick: () => { i -= 1; paint(); } }, t("ob.back")) : null,
+          last ? h("button", { class: "btn ghost", type: "button", onclick: () => finish("telegram") }, icon("chat"), t("tour.telegram")) : null,
           last ? h("button", { class: "btn primary", type: "button", onclick: () => finish(true) }, icon("phone"), t("tour.setup"))
             : h("button", { class: "btn primary", type: "button", onclick: () => { i += 1; paint(); } }, t("ob.next"))));
     };
@@ -1624,32 +1626,128 @@
     poll();
   }
 
+  // The token inside whatever was pasted: the token alone or BotFather's whole message (an input field drops the line
+  // breaks, so the token may run into the next word: Telegram's tokens have 35 characters after the colon).
+  function telegramToken(text) {
+    const s = String(text || "");
+    const m = s.match(/(\d{3,20}:[A-Za-z0-9_-]{30,80})(?![A-Za-z0-9_-])/) || s.match(/(\d{3,20}:[A-Za-z0-9_-]{35})/);
+    return m ? m[1] : "";
+  }
+  // A name and a username to give BotFather, the same on this device each time (a username is Telegram-wide: a number
+  // makes a free one likely; if it is taken, BotFather says so and another number does).
+  function telegramSuggest() {
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem("snaplab-tg-suggest") || "null"); } catch (_) { saved = null; }
+    const lead = S.bots.find((b) => b.orchestrator) || S.bots[0] || {};
+    const who = (S.settings && S.settings.user_name) || lead.call_user || "";
+    const slug = String(who || lead.name || "").normalize("NFKD").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "").toLowerCase().slice(0, 14);
+    if (!saved || !saved.n) saved = { n: String(Math.floor(10 + Math.random() * 90)) };
+    const username = (slug.length >= 3 ? slug : "my") + saved.n + "_snaplab_bot";
+    try { localStorage.setItem("snaplab-tg-suggest", JSON.stringify(saved)); } catch (_) { /* private mode */ }
+    return { name: who ? t("telegram.suggest.name", { name: who }) : "SnapLab", username };
+  }
+  // "@BotFather" in a sentence becomes a link to it (it opens the Telegram app on a phone)
+  function withBotFather(text) {
+    const parts = String(text).split("@BotFather");
+    return parts.flatMap((p, i) => (i ? [h("a", { href: "https://t.me/BotFather", target: "_blank", rel: "noopener" }, "@BotFather"), p] : [p]));
+  }
+
+  // Settings > Telegram. Not linked yet: three steps (make a bot in BotFather, paste the token, connect your own
+  // Telegram), each said plainly; the page moves on by itself (it asks the PC every few seconds). Linked: the bot, the
+  // people, the chats and the options.
   function telegramView(tg, paint) {
+    const ui = S.tgUI = S.tgUI || { err: "" };
     const run = async (body, done) => {
       try { const j = await api("/api/telegram", body); if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); paint(j.telegram); if (done) toast(done); return j; }
       catch (e) { fail(e); return null; }
     };
     const st = (tg.status || {}).state || "off";
     const bot = tg.bot || {};
-    const out = [h("div", { class: "card form" }, h("h3", { class: "card-h" }, icon("shield"), t("telegram.how")), h("p", { class: "hint" }, t("telegram.how.body")))];
+    const linked = (tg.links || []).length > 0;
+    const phoneLike = !!((window.matchMedia && window.matchMedia("(pointer: coarse)").matches) || /Android|iPhone|iPad|iPod/i.test((navigator && navigator.userAgent) || ""));
+    const out = [h("div", { class: "card form" }, h("h3", { class: "card-h" }, icon("shield"), t("telegram.how")), h("p", { class: "hint" }, withBotFather(t("telegram.how.body"))))];
+    const copyBtn = (value) => h("button", { class: "btn ghost small", type: "button", onclick: async () => {
+      try { await navigator.clipboard.writeText(value); toast(t("telegram.copied")); } catch (e) { toast(value); }
+    } }, icon("page"), t("telegram.copy"));
+    // the token field: the whole BotFather message may be pasted; a refusal stays under the field until it is edited
     const tokenForm = () => {
-      const input = h("input", { class: "input mono", type: "password", autocomplete: "off", spellcheck: "false", placeholder: t("telegram.token.ph") });
+      const input = h("input", { class: "input mono" + (ui.err ? " bad" : ""), type: "password", autocomplete: "off", spellcheck: "false",
+        placeholder: t("telegram.token.ph"), "aria-invalid": ui.err ? "true" : null });
+      const err = h("p", { class: "field-error", role: "alert", hidden: !ui.err }, ui.err || "");
       const go_ = h("button", { class: "btn primary", type: "button" }, icon("check"), t("telegram.token.save"));
-      go_.addEventListener("click", async () => {
-        if (!input.value.trim()) { input.focus(); return; }
-        go_.disabled = true;
-        const j = await run({ action: "token", token: input.value.trim() }, t("telegram.token.saved"));
-        if (j) input.value = "";
-        go_.disabled = false;
+      const paste = h("button", { class: "btn ghost", type: "button" }, icon("page"), t("telegram.paste"));
+      const clearErr = () => { ui.err = ""; err.textContent = ""; err.hidden = true; input.classList.remove("bad"); input.removeAttribute("aria-invalid"); };
+      const submit = async () => {
+        const raw = input.value.trim();
+        if (!raw) { input.focus(); return; }
+        go_.disabled = paste.disabled = true;
+        try {
+          const j = await api("/api/telegram", { action: "token", token: telegramToken(raw) || raw });
+          input.value = ""; clearErr(); toast(t("telegram.token.saved")); paint(j.telegram);
+        } catch (e) {
+          ui.err = errText(e); err.textContent = ui.err; err.hidden = false; input.classList.add("bad"); input.setAttribute("aria-invalid", "true");
+        }
+        go_.disabled = paste.disabled = false;
+      };
+      input.addEventListener("input", clearErr);
+      // a paste is checked at once; the clipboard's own text keeps its line breaks, so the token is found exactly
+      input.addEventListener("paste", (e) => {
+        const text = (e.clipboardData && e.clipboardData.getData("text/plain")) || "";
+        const found = telegramToken(text);
+        if (found) { e.preventDefault(); clearErr(); input.value = found; submit(); }
+        else setTimeout(() => { if (telegramToken(input.value)) submit(); }, 0);
       });
-      return [h("ol", { class: "phone-list" },
-        h("li", {}, t("telegram.token.step1"), " ", h("a", { href: "https://t.me/BotFather", target: "_blank", rel: "noopener" }, "@BotFather")),
-        h("li", {}, t("telegram.token.step2")), h("li", {}, t("telegram.token.step3"))),
-        input, h("p", { class: "hint" }, t("telegram.token.note")), h("div", { class: "qcard-actions" }, go_)];
+      input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !imeEnter(e)) { e.preventDefault(); submit(); } });
+      go_.addEventListener("click", submit);
+      paste.addEventListener("click", async () => {
+        let text = "";
+        try { text = await navigator.clipboard.readText(); } catch (e) { text = ""; }
+        if (!text) { toast(t("telegram.paste.denied")); input.focus(); return; }
+        clearErr(); input.value = telegramToken(text) || text.trim(); submit();
+      });
+      return [input, err, h("p", { class: "hint" }, t("telegram.token.note")), h("div", { class: "qcard-actions" }, navigator && navigator.clipboard && navigator.clipboard.readText ? paste : null, go_)];
     };
-    if (!tg.configured) {
-      out.push(h("div", { class: "card form telegram-token" }, h("h3", { class: "card-h" }, icon("chat"), t("telegram.token.title")), tokenForm()));
-      return out;
+    const step = (n, state, title, ...body) => h("li", { class: "tg-step " + state },
+      h("div", { class: "tg-step-head" }, h("span", { class: "tg-step-n" }, state === "done" ? icon("check") : String(n)), h("b", {}, title)),
+      body.length ? h("div", { class: "tg-step-body" }, ...body) : null);
+    if (!linked) {
+      const sug = telegramSuggest();
+      const row = (label, value) => h("div", { class: "tg-copy" }, h("span", { class: "tg-copy-label" }, label), h("code", {}, value), copyBtn(value));
+      const s1 = tg.configured ? "done" : "now", s2 = tg.configured ? "done" : "now", s3 = tg.configured ? "now" : "todo";
+      let third = [h("p", { class: "hint" }, t("telegram.step3.later"))];
+      if (tg.configured) {
+        const pair = tg.pairing;
+        if (!pair && tg.enabled && bot.username && !(ui.pairAsked > Date.now() - 20000)) { ui.pairAsked = Date.now(); Promise.resolve().then(() => run({ action: "pair" })); }
+        if (!tg.enabled) third = [h("p", { class: "hint" }, t("telegram.step3.off")),
+          h("button", { class: "btn primary", type: "button", onclick: () => run({ action: "enable", enabled: true }) }, t("telegram.enabled"))];
+        else if (!pair) third = [h("p", { class: "hint" }, h("span", { class: "spinner sm" }), " ", t("telegram.step3.making"))];
+        else {
+          const qr = h("div", { class: "phone-qr", role: "img", "aria-label": t("telegram.link") });
+          qr.innerHTML = pair.qr || "";
+          third = phoneLike
+            ? [h("p", {}, t("telegram.step3.body.phone")), h("a", { class: "btn primary wide big", href: pair.link, target: "_blank", rel: "noopener" }, icon("chat"), t("telegram.step3.open"))]
+            : [h("p", {}, t("telegram.step3.body.pc")), qr, h("a", { class: "btn ghost", href: pair.link, target: "_blank", rel: "noopener" }, t("telegram.step3.pc_open"))];
+          third.push(h("p", { class: "tg-waiting" }, h("span", { class: "spinner sm" }), t("telegram.step3.waiting")),
+            h("details", { class: "tg-more" }, h("summary", {}, t("telegram.step3.other")),
+              phoneLike ? qr : null,
+              h("p", { class: "hint" }, t("telegram.link.or", { bot: "@" + (bot.username || "") })), h("code", { class: "phone-url" }, "/start " + pair.code),
+              h("p", { class: "hint" }, t("telegram.link.until", { time: clockTime(pair.expires) }))));
+        }
+      }
+      out.push(h("div", { class: "card form telegram-setup" }, h("h3", { class: "card-h" }, icon("chat"), t("telegram.setup.title")),
+        h("ol", { class: "tg-steps" },
+          step(1, s1, t("telegram.step1.title"),
+            h("p", {}, t("telegram.step1.body")),
+            h("a", { class: "btn primary wide big", href: "https://t.me/BotFather", target: "_blank", rel: "noopener" }, icon("chat"), t("telegram.step1.open")),
+            row(t("telegram.step1.cmd"), "/newbot"), row(t("telegram.step1.name"), sug.name), row(t("telegram.step1.user"), sug.username)),
+          step(2, s2, tg.configured ? t("telegram.step2.done", { bot: "@" + (bot.username || bot.name || "") }) : t("telegram.step2.title"),
+            ...(tg.configured ? [] : [h("p", {}, t("telegram.step2.body")), ...tokenForm()])),
+          step(3, s3, t("telegram.step3.title"), ...third))));
+      if (!tg.configured) return out;
+    } else {
+      out.push(h("div", { class: "card form telegram-done" }, h("h3", { class: "card-h" }, icon("check"), t("telegram.connected.title")),
+        h("p", {}, t("telegram.connected.as", { names: tg.links.map((p) => p.name).join(t("list.sep")), bot: "@" + (bot.username || "") })),
+        bot.username ? h("a", { class: "btn ghost", href: "https://t.me/" + bot.username, target: "_blank", rel: "noopener" }, icon("chat"), t("telegram.connected.open")) : null));
     }
     const tag = st === "ok" ? "good" : ["token", "error", "conflict"].includes(st) ? "bad" : "";
     const enabled = h("input", { type: "checkbox", checked: !!tg.enabled, onchange: (e) => run({ action: "enable", enabled: e.target.checked }) });
@@ -1666,6 +1764,7 @@
           if (await confirmSheet(t("telegram.remove.title"), t("telegram.remove.body"), t("telegram.remove"))) run({ action: "remove" });
         } }, icon("trash"), t("telegram.remove"))),
       replace));
+    if (!linked) return out;                   // the people, chats and options come once someone is linked
     const pair = tg.pairing;
     let pairBox;
     if (pair) {

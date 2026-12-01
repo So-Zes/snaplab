@@ -1815,6 +1815,31 @@ button.ubar:focus-visible { outline: 2px solid var(--chart); outline-offset: 1px
 .telegram-pair { display: grid; gap: 8px; }
 .telegram-person { gap: 10px; }
 .telegram-replace { display: grid; gap: 8px; margin-top: 8px; }
+/* Settings > Telegram: three steps until the user's own Telegram is linked (2026-12-01) */
+.tg-steps { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 10px; }
+.tg-step { border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; background: var(--surface); }
+.tg-step.now { border-color: color-mix(in srgb, var(--brand) 45%, var(--line)); box-shadow: var(--shadow-1, none); }
+.tg-step.todo { opacity: .62; }
+.tg-step-head { display: flex; align-items: center; gap: 10px; }
+.tg-step-n { flex: none; display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; font-size: 14px;
+  font-weight: 750; background: var(--surface-2); color: var(--ink-2); }
+.tg-step.now .tg-step-n { background: var(--brand); color: #fff; }
+.tg-step.done .tg-step-n { background: var(--good-soft); color: var(--good); }
+.tg-step-n .ic { width: 15px; height: 15px; }
+.tg-step-body { display: grid; gap: 10px; margin-top: 10px; min-width: 0; }
+.tg-step-body > p { margin: 0; line-height: 1.55; }
+.tg-copy { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; align-items: center; padding: 8px 10px;
+  border-radius: 12px; background: var(--surface-2); }
+.tg-copy-label { grid-column: 1 / -1; font-size: 13px; color: var(--ink-2); }
+.tg-copy code { font-size: 15px; overflow-wrap: anywhere; }
+.tg-waiting { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--ink-2); font-size: 14px; }
+.tg-more summary { cursor: pointer; color: var(--ink-2); font-size: 14px; }
+.tg-more[open] { display: grid; gap: 8px; }
+.btn.big { min-height: 52px; font-size: 16px; }
+.field-error { margin: -2px 0 0; color: var(--bad); font-size: 14px; line-height: 1.5; }
+.field-error[hidden] { display: none; }
+.input.bad { border-color: var(--bad); }
+.telegram-done p { margin: 0 0 8px; }
 /* ---------------------------------------------------------------- Spaces (web/spaces.js): small apps bots build,
    opened full screen in a sandboxed frame, pinned to Home or the dashboard, and put on the phone's home screen */
 @media (max-width: 999px) { .tab { font-size: 13px; } .tab-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; } }
