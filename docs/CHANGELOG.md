@@ -30,6 +30,18 @@ failed with "Chromium is not installed here", and Linux had been tried only on U
   floor was above the board's memory). The 3 GiB per-job limit is unchanged.
 - **AppArmor**: when an older AppArmor cannot load the bwrap rule, the rule file is removed again (it would stop
   AppArmor at the next boot) and the message says that user namespaces must be allowed.
+- **Always on** (`install.sh`): lingering is turned on for the installing account (`loginctl enable-linger`, with
+  sudo when needed), so the systemd user service starts with the computer and keeps running after sign-out or after
+  the SSH session that ran the installer ends. `SNAPLAB_LINGER=no` leaves it off. The installer also finds the user
+  manager that lingering started when the session has no `XDG_RUNTIME_DIR` (su, sudo -u).
+- **Without a screen**: when `DISPLAY` and `WAYLAND_DISPLAY` are empty, the installer prints the one-use link and the
+  `ssh -L` command that reaches it (`tools/launch.py --print-link`, also for a new link later) instead of trying a
+  browser. `SNAPLAB_NO_BROWSER=1` still prints nothing.
+- **apt lists**: `install.sh` updates the package lists once before its first apt install (`apt_install`). A fresh
+  system or SD card image may have none or old ones; the arm64 test systems stopped at `nodejs`/`openssh-client`.
+- **SSH that does not answer**: when the workspace's SSH server did not answer `ssh-keyscan`, the installer stopped
+  there (`set -e`) without the service or the link. Now the SSH check after it reports it, and SnapLab starts with
+  SnapCode off, as the message has always said.
 - **32-bit systems**: the workspace setup says that Codex and Chrome need 64-bit; RustXNG is not downloaded on a
   32-bit system with a 64-bit kernel (32-bit Raspberry Pi OS on a Pi 4 or 5, where `uname` says aarch64).
 

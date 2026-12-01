@@ -45,6 +45,29 @@ class SandboxBrowserTest(unittest.TestCase):
         self.assertNotIn("/opt/google/chrome", binds(self.command(wsl=True)))
 
 
+class PrintLinkTest(unittest.TestCase):
+    def test_a_computer_without_a_screen_gets_the_link_and_the_ssh_forward(self):
+        from tools import launch
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp) / "data"
+            data.mkdir()
+            running = {"instance": hashlib.sha256(str(data.resolve()).encode()).hexdigest()}
+            out = io.StringIO()
+            with patch.object(launch, "probe", return_value=running), patch.object(launch, "choose_port", return_value=18575), \
+                    patch.object(launch.webbrowser, "open", side_effect=AssertionError("no browser here")), redirect_stdout(out):
+                result = launch.launch(data, 18575, print_link=True)
+        text = out.getvalue()
+        self.assertIn(result["url"], text)
+        self.assertRegex(result["url"], r"^http://127\.0\.0\.1:18575/local#.{20,}")
+        self.assertIn("ssh -L 18575:127.0.0.1:18575 ", text)
+
+    def test_installer_prints_the_link_when_there_is_no_display_and_keeps_snaplab_on(self):
+        text = (ROOT / "install.sh").read_text(encoding="utf-8")
+        self.assertIn('[ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then browser="--print-link"', text)
+        self.assertIn("enable-linger", text)
+        self.assertIn("SNAPLAB_LINGER", text)
+
+
 class RustXNGArchTest(unittest.TestCase):
     def test_64_bit_arm_linux_has_a_release(self):
         with patch.object(rustxng.sys, "platform", "linux"), patch.object(rustxng, "_machine", return_value="aarch64"):

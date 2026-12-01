@@ -52,7 +52,9 @@ def local_worker():
     return {"backend": "none"}
 
 
-def launch(data, port=18445, open_browser=True, foreground=False):
+def launch(data, port=18445, open_browser=True, foreground=False, print_link=False):
+    """print_link: a computer without a screen (a Raspberry Pi over SSH). Make the one-use link and print it with
+    the SSH port forward that reaches it, instead of trying a browser."""
     from snaplab.auth import AuthStore
     data = Path(data).expanduser().resolve()
     data.mkdir(parents=True, exist_ok=True)
@@ -107,11 +109,23 @@ def launch(data, port=18445, open_browser=True, foreground=False):
         return {"url": f"http://127.0.0.1:{port}/", "port": port, "data": str(data)}
     token, _ = AuthStore(data / "auth.json").new_pairing("This PC", .25)
     url = f"http://127.0.0.1:{port}/local#{token}"
-    if open_browser:
-        if not webbrowser.open(url):
-            print("The browser did not open. Open this one-use link yourself:")
-            print(url)
+    if print_link:
+        print("Open this one-use link in a browser within 15 minutes:")
+        print(url)
+        print(f"From another computer, first forward the port over SSH: ssh -L {port}:127.0.0.1:{port} "
+              f"{_login_name()}@{socket.gethostname()}")
+    elif not webbrowser.open(url):
+        print("The browser did not open. Open this one-use link yourself:")
+        print(url)
     return {"url": url, "port": port, "data": str(data)}
+
+
+def _login_name():
+    try:
+        import getpass
+        return getpass.getuser()
+    except Exception:  # noqa: BLE001 - only used in a hint
+        return "you"
 
 
 def main():
@@ -120,11 +134,14 @@ def main():
     parser.add_argument("--port", type=int, default=int(os.environ.get("SNAPLAB_PORT") or 18445))
     parser.add_argument("--no-browser", action="store_true", help="only make sure SnapLab is running (used at sign-in)")
     parser.add_argument("--foreground", action="store_true", help="run the server in this process (for systemd and launchd)")
+    parser.add_argument("--print-link", action="store_true",
+                        help="print a one-use link instead of opening a browser (a computer without a screen)")
     args = parser.parse_args()
     if not 1024 <= args.port <= 65535:
         parser.error("Choose a port from 1024 to 65535.")
     try:
-        result = launch(args.data, args.port, open_browser=not (args.no_browser or args.foreground), foreground=args.foreground)
+        result = launch(args.data, args.port, open_browser=not (args.no_browser or args.foreground),
+                        foreground=args.foreground, print_link=args.print_link)
         print(f"SnapLab is ready at http://127.0.0.1:{result['port']}. Run the same command to open it again.")
         return 0
     except (ValueError, OSError):
