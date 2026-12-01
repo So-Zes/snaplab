@@ -88,6 +88,7 @@ for (const lang of ["en", "ja", "ru"]) {
   assert.deepEqual(JSON.parse(requests.filter((r) => r.path === "/api/telegram").at(-1).options.body), { action: "pair" });
   assert.equal(requests.filter((r) => r.path === "/api/telegram").length, before + 1);
   assert.equal(all(view, ".tg-step").filter((x) => x.className.includes("done")).length, 2);
+  assert.equal(all(view, ".tg-copy").length, 0, "a finished step keeps only its title");
   view = ui.telegramView({ configured: true, enabled: true, bot: { username: "snap_bot", name: "Snap" }, status: { state: "ok" }, links: [], chats: [],
     pairing: { code: "AbCdEf123456", link: "https://t.me/snap_bot?start=AbCdEf123456", qr: "<svg></svg>", expires: "2026-12-01T20:15:00+09:00" } }, paint);
   const nowStep = all(view, ".tg-step").find((x) => x.className.includes("now"));

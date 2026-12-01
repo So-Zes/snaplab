@@ -1736,10 +1736,10 @@
       }
       out.push(h("div", { class: "card form telegram-setup" }, h("h3", { class: "card-h" }, icon("chat"), t("telegram.setup.title")),
         h("ol", { class: "tg-steps" },
-          step(1, s1, t("telegram.step1.title"),
+          step(1, s1, t("telegram.step1.title"), ...(tg.configured ? [] : [      // done: only its title stays
             h("p", {}, t("telegram.step1.body")),
             h("a", { class: "btn primary wide big", href: "https://t.me/BotFather", target: "_blank", rel: "noopener" }, icon("chat"), t("telegram.step1.open")),
-            row(t("telegram.step1.cmd"), "/newbot", true), row(t("telegram.step1.name"), sug.name, false), row(t("telegram.step1.user"), sug.username, true)),
+            row(t("telegram.step1.cmd"), "/newbot", true), row(t("telegram.step1.name"), sug.name, false), row(t("telegram.step1.user"), sug.username, true)])),
           step(2, s2, tg.configured ? t("telegram.step2.done", { bot: "@" + (bot.username || bot.name || "") }) : t("telegram.step2.title"),
             ...(tg.configured ? [] : [h("p", {}, t("telegram.step2.body")), ...tokenForm()])),
           step(3, s3, t("telegram.step3.title"), ...third))));
