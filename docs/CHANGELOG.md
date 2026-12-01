@@ -38,9 +38,9 @@ Browser panel (`#/browser/<session>`, `browser_live.py`, `web/app.js`):
 - Faster input: the DevTools commands of one input batch are sent without waiting for each answer (a tap was three
   round trips through SSH), and frame pacing uses `time.perf_counter` (Windows' monotonic clock moves in 15.6 ms steps
   and held frames back). Measured with `python tests/browser_latency.py` against the fake browser, input to the next
-  frame, median: with no link delay tap 3.0 -> 1.9 ms; with 3 ms each way (an SSH and WSL hop) tap 22.1 -> 9.7 ms,
-  key 15.1 -> 8.2 ms, drag 14.9 -> 8.0 ms; with 10 ms each way tap 64.4 -> 22.5 ms, key 43.3 -> 22.4 ms, drag
-  42.8 -> 21.9 ms (p90 of drag with no delay 20.8 -> 4.5 ms).
+  frame, median of 40: with no link delay tap 3.2 -> 2.1 ms; with 3 ms each way (an SSH and WSL hop) tap 22.1 ->
+  8.3 ms, key 15.0 -> 8.2 ms, drag 14.9 -> 7.9 ms; with 10 ms each way tap 64.3 -> 22.5 ms, key 43.1 -> 22.1 ms,
+  drag 43.0 -> 21.9 ms. The network between the phone and the PC comes on top and was not measured.
 - New panel actions (`POST /api/browser/<sid>`): `input` with `focus: true` returns what has the focus, `copy`,
   `focus`, `pick` (a select box's option), `view` (layout and picture), `logins`, `login`. The live stream takes
   `?q=data|balanced|sharp`.
