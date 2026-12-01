@@ -22,6 +22,7 @@ from . import dashboard as dashmod
 from .agent import ToolResult, clip, cut_at, shorten
 from .dialogue import session_origin
 from .memory import MemoryFull
+from .space_tools import SPACE_TOOLS, SpaceTools       # Spaces: small apps bots build (space_tools.py, 1.3)
 from .store import new_id, now_iso
 from .websearch import SearchError
 
@@ -154,6 +155,7 @@ CHAT_TOOLS = WEB_TOOLS + [
         "as_of": {"type": "string", "description": "effective time, ISO 8601 with timezone"},
         "known_at": {"type": "string", "description": "only evidence recorded by this ISO time"}}, []),
 ]
+CHAT_TOOLS += SPACE_TOOLS          # Spaces (space_tools.py)
 # Tools the lead bot had alone until 2026-11-21; every bot has them now.
 ORCHESTRATOR_TOOLS = [
     fn("read_memory", "Read another bot's long-term memory.",
@@ -245,7 +247,7 @@ def schema_tokens(app, bot: dict, limit: int) -> int:
         base = compact_schemas(base)
     return estimate_tokens(json.dumps(base, ensure_ascii=False))
 
-class Toolbox:
+class Toolbox(SpaceTools):
     """Runs tool calls for one bot turn (chat) or one session turn."""
 
     def __init__(self, app, bot: dict, *, room: dict | None = None, session: dict | None = None, lang: str = "en",

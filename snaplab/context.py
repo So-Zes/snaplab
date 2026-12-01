@@ -338,6 +338,9 @@ class ContextBuilder:
             sessions = [s for s in sessions if s.get("project") in mine]
         state = prompts.state_block(bot=bot, projects=projects, sessions=sessions, names=names,
                                     widgets=st.dashboard().get("widgets") or [], lang=lang)
+        if getattr(self.app, "spaces", None):         # Spaces (spaces.py): one short line each
+            spaces = self.app.spaces.context_lines(bot)
+            state += ("\n" + spaces) if spaces else ""
         if getattr(self.app, "ledger", None):
             state += ("\n# Program-owned current state (observations; worker reports do not prove completion)\n"
                       + json.dumps(self.app.ledger.concise(bot, limit=8), ensure_ascii=False))

@@ -145,6 +145,10 @@ class App:
         self.sessions = SessionManager(self)
         from .attachments import Attachments
         self.attachments = Attachments(self)
+        from .spaces import Spaces                 # small apps bots build, and phone home-screen widgets (1.3)
+        from .widgets import Widgets
+        self.spaces = Spaces(self)
+        self.widgets = Widgets(self)
         from .tasks import Scheduler
         self.tasks = Scheduler(self)
         from .decision_watch import DecisionWatch          # experimental; on by default, switched in Settings
@@ -187,6 +191,9 @@ class App:
 
     def log(self, line: str) -> None:
         line = self.redact_log(line)
+        if "/widget/" in line:          # a phone widget's read-only link stays out of the log (widgets.py)
+            import re
+            line = re.sub(r"/widget/[A-Za-z0-9_-]+", "/widget/***", line)
         with self._log_lock:
             try:
                 if self.log_path.exists() and self.log_path.stat().st_size > 5_000_000:
@@ -1246,4 +1253,5 @@ class App:
             "tool_labels": {n: p.label for n, p in self.plugin_tools.items() if p.label},
             "push": {"public_key": self.push.public_key_b64(), "devices": len(self.push.subscriptions())},
             "device": {"id": (device or {}).get("id"), "label": (device or {}).get("label")},
+            "spaces": self.spaces.list_view(),
         }

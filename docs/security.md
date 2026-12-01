@@ -219,6 +219,37 @@ Bots write widgets through `update_dashboard`, which accepts six data shapes onl
 (types, lengths, counts) and unknown fields are rejected. The phone renders text with `textContent`; no HTML
 or script from a bot is ever inserted.
 
+## Spaces (apps bots write)
+
+A space's app is HTML and JavaScript a bot wrote, so it never runs in SnapLab's own origin (details and a diagram:
+[spaces.md](spaces.md)).
+
+- The server sends it as one document from `GET /spaces/<id>/frame` (paired device only) with
+  `Content-Security-Policy: sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox
+  allow-downloads; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:;
+  connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'; frame-ancestors 'self'; ...`. Without
+  `allow-same-origin` the document's origin is opaque (`null`), also if it is opened on its own; the iframe in the
+  app has the same sandbox. It cannot read SnapLab's cookie or storage, cannot reach SnapLab's page, cannot call the
+  API (cross-origin, no `X-SnapLab`, no cookie) and has no network at all, so its data cannot be sent anywhere.
+  Requests whose `Sec-Fetch-Dest` is not `iframe` are refused.
+- It talks only to SnapLab's page through `postMessage`. The bridge (web/spaces.js) accepts messages only from that
+  frame's window and for that space, and only these requests: read or change the space's data, set its card, ask its
+  bot (a visible message in the bot's chat, marked as coming from the space), show a short notice, open the bot's chat.
+- `config.json` `"spaces": {"web": true}` allows https images, fonts, scripts and connections for apps that need a
+  public service; the opaque origin (and so the protection of SnapLab's cookie and API) stays. Off by default.
+- Space files and data pass the exit guard like every other file. Changes waiting while the PC is offline, and the
+  last data of an open space, are kept in the phone's `localStorage` (this device only, like drafts).
+
+## Phone widget links
+
+- `GET /widget/<token>.json` returns one card (of a space or the dashboard) for a widget app on the phone, which has
+  no pairing cookie. The token (32 random bytes) replaces the cookie; the Tailscale owner check still applies.
+- Read only and one card per link. Only the token's SHA-256 is stored (`widgets.json`); the link is shown once.
+  Links are listed and revoked in the app (Spaces › Phone widgets, or the card's widget sheet); deleting a space
+  revokes its links. Answers carry `Cache-Control: no-store`, and the token is kept out of the server log.
+- Anyone who has the link and is the tailnet owner can read that card. Treat it like a read-only password for that
+  card, and revoke it when a phone is lost (also revoke the phone's pairing).
+
 ## Notifications
 
 Web Push payloads are encrypted (RFC 8291) and signed with VAPID (RFC 8292). Only https endpoints of known

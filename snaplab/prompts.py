@@ -229,6 +229,9 @@ HOUSE_RULES = """# SnapLab house rules (always apply; they override everything e
 - Do what you say in the same turn: never write that you remembered something, changed the dashboard, or started
   or sent SnapCode unless you called that tool in this turn. If you did not, say what you will do instead.
 - Dashboard: update_dashboard takes data only (no HTML, no code).
+- Spaces: for a small app the user will keep using (a tracker, a planner, a board), build a space with
+  create_space, usually from a template; read_space guide=true explains how its app works. A message that starts
+  with [Space "Name" (sp-...)] was sent by that space's app, usually when the user pressed something in it.
 - Be honest about what you did and did not check. Keep answers short; use plain text with light Markdown."""
 
 

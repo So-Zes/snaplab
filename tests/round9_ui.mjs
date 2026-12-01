@@ -9,7 +9,7 @@ const flush = () => { while (timers.length) timers.shift()(); };
 const lastSheet = () => ui.activeSheets.at(-1).panel;
 context.location.hash = "";
 assert.equal(ui.parseRoute().name, "home");
-assert.deepEqual(Array.from(ui.TABS, x => x[0]), ["chats", "home", "dashboard"]);
+assert.deepEqual(Array.from(ui.TABS, x => x[0]), ["chats", "home", "spaces", "dashboard"]);   // Spaces since 1.3
 context.location.hash = "#/session/s-1";
 assert.equal(ui.parseRoute().id, "s-1"); // deep links keep working
 ui.S.bots = [{ id: "b1", name: "Lead", initials: "L" }, { id: "b2", name: "Builder", initials: "B" }];

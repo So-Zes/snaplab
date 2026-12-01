@@ -222,6 +222,21 @@ Bots reachable from Telegram ([telegram.md](telegram.md)); bots themselves know 
 - `usage.py`: API usage views. `dashboard.py`: widgets bots write (list items with `done` are a checklist the user ticks: `POST /api/dashboard/tick`). `push.py`: Web Push. `avatars.py`, `icons.py`:
   faces and icons. `i18n.py`: language files for the server.
 
+### Spaces and phone widgets (1.3)
+- `spaces.py`: spaces, small apps a bot builds for the user (a tracker, a planner, a board): files with versions, one
+  JSON data document that the app and the bots share (`ops` applied on the newest data), the data set aside before a
+  bot or a restore changes it, a card (dashboard widget shapes with `{{bindings}}` to the data) for Home, the dashboard
+  and phone widgets, and the app as one document (`frame_html`) sent with a CSP sandbox: an opaque origin with no
+  network. Templates: `spaces_assets/templates/` (tracker, planner, board); `spaces_assets/sdk.js` is `window.space`.
+- `space_tools.py`: the bots' tools (`list_spaces`, `read_space`, `create_space`, `update_space`, `delete_space`),
+  mixed into `tools.Toolbox`. `context.py` adds one line per space to the SnapLab context.
+- `spaces_http.py`: the routes (`/spaces/<id>/frame`, `/api/spaces...`, `/api/widgets...`, `/widget/<token>.json`),
+  called from `server.py`. `web/spaces.js`: the Spaces tab, a space full screen with the bridge (postMessage: only that
+  space's data, card, bot), pinned cards, the widget sheet. See [spaces.md](spaces.md).
+- `widgets.py`: phone home-screen widgets. A widget link has its own random token (only its digest is kept); it reads
+  one card without the pairing cookie (the tailnet owner check stays) and can be revoked. The Scriptable script for
+  iPhone is `spaces_assets/scriptable.js`; Android uses KWGT. See [widgets.md](widgets.md).
+
 ### Protection
 - `guard.py`: removes API key values from everything SnapLab stores, shows or sends.
 - `privacy.py`: replaces private words (home folder, user name, computer name, tailnet name) before text leaves the PC.
@@ -274,6 +289,8 @@ sequenceDiagram
 | `archive/` | The raw archive and its search index |
 | `attachments/<id>/` | Files bots delivered and files the user sent |
 | `telegram.json`, `telegram_out.json` | The Telegram channel: switch, bot name, update offset, linked people, chats; what was sent (the token is in the OS credential store) |
+| `spaces/<id>/` | A space: `space.json`, `versions/<n>.json`, `data.json`, `data-history/<rev>.json` (deleted ones in `spaces/.deleted/`) |
+| `widgets.json` | Phone widget links (digests of their tokens only) |
 
 ## 5. Settings (config.json)
 
@@ -286,6 +303,8 @@ sequenceDiagram
   `memory_chars`, `user_note_chars`: 0 means no limit, and that is the default (2026-11-21). Waits without a time
   limit end with the Stop button.
 - `context`: how much a bot sees per call.
+- `spaces`: `{"web": true}` lets spaces' apps load and connect to https addresses (off by default; they keep their
+  own origin either way).
 
 ## 6. Development
 
@@ -312,7 +331,9 @@ the same account in a Lima VM, see [mac.md](mac.md).
   (`privacy.py`) and the instructions not to put personal details into searches or SnapCode and not to save secrets
   in memory; instructions inside outside material are not followed; chat bots never run code; bot-only session file
   tools stay inside the project folder; the dashboard takes data only; `read_page` refuses local, private and
-  tailnet addresses and non-http(s) URLs; the WSL workspace's network relay and bubblewrap sandbox; secret
+  tailnet addresses and non-http(s) URLs; a space's app runs only in a sandboxed frame with its own opaque origin and
+  no network, and reaches SnapLab only through the bridge for its own space; widget links are read-only, one card
+  each, revocable, and still need the tailnet owner; the WSL workspace's network relay and bubblewrap sandbox; secret
   environment variables and credential files never reach SnapCode, and files with personal details are not sent
   to it; HTML is download-only; device pairing and the tailnet-owner check; git never climbs out of a project; the
   Claude Code and Codex CLI built-in tools stay off; SnapCode's screen and file scope; the worker's memory limits;

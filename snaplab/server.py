@@ -28,6 +28,7 @@ from .store import now_iso
 STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/spaces.js": ("spaces.js", "text/javascript; charset=utf-8"),     # Spaces screens and phone widgets (1.3)
     "/update.js": ("update.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
     "/i18n.js": ("i18n/core.js", "text/javascript; charset=utf-8"),      # served as core + every language file
@@ -320,7 +321,7 @@ class Handler(BaseHTTPRequestHandler):
         u = urlsplit(self.path)
         path = u.path
         asset_version = None
-        if m := re.fullmatch(r"/assets/([a-zA-Z0-9_-]+)/(app\.js|app\.css|i18n\.js|update\.js)", path):
+        if m := re.fullmatch(r"/assets/([a-zA-Z0-9_-]+)/(app\.js|app\.css|i18n\.js|update\.js|spaces\.js)", path):
             asset_version, path = m.group(1), "/" + m.group(2)
         if path == "/healthz":
             health = {"ok": True, "app": "snaplab", "version": self.app.version}
@@ -333,6 +334,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path.startswith("/pair/"):
             self.pair_page(path[len("/pair/"):])
+            return
+        from . import spaces_http                  # Spaces: a space's sandboxed document; a phone widget's card
+        if spaces_http.is_page(path):
+            spaces_http.serve_page(self, path, u.query)
             return
         if path in STATIC:
             if self.gate(api=False, need_device=path not in NO_DEVICE_OK) is None:
@@ -528,6 +533,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(400, {"ok": False, "error": str(e)})
                 return
             self.send_json(200, {"ok": True, **out})
+        elif path.startswith(("/api/spaces", "/api/widgets")):
+            spaces_http.api_get(self, path, u.query)
         else:
             self.send_json(404, {"ok": False, "error": "not found"})
 
@@ -967,6 +974,9 @@ class Handler(BaseHTTPRequestHandler):
             app.store.event("dashboard.hide", actor="you", where="dashboard", data={"card": key, "hidden": key in d["hidden"]})
             app.bus.publish("dashboard.updated", {"dashboard": d})
             return {"dashboard": d}
+        if path.startswith(("/api/spaces", "/api/widgets")):
+            from . import spaces_http
+            return spaces_http.api_post(self, path, b, dev)
         if path == "/api/push/subscribe":
             rec = app.push.subscribe(b.get("subscription") or {}, device=dev.get("id") or "",
                                      ua=self.headers.get("User-Agent", ""))

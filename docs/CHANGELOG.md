@@ -47,6 +47,40 @@ owner asked for Telegram as a first-class way to reach the bots ("mandatory"), w
   end (two tests failed now and then); the switch is kept now. `tests/fake_claude.py` writes UTF-8 like the real CLI
   (on a Japanese Windows it wrote cp932, and `test_cli_errors_and_stops` failed).
 
+### Spaces and phone home-screen widgets (2026-12-01)
+
+Why: the owner compared SnapLab with Meta's Muse "Spaces" (small apps the agent builds and keeps, pinned where you
+want) and approved the same for SnapLab, and asked whether widgets can go on the phone's home screen (and whether
+iPhone is hard).
+
+- **Spaces**: a bot builds a small app from a request ("a savings tracker for our trip", "a weekly family planner",
+  "a renovation board"): HTML, CSS and JavaScript plus one JSON data document that the app and the bots share. New
+  **Spaces** tab (list, templates, phone widgets); a space opens full screen; its menu pins it to Home and/or the
+  dashboard (a card with the compact view), adds it to the phone's home screen, renames it, restores an earlier
+  version or earlier data, or deletes it. Three polished templates: tracker, planner, board (English, Japanese,
+  Russian; light and dark). `snaplab/spaces.py`, `spaces_http.py`, `space_tools.py`, `spaces_assets/`, `web/spaces.js`.
+- **Isolation**: the app runs in a sandboxed iframe whose document is sent with a CSP sandbox (an opaque origin, no
+  network, no cookies, no storage); it reaches SnapLab only through a postMessage bridge that reads and writes that
+  space's data, sets its card, asks its bot (a visible chat message marked `[Space "Name" (sp-...)]`) or shows a
+  notice. See docs/spaces.md and docs/security.md.
+- **Data from both sides**: the app changes data with `space.update(ops)` (applied on the phone at once, then on the
+  newest data on the PC, so several phones and bots never overwrite each other); bots use `update_space`. Open apps
+  follow changes live. While the PC cannot be reached, changes wait on the phone and are sent when it is back.
+- **Versions**: every change of the app's files is a new version; the data is set aside before a bot, a whole
+  replacement or a new version changes it; restores are new versions too. No caps on counts or sizes.
+- **Bots**: tools `list_spaces`, `read_space` (`guide=true` explains the app API), `create_space`, `update_space`,
+  `delete_space`, without approval cards; one line per space in the SnapLab context; one house rule line.
+- **Cards** use the dashboard widget shapes with bindings to the data (`{{sum:entries|amount}}`, `{{pct:A,B}}`, lists
+  from data), so Home, the dashboard and phone widgets stay current whoever changes the data.
+- **Phone widgets**: "Add to the phone's home screen" on a space or a dashboard card makes a read-only, revocable link
+  (`/widget/<token>.json`, no cookie, tailnet owner still checked, only the token's digest kept). iPhone: a generated
+  Scriptable script (small, medium, large, Lock Screen; light and dark; offline cache; a tap opens the space), with
+  steps in the app. Android: KWGT formulas and steps (PWA widgets do not exist on Android). Research and limits:
+  docs/widgets.md.
+- Config: `"spaces": {"web": true}` lets apps use https resources (off by default).
+- Tests: `tests/test_spaces_core.py`, `tests/test_spaces_routes.py`, `node tests/spaces_ui.mjs`, and the Chrome check
+  `python tests/spaces_browser.py` (sandbox, live data, widget link, phone and PC sizes).
+
 ## 2026-12-01 Version 1.2.2: the warning band no longer hides the page
 
 Why: found while the 1.2.1 fixes were checked on a copy of the owner's own SnapLab. When something needs attention (for
