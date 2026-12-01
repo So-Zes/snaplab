@@ -4,6 +4,15 @@ Newest first. Each entry: the date, what changed, and why.
 
 ## Unreleased
 
+### Fewer restrictions: spaces may use the network, outbound sends the user asked for go (2026-12-01)
+
+Why: the owner, after the review: "Remove every needless restriction."
+
+- **Spaces may use https services by default** (`config` `"spaces": {"web": true}` is now the default; `false` turns it
+  off). A bot-built app can call a public API, load a library from a CDN or show a map. It still runs in its own
+  opaque origin (the CSP sandbox without `allow-same-origin`), so it cannot read SnapLab's cookie or storage, reach
+  SnapLab's page or call its API. The bots' guide (`read_space guide=true`) says so. Docs: spaces.md, security.md.
+
 ### Review fixes (2026-12-01)
 
 Why: a hands-on review of the 1.3 candidate (a fresh installation, Codex CLI as the model, PC and phone sizes, light

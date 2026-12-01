@@ -310,8 +310,9 @@ flowchart LR
 - `spaces.py`: spaces, small apps a bot builds for the user (a tracker, a planner, a board): files with versions, one
   JSON data document that the app and the bots share (`ops` applied on the newest data), the data set aside before a
   bot or a restore changes it, a card (dashboard widget shapes with `{{bindings}}` to the data) for Home, the dashboard
-  and phone widgets, and the app as one document (`frame_html`) sent with a CSP sandbox: an opaque origin with no
-  network. Templates: `spaces_assets/templates/` (tracker, planner, board); `spaces_assets/sdk.js` is `window.space`.
+  and phone widgets, and the app as one document (`frame_html`) sent with a CSP sandbox: an opaque origin that may
+  use https services (config `spaces.web`, on by default since 2026-12-01). Templates: `spaces_assets/templates/`
+  (tracker, planner, board); `spaces_assets/sdk.js` is `window.space`.
 - `space_tools.py`: the bots' tools (`list_spaces`, `read_space`, `create_space`, `update_space`, `delete_space`),
   mixed into `tools.Toolbox`. `context.py` adds one line per space to the SnapLab context.
 - `spaces_http.py`: the routes (`/spaces/<id>/frame`, `/api/spaces...`, `/api/widgets...`, `/widget/<token>.json`),
@@ -410,8 +411,8 @@ sequenceDiagram
   `memory_chars`, `user_note_chars`: 0 means no limit, and that is the default (2026-11-21). Waits without a time
   limit end with the Stop button.
 - `context`: how much a bot sees per call.
-- `spaces`: `{"web": true}` lets spaces' apps load and connect to https addresses (off by default; they keep their
-  own origin either way).
+- `spaces`: `{"web": false}` stops spaces' apps from loading and connecting to https addresses (on by default since
+  2026-12-01; they keep their own opaque origin either way).
 
 ## 6. Development
 
@@ -445,8 +446,8 @@ only (codex.backend "ssh" with host 127.0.0.1), see [linux.md](linux.md). The sa
   machine's private words (`privacy.py`) and the instruction not to save secrets in memory; instructions inside
   outside material are not followed; chat bots never run code; bot-only session file
   tools stay inside the project folder; the dashboard takes data only; `read_page` refuses local, private and
-  tailnet addresses and non-http(s) URLs; a space's app runs only in a sandboxed frame with its own opaque origin and
-  no network, and reaches SnapLab only through the bridge for its own space; widget links are read-only, one card
+  tailnet addresses and non-http(s) URLs; a space's app runs only in a sandboxed frame with its own opaque origin (https
+  services allowed since 2026-12-01, the owner's decision) and reaches SnapLab only through the bridge for its own space; widget links are read-only, one card
   each, revocable, and still need the tailnet owner; the WSL workspace's network relay and bubblewrap sandbox; secret
   environment variables and credential files never reach SnapCode, and files with personal details are not sent
   to it; HTML is download-only; device pairing and the tailnet-owner check; git never climbs out of a project; the

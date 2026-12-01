@@ -333,17 +333,19 @@ A space's app is HTML and JavaScript a bot wrote, so it never runs in SnapLab's 
 
 - The server sends it as one document from `GET /spaces/<id>/frame` (paired device only) with
   `Content-Security-Policy: sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox
-  allow-downloads; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:;
-  connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'; frame-ancestors 'self'; ...`. Without
-  `allow-same-origin` the document's origin is opaque (`null`), also if it is opened on its own; the iframe in the
-  app has the same sandbox. It cannot read SnapLab's cookie or storage, cannot reach SnapLab's page, cannot call the
-  API (cross-origin, no `X-SnapLab`, no cookie) and has no network at all, so its data cannot be sent anywhere.
-  Requests whose `Sec-Fetch-Dest` is not `iframe` are refused.
+  allow-downloads; default-src 'none'; script-src 'unsafe-inline' https:; style-src 'unsafe-inline' https:; img-src
+  data: blob: https:; connect-src https:; form-action 'none'; base-uri 'none'; frame-src 'none'; frame-ancestors
+  'self'; ...`. Without `allow-same-origin` the document's origin is opaque (`null`), also if it is opened on its
+  own; the iframe in the app has the same sandbox. It cannot read SnapLab's cookie or storage, cannot reach
+  SnapLab's page and cannot call the API (cross-origin, no `X-SnapLab`, no cookie). Requests whose `Sec-Fetch-Dest`
+  is not `iframe` are refused.
 - It talks only to SnapLab's page through `postMessage`. The bridge (web/spaces.js) accepts messages only from that
   frame's window and for that space, and only these requests: read or change the space's data, set its card, ask its
   bot (a visible message in the bot's chat, marked as coming from the space), show a short notice, open the bot's chat.
-- `config.json` `"spaces": {"web": true}` allows https images, fonts, scripts and connections for apps that need a
-  public service; the opaque origin (and so the protection of SnapLab's cookie and API) stays. Off by default.
+- Network (the owner's decision of 2026-12-01, on by default): an app may load https images, fonts and scripts and
+  connect to https services, so a bot-built app can use a public API; what the app shows or sends is the app's, as
+  with any web page the user opens. `"spaces": {"web": false}` in config.json closes it again (`connect-src 'none'`).
+  The opaque origin, and so the protection of SnapLab's cookie and API, stays either way.
 - Space files and data pass the exit guard like every other file. Changes waiting while the PC is offline, and the
   last data of an open space, are kept in the phone's `localStorage` (this device only, like drafts).
 

@@ -106,6 +106,9 @@ DEFAULTS: dict = {
     "max_bots": None,                # no limit; set a number to cap how many bots may exist
     "rooms": {"default_responder": "all"},  # all members can choose to speak or stay silent
     "bot_conversations": {"max_consecutive": 0, "max_hourly": 0},   # 0 = no limit
+    # Spaces' apps may load and connect to https addresses (the owner's decision of 2026-12-01; false turns it off).
+    # They keep their own opaque origin either way, so SnapLab's cookie and API stay out of reach.
+    "spaces": {"web": True},
     "codex": {"read_paths": [], "backend": "local",
               "remote": {"host": None, "user": "snaplab", "ssh_exe": "ssh", "ssh_port": 22,
                          "codex_bin": ".local/bin/codex"}},

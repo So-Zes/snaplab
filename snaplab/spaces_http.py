@@ -64,7 +64,7 @@ def serve_page(h, path: str, query: str) -> None:
     except LookupError:
         h.send_json(404, {"ok": False, "error": "no such space"})
         return
-    web = bool((app.cfg.get("spaces") or {}).get("web"))
+    web = (app.cfg.get("spaces") or {}).get("web", True) is not False      # on unless config turns it off
     h.send_bytes(200, html.encode("utf-8"), "text/html; charset=utf-8", {
         "Content-Security-Policy": spmod.frame_csp(web),
         "Cache-Control": "no-store",
