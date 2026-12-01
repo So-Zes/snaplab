@@ -308,6 +308,9 @@ html:lang(ja) .section { text-transform: none; letter-spacing: .04em; }
 .lang-card .ic { color: var(--brand); }
 
 .ob-top { display: flex; align-items: center; gap: 10px; height: 44px; }
+.ob-lang { display: inline-flex; align-items: center; gap: 5px; height: 32px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--line);
+  background: var(--surface); color: var(--ink-2); font-size: 13px; font-weight: 650; cursor: pointer; flex: none; }
+.ob-lang .ic { width: 15px; height: 15px; }
 .ob-dots { flex: 1; display: flex; gap: 6px; justify-content: center; }
 .ob-dot { width: 26px; height: 5px; border-radius: 999px; background: var(--line-2); transition: background .3s, width .3s var(--ease); }
 .ob-dot.on { background: var(--brand); }

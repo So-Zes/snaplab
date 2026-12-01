@@ -1705,7 +1705,10 @@
   // ------------------------------------------------------------------ onboarding
 
   function renderOnboarding() {
-    if (!S.ob) S.ob = { step: 0, lang: S.lang, name: "", color: "#F59E0B", avatar: "c1", tone: "friendly", tone_custom: "", call_user: "", prompt: "", promptEdited: false };
+    // The setup page already asked for the language: start at the first step (it offers to change the language)
+    let picked = null;
+    try { picked = localStorage.getItem("snaplab-lang-picked"); } catch (_) { picked = null; }
+    if (!S.ob) S.ob = { step: picked && picked === S.lang ? 1 : 0, lang: S.lang, name: "", color: "#F59E0B", avatar: "c1", tone: "friendly", tone_custom: "", call_user: "", prompt: "", promptEdited: false };
     const ob = S.ob;
     S.lang = ob.lang;
     document.documentElement.lang = S.lang; window.snapRememberLang(S.lang);
@@ -1729,9 +1732,12 @@
               h("span", { class: "lang-hello" }, hello), h("span", { class: "lang-name" }, name), icon("right"))))));
       return;
     }
+    const langName = (window.snapLangs().find((x) => x.code === ob.lang) || {}).name || ob.lang;
     const steps = h("div", { class: "ob-top" },
       h("button", { class: "icon-btn", type: "button", "aria-label": t("ob.back"), onclick: () => { ob.step -= 1; renderOnboarding(); } }, icon("back")),
       h("div", { class: "ob-dots" }, [1, 2, 3].map((n) => h("span", { class: "ob-dot" + (n <= ob.step ? " on" : "") }))),
+      ob.step === 1 ? h("button", { class: "ob-lang", type: "button", "aria-label": t("ob.lang.change"), title: t("ob.lang.change"), onclick: () => { ob.step = 0; renderOnboarding(); } },
+        icon("globe"), h("span", {}, langName)) : null,
       h("span", { class: "ob-count" }, t("ob.step", { n: ob.step, total })));
     wrap.appendChild(steps);
     const body = h("div", { class: "ob-body" });

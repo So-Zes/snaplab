@@ -108,6 +108,7 @@ window.SNAPLAB_I18N.en = {
   "ob.step": "{n} / {total}",
   "ob.next": "Continue",
   "ob.back": "Back",
+  "ob.lang.change": "Change the language",
   "ob.finish": "Set sail",
   "ob.finishing": "Setting sail…",
   "ob.name.title": "Meet your lead bot",

@@ -105,6 +105,7 @@ window.SNAPLAB_I18N.ja = {
   "ob.step": "{n} / {total}",
   "ob.next": "次へ",
   "ob.back": "戻る",
+  "ob.lang.change": "言語を変える",
   "ob.finish": "出航する",
   "ob.finishing": "準備しています…",
   "ob.name.title": "最初の Bot を決めましょう",

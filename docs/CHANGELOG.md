@@ -69,6 +69,9 @@ and layout faults where the seven workstreams meet.
 - Dashboard: one "Team" fold holds the bots and then Team work, Skills and People, each with a line saying what it is
   for (teamwork.js gives `teamLinks` instead of a second fold, "Team work, skills and people", that started with the
   same icon).
+- First run: after the setup page (where the language is chosen) the onboarding starts at its first step instead of
+  asking for the language again (`snaplab-lang-picked` in the browser's storage, set when setup finishes). A language
+  chip beside the step dots, and Back, still change it.
 
 ### Putting the 1.3 workstreams together (2026-12-01)
 

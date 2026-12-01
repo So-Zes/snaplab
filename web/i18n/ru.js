@@ -104,6 +104,7 @@ window.SNAPLAB_I18N.ru = {
   "ob.step": "{n} / {total}",
   "ob.next": "Далее",
   "ob.back": "Назад",
+  "ob.lang.change": "Сменить язык",
   "ob.finish": "Начать",
   "ob.finishing": "Подготовка…",
   "ob.name.title": "Познакомьтесь с главным ботом",
