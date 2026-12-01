@@ -104,6 +104,14 @@ and layout faults where the seven workstreams meet.
 - First run: after the setup page (where the language is chosen) the onboarding starts at its first step instead of
   asking for the language again (`snaplab-lang-picked` in the browser's storage, set when setup finishes). A language
   chip beside the step dots, and Back, still change it.
+- Not changed: the review saw SnapCode try Pi first and fail when only the Codex CLI sign-in was set up. That came
+  from a sign-in patch used for the review only; SnapCode needs a model with an API key, and the "no API model" band
+  says so correctly.
+- Checked in Chrome (Playwright, `channel="chrome"`) against a seeded installation started with `tools/launch.py`: PC
+  1440x900 and a phone 390x844 with touch, light and dark, Japanese and English: Team work, the Now card, chats with a
+  table and a handoff, Home, the Dashboard's Team fold and a failed trigger, the trigger form, a space's menu and
+  versions, a SnapCode session, Settings (pills, connectors, mail choices), Telegram (steps, a refused token), the
+  browser panel's bar and View sheet, and a fresh first run (setup language, the tour's Telegram button, empty Spaces).
 
 ### Putting the 1.3 workstreams together (2026-12-01)
 
