@@ -54,7 +54,8 @@ elif [ -d "$install_dir/.git" ]; then
 elif [ ! -f "$install_dir/tools/launch.py" ]; then
     echo 'The installation folder already contains other files. Choose another SNAPLAB_INSTALL_DIR.' >&2; exit 1
 fi
-# Debian and Ubuntu ship Python without venv/ensurepip; a fresh system also has no package lists yet.
+# Debian and Ubuntu ship Python without venv/ensurepip; a fresh system also has no package lists yet. SnapLab's
+# environment needs it, and so does SearXNG's, which SnapLab makes at its first start (snaplab/searxng.py).
 if ! python3 -c 'import ensurepip, venv' 2>/dev/null && command -v apt-get >/dev/null 2>&1; then
     echo 'Installing python3-venv with apt. Your system may ask for your password (sudo).'
     apt_install "python$(python3 -c 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")')-venv" \

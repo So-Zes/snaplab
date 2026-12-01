@@ -1,0 +1,7 @@
+{
+ "repo": "https://github.com/searxng/searxng",
+ "commit": "6438ff57847ba1597409ace10eece1ea24f1ef66",
+ "version": "2026.12.1+6438ff578",
+ "checked": "2026-12-01",
+ "commit_object": "tree 8fa89e01db39a370cf3d336e9354aa2c57e57225\nparent ac80ddb032691c723bdf0ecb4ab71848036a6cb7\nauthor Rizwin Ahamed <232092783+rack0911@users.noreply.github.com> 1796134297 +0530\ncommitter GitHub <noreply@github.com> 1796134297 +0100\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n wsFcBAABCAAQBQJrDtWZCRC1aQ7uu5UhlAAAazwQAAM9NzTMrxmddm8iTnbiX2c2\n He8IUPRrp7igQuNM6joFxjDKkkbzdZGEm8vOIawuMk+PdVvbnxpLsvLZeNRAUL3V\n ozKYKCRTGDDEQF/tmh1O0wK8raiChGk39sv1mUp4817e4Qw3URbgyxRJYVR6ENL6\n D6t7tJF+O/XhfWJK7mTw6lzOEZHOIGiJ7b5xVrVf6civGsX+Pz4x9CiDYQcSfHKA\n vN95wSAgyXJEl9oxf9pIV4YgxZyGcILYRtoTvwBxZhgRytN8rp0hRDKwXy0qk/Ye\n oaI6G8bmI1gy0o8322Sz7q//qMz93Xe1JdQiAOmdcDyyI0qtirXjp4LO38cueHGV\n VnjdmyG5FqBVOw4N6f7/7K6xRymL7JXzISGeNMN9fcIU5OxRpYopPUrfazDm62SU\n XzAdXh2ZB0ukQaMXnFhKca+IpgWYRx3pUSkf2y4pdCjfupHPIX/kGJGsqPFwRv/m\n mT2+UgPgMSE5Bze7oHHjy6ceyNlXkdLo3F+OhZEzfhDkNls5+CZezMs2riJzF6q7\n NhsXq26uwF89k3+kGOYYKxOy8nFV9Kd/b7+SeyuJLFBAQOfuqYCK4WuY45tE+ReG\n NukUubacwllfXhxbsoHeCZIAD27A3E474DEnUHgXy1O7q/4pUwno/q2DyQUQ88U1\n mnvts1XDdzNJZUCuTkqu\n =z3Ls\n -----END PGP SIGNATURE-----\n \n\n[fix] webutils: don't double backslashes in highlight_content (#6982)\n\nSigned-off-by: Rizwin Ahamed <rack0911@users.noreply.github.com>\nCo-authored-by: Rizwin Ahamed <rack0911@users.noreply.github.com>"
+}

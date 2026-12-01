@@ -197,6 +197,15 @@ Settings > Connectors ([connectors.md](connectors.md)) signs in to services and 
   differently the second time cannot reach the PC or the home network). Text types only, capped size.
 - A search site or page that answers with a human check (CAPTCHA) instead of content counts as no answer; search
   goes on to the next source. A source that says its limit is used up is paused for its Retry-After.
+- SearXNG (`searxng.py`), the last search source, runs on this computer and listens on 127.0.0.1 only; SnapLab is
+  its only client, so its limiter is off. Its source is one pinned commit, checked against that commit's git tree
+  before anything is installed; its Python packages come from PyPI at the versions SearXNG pins (not hash-checked).
+  It gets no secrets from SnapLab's environment. On Windows it runs in its own WSL distribution `SnapLab-Search`
+  as the locked account `searxng`, with no Windows drives and no Windows programs, apart from the SnapCode
+  workspace. Search engines see the PC's public address, as with the other free sources; Wikipedia, Wikidata and
+  OpenStreetMap also see the SnapLab project page in its User-Agent, as their policy asks.
+- RustXNG, the source before SearXNG, is no longer downloaded (its source left GitHub); a copy an earlier SnapLab
+  checked and kept is still started.
 
 ## Guarded web research for SnapCode
 

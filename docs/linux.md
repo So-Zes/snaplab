@@ -72,6 +72,19 @@ On Windows SnapCode works in a dedicated WSL distribution. On Linux it works in 
 Without the workspace SnapLab still chats, remembers, searches the web, runs scheduled tasks and uses MCP servers;
 only SnapCode is off.
 
+## Web search (SearXNG)
+
+Without a search key of your own (Settings > Web search), bots end with SearXNG, a metasearch engine that SnapLab
+installs on this computer the first time it starts; Settings > Web search shows each step. It goes into
+`~/.snaplab/searxng/` and runs as you: SearXNG's source at a pinned commit, checked against that commit, and its
+Python packages from PyPI (about 200 MB). It needs a 64-bit system and `python3-venv`, which the installer already
+adds. It listens on 127.0.0.1:29484 only and starts with SnapLab.
+
+`~/.snaplab/app/.venv/bin/python ~/.snaplab/app/tools/setup_searxng.py` does the same in the foreground
+(`--search "words"` tries one search, `--stop` stops it, `--remove` deletes it). If you already run SearXNG (in Docker
+or on another computer), put `"search": {"searxng": {"url": "http://127.0.0.1:8080"}}` in `config.json`; its settings
+must allow `format=json`. `"search": {"searxng": {"enabled": false}}` turns it off.
+
 ## API keys
 
 Keys go to the Secret Service (GNOME Keyring, KWallet) when one is running. A PC without one (a server, a minimal

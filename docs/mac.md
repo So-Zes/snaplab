@@ -21,6 +21,13 @@ Google Chrome for ARM64 there too (before, only x86-64 got a browser).
 
 Stop the VM when you do not need SnapCode: `limactl stop snaplab`. Remove it: `limactl delete snaplab`.
 
+## Web search (SearXNG)
+
+Without a search key of your own, bots end with SearXNG, a metasearch engine that SnapLab installs on the Mac the first
+time it starts (about 200 MB in `~/.snaplab/searxng/`, from SearXNG's source at a pinned, checked commit and PyPI).
+It runs as you on 127.0.0.1:29484, outside the Lima VM. `tools/setup_searxng.py` does it in the foreground; see
+[linux.md](linux.md#web-search-searxng).
+
 ## Phone access
 
 Install Tailscale from the Mac App Store or tailscale.com/download and sign in, then use **Settings > Phone access >
