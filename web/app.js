@@ -179,7 +179,7 @@
     try { j = await r.json(); } catch (e) { j = {}; }
     if (!r.ok || j.ok === false) {
       const err = new Error(j.error || ("HTTP " + r.status));
-      err.status = r.status; err.need = j.need;
+      err.status = r.status; err.need = j.need; err.code = j.error_code;
       throw err;
     }
     return j;
@@ -390,6 +390,7 @@
       }
       case "usage.updated": S.usage = ev.usage; if (r.name === "dashboard") renderUsageCard(); else if (r.name === "home") renderHomeUsage(); else if (r.name === "usage") refreshUsageSoon(); break;
       case "settings.updated": S.settings = ev.settings; applyTheme(); break;
+      case "connectors.updated": connectorsChanged(); break;
       case "tasks.updated": S.tasks = ev.tasks; if (["home", "dashboard"].includes(r.name)) render(); else if (r.name === "bot" && S.insideTasks) S.insideTasks(); break;
       case "activity.new": S.activity = [ev.activity].concat(S.activity || []).slice(0, 40); if (r.name === "dashboard") renderActivityCard(); break;
       case "status.updated": {
@@ -1663,6 +1664,7 @@
           tt ? h("span", { class: "tests-" + tt.status }, icon("flask"), testsShort(tt)) : null,
           r.duration_s ? h("span", {}, icon("clock"), dur(r.duration_s)) : null)), attachmentsEl(m));
     }
+    if (m.role === "system" && m.connector_card) return h("div", { class: "msg sys", "data-mid": m.id }, connectorsMsgCard(m));
     if (m.role === "system") {
       const text = m.key ? tv(m.key, m.vars) + (m.note ? "\n" + t("srv.assign.note", { note: m.note }) : "") : m.text;
       const first = text.split("\n")[0], rest = text.split("\n").slice(1).join("\n");
@@ -3466,7 +3468,7 @@
     const body = h("div", { class: "page settings-page" },
       h("nav", { class: "settings-jump", "aria-label": t("settings.jump") },
         jump("set-look", "settings.jump.look"), jump("set-you", "settings.you"), jump("set-notify", "settings.notify"),
-        jump("set-models", "settings.models"), jump("set-mcp", "mcp.title"), jump("set-search", "settings.search"), jump("set-advanced", "adv.title")),
+        jump("set-models", "settings.models"), jump("set-connectors", "connectors.title"), jump("set-mcp", "mcp.title"), jump("set-search", "settings.search"), jump("set-advanced", "adv.title")),
       h("div", { class: "card form", id: "set-look" }, h("h3", { class: "card-h" }, icon("globe"), t("settings.lang")), langSeg),
       h("div", { class: "card form" }, h("h3", { class: "card-h" }, icon("sun"), t("settings.theme")), themeSeg),
       h("div", { class: "card form" }, h("h3", { class: "card-h" }, icon("spark"), t("settings.icons")), iconSeg),
@@ -3476,6 +3478,7 @@
         h("a", { class: "btn ghost", href: "#/phone" }, t("phone.open"), icon("right"))),
       h("div", { class: "card form" }, h("h3", { class: "card-h" }, icon("sail"), t("settings.install")), h("p", { class: "hint" }, t("settings.install.body")), installBtn()),
       modelsCard(),
+      connectorsCard(connectorsData),
       mcpCard(),
       searchCard(),
       backgroundCard(),
@@ -3498,6 +3501,7 @@
     const row = (sv) => h("div", { class: "mcp-row" + (sv.enabled ? "" : " off") },
       h("div", { class: "mcp-main" },
         h("b", {}, sv.label || sv.name),
+        sv.added_by ? h("span", { class: "hint" }, t("connectors.added_by", { name: (bot(sv.added_by) || {}).name || sv.added_by })) : null,
         h("code", { class: "mcp-cmd" }, sv.kind === "url" ? sv.url : sv.command),
         sv.error ? h("span", { class: "mcp-err" }, icon("alert"), h("span", {}, sv.error))
           : h("span", { class: "tag" + (sv.tools.length ? " good" : "") }, t("mcp.tools", { n: sv.tools.length })),
@@ -3574,6 +3578,272 @@
     sh = sheet(t("mcp.add"), [seg, box,
       h("label", { class: "toggle-row" }, h("span", {}, t("mcp.chat.long")), h("span", { class: "switch" }, chat, h("span", { class: "knob" }))),
       where, status, h("div", { class: "qcard-actions" }, go)]);
+  }
+
+  // ------------------------------------------------------------------ Connectors (Settings > Connectors and the Connect card in chats)
+  // The server side is snaplab/connectors.py. A sign-in opens the service's page (a new window on the PC, a link on the
+  // phone); the service sends the browser back to /connectors/callback and SnapLab says "connectors.updated".
+
+  const CONNECTOR_ICONS = { mail: "inbox", calendar: "calendar", files: "folder", work: "work", dev: "terminal", business: "coins", design: "layout" };
+  let connectorsData = null, connectorsPending = null;
+
+  async function connectorsLoad() { const j = await api("/api/connectors"); connectorsData = j.connectors; return connectorsData; }
+  function connectorsAll(c) { return ((c && c.catalog) || []).map((e) => e.connection).filter(Boolean).concat((c && c.custom) || []); }
+  function connectorsFind(c, service, name) { return connectorsAll(c).find((x) => (name && x.name === name) || (!name && x.service === service)) || null; }
+  function connectorsEntry(service) { return ((connectorsData && connectorsData.catalog) || []).find((e) => e.id === service) || null; }
+
+  function connectorsChanged() {
+    connectorsLoad().then((c) => {
+      const old = document.getElementById("set-connectors");
+      if (old && !typingIn(old)) old.replaceWith(connectorsCard(c));
+      const p = connectorsPending;
+      const conn = p ? connectorsFind(c, p.service, p.name) : null;
+      if (p && conn && conn.status === "connected" && conn.connected_at !== p.before) {
+        connectorsPending = null;
+        p.sheet.close();
+        toast(t("connectors.flow.done", { name: conn.label }));
+      }
+    }).catch(() => {});
+  }
+
+  // Start a sign-in. body: extra fields for POST /api/connectors (room and card for a Connect card, url for another service).
+  async function connectorsStart(service, body) {
+    const needsApp = (e) => e && e.auth === "client" && !e.client_saved;
+    if (needsApp(connectorsEntry(service))) return connectorsClientSheet(connectorsEntry(service), body);
+    // On the PC a window opens at once, before anything is awaited (a pop-up opened later is blocked); on a phone the
+    // sheet offers a link instead.
+    let win = viaPhone() ? null : window.open("", "_blank");
+    if (!connectorsData) { try { await connectorsLoad(); } catch (e) { /* the server says what is missing */ } }
+    const entry = connectorsEntry(service);
+    if (needsApp(entry)) { if (win) win.close(); return connectorsClientSheet(entry, body); }
+    const before = connectorsFind(connectorsData, service, null);
+    let j;
+    try { j = await api("/api/connectors", Object.assign({ action: "connect", service }, body || {})); }
+    catch (e) {
+      if (win) win.close();
+      if (entry && (e.code === "connectors_needs_client" || entry.auth !== "dynamic")) return connectorsClientSheet(entry, body);
+      throw e;
+    }
+    if (j.connectors) connectorsData = j.connectors;
+    if (j.done) { if (win) win.close(); toast(t("connectors.flow.done", { name: j.label || service })); connectorsChanged(); return j; }
+    if (win) { try { win.opener = null; win.location.href = j.url; } catch (e) { win = null; } }
+    connectorsWait(j, (entry && entry.name) || (before && before.label) || service, before ? before.connected_at : null);
+    return j;
+  }
+
+  function connectorsWait(j, label, before) {
+    const paste = h("input", { class: "input mono", autocomplete: "off", spellcheck: "false", placeholder: t("connectors.flow.paste.ph") });
+    const status = h("p", { class: "hint", role: "status" });
+    const finish = h("button", { class: "btn ghost", type: "button", onclick: async () => {
+      if (!paste.value.trim()) return;
+      finish.disabled = true;
+      try { const r = await api("/api/connectors", { action: "finish", url: paste.value.trim() }); connectorsData = r.connectors; connectorsPending = null; sh.close(); toast(t("connectors.flow.done", { name: r.label || label })); connectorsChanged(); }
+      catch (e) { status.textContent = e.message || t("err.generic"); status.classList.add("bad-text"); finish.disabled = false; }
+    } }, icon("check"), t("connectors.flow.finish"));
+    const sh = sheet(t("connectors.flow.title", { name: label }), [
+      h("p", {}, h("span", { class: "spinner" }), " ", t("connectors.flow.wait", { name: label })),
+      h("a", { class: "btn primary connectors-open", href: j.url, target: "_blank", rel: "noopener noreferrer" }, icon("globe"), t("connectors.flow.open")),
+      h("p", { class: "hint" }, t("connectors.flow.paste")), paste, status, h("div", { class: "qcard-actions" }, finish)],
+      () => { if (connectorsPending && connectorsPending.sheet === sh) connectorsPending = null; });
+    connectorsPending = { service: j.service, name: j.name, before, sheet: sh };
+    return sh;
+  }
+
+  // A service that accepts only sign-in apps registered with it: paste its client ID (and secret), then connect.
+  function connectorsClientSheet(entry, body) {
+    const id = h("input", { class: "input mono", autocomplete: "off", spellcheck: "false" });
+    const secret = h("input", { class: "input mono", type: "password", autocomplete: "off" });
+    const status = h("p", { class: "hint", role: "status" });
+    const red = (connectorsData && connectorsData.redirects) || {};
+    const go = h("button", { class: "btn primary", type: "button" }, icon("check"), t("connectors.client.save_connect"));
+    let sh = null;
+    go.addEventListener("click", async () => {
+      if (!id.value.trim()) { id.focus(); return; }
+      go.disabled = true;
+      try {
+        const j = await api("/api/connectors", { action: "client", service: entry.id, client_id: id.value.trim(), client_secret: secret.value.trim() });
+        connectorsData = j.connectors; secret.value = "";
+        sh.close();
+        toast(t("connectors.client.saved"));
+        await connectorsStart(entry.id, body);
+      } catch (e) { status.textContent = e.message || t("err.generic"); status.classList.add("bad-text"); go.disabled = false; }
+    });
+    sh = sheet(t("connectors.client.title", { name: entry.name }), [
+      h("p", {}, t(entry.auth === "metadata" ? "connectors.metadata.body" : "connectors.client.body", { name: entry.name })),
+      h("a", { class: "btn ghost", href: "https://github.com/So-Zes/snaplab/blob/main/docs/connectors.md#" + (entry.provider || entry.id), target: "_blank", rel: "noopener noreferrer" }, icon("page"), t("connectors.client.steps")),
+      h("div", { class: "connectors-redirects" }, h("span", { class: "field-label" }, t("connectors.client.redirects")),
+        Object.values(red).filter(Boolean).map((u) => h("code", { class: "mono" }, u))),
+      entry.auth === "metadata" ? null : field(t("connectors.client.id"), id),
+      entry.auth === "metadata" ? null : field(t("connectors.client.secret"), secret),
+      status, entry.auth === "metadata" ? null : h("div", { class: "qcard-actions" }, go)]);
+    return sh;
+  }
+
+  function connectorsOtherSheet() {
+    const url = h("input", { class: "input mono", type: "url", placeholder: "https://example.com/mcp", autocomplete: "off" });
+    const label = h("input", { class: "input", autocomplete: "off" });
+    const status = h("p", { class: "hint", role: "status" });
+    const go = h("button", { class: "btn primary", type: "button" }, icon("check"), t("connectors.connect"));
+    let sh = null;
+    go.addEventListener("click", async () => {
+      if (!/^https?:\/\//.test(url.value.trim())) { url.focus(); return; }
+      go.disabled = true;
+      try { sh.close(); await connectorsStart(url.value.trim(), { url: url.value.trim(), label: label.value.trim() }); }
+      catch (e) { fail(e); }
+    });
+    sh = sheet(t("connectors.other"), [h("p", {}, t("connectors.other.body")), field(t("connectors.other.url"), url),
+      field(t("connectors.other.label"), label), status, h("div", { class: "qcard-actions" }, go)]);
+  }
+
+  function connectorsAccountSheet(kind, acc) {
+    const c = connectorsData || {};
+    const presets = kind === "mail" ? c.mail_presets || {} : c.calendar_presets || {};
+    let preset = (acc && acc.preset) || (kind === "mail" ? "gmail" : "icloud");
+    const inp = (attrs) => h("input", Object.assign({ class: "input", autocomplete: "off", spellcheck: "false" }, attrs || {}));
+    const f = {
+      label: inp({ value: (acc && acc.label) || "" }), address: inp({ type: "email", value: (acc && acc.address) || "" }),
+      username: inp({ value: (acc && acc.username) || "", placeholder: t("connectors.acct.username.ph") }),
+      password: inp({ type: "password", placeholder: acc ? t("connectors.acct.password.keep") : "" }), name: inp({ value: (acc && acc.name) || "" }),
+      imap_host: inp({ class: "input mono" }), imap_port: inp({ type: "number" }), smtp_host: inp({ class: "input mono" }), smtp_port: inp({ type: "number" }),
+      url: inp({ class: "input mono", type: "url", value: (acc && acc.url) || "" }),
+    };
+    const sec = () => h("select", { class: "input" }, ["ssl", "starttls", "none"].map((v) => h("option", { value: v }, v.toUpperCase())));
+    f.imap_security = sec(); f.smtp_security = sec();
+    const help = h("a", { class: "hint", target: "_blank", rel: "noopener noreferrer" }, t("connectors.acct.help"));
+    const fill = () => {
+      const p = presets[preset] || {};
+      if (kind === "mail") ["imap_host", "imap_port", "imap_security", "smtp_host", "smtp_port", "smtp_security"].forEach((k) => {
+        const v = acc && acc.preset === preset && acc[k] !== undefined ? acc[k] : p[k];
+        f[k].value = v === undefined || v === null ? "" : String(v);
+      });
+      else if (!acc || acc.preset !== preset) f.url.value = p.url || "";
+      help.setAttribute("href", p.help || "https://github.com/So-Zes/snaplab/blob/main/docs/connectors.md");
+      help.classList.toggle("hide", !p.help);
+      box.replaceChildren(...rows());
+    };
+    const rows = () => kind === "mail"
+      ? [field(t("connectors.acct.address"), f.address), field(t("connectors.acct.username"), f.username), field(t("connectors.acct.password"), f.password), help,
+          field(t("connectors.acct.name"), f.name),
+          h("details", { class: "connectors-advanced", open: preset === "other" || null }, h("summary", {}, t("connectors.acct.servers")),
+            field(t("connectors.acct.imap"), f.imap_host), field(t("connectors.acct.port"), f.imap_port), field(t("connectors.acct.security"), f.imap_security),
+            field(t("connectors.acct.smtp"), f.smtp_host), field(t("connectors.acct.port"), f.smtp_port), field(t("connectors.acct.security"), f.smtp_security))]
+      : preset === "ics"
+        ? [field(t("connectors.cal.ics"), f.url, t("connectors.cal.ics.hint")), field(t("connectors.acct.label"), f.label)]
+        : [field(t("connectors.cal.url"), f.url), field(t("connectors.acct.username"), f.username), field(t("connectors.acct.password"), f.password), help,
+            field(t("connectors.acct.label"), f.label)];
+    const box = h("div", { class: "connectors-fields" });
+    const pick = h("select", { class: "input", onchange: (e) => { preset = e.target.value; fill(); } },
+      Object.entries(presets).map(([k, p]) => h("option", { value: k, selected: k === preset || null }, p.label || k)));
+    const status = h("p", { class: "hint", role: "status" });
+    const go = h("button", { class: "btn primary", type: "button" }, icon("check"), t("connectors.acct.test"));
+    let sh = null;
+    go.addEventListener("click", async () => {
+      go.disabled = true; status.classList.remove("bad-text");
+      status.replaceChildren(h("span", { class: "spinner" }), " " + t("connectors.acct.testing"));
+      const body = { action: "account", kind, preset, id: acc ? acc.id : "" };
+      Object.entries(f).forEach(([k, el]) => { if (el.value !== "") body[k] = el.value; });
+      if (kind === "calendar" && preset === "ics") body.type = "ics";
+      try { const j = await api("/api/connectors", body); connectorsData = j.connectors; f.password.value = ""; sh.close(); toast(t("connectors.acct.saved")); connectorsChanged(); }
+      catch (e) { status.textContent = e.message || t("err.generic"); status.classList.add("bad-text"); go.disabled = false; }
+    });
+    fill();
+    sh = sheet(t(kind === "mail" ? "connectors.mail.add" : "connectors.cal.add"), [field(t("connectors.acct.provider"), pick), box, status, h("div", { class: "qcard-actions" }, go)]);
+  }
+
+  function connectorsCard(c) {
+    const card = h("div", { class: "card form connectors", id: "set-connectors" }, h("h3", { class: "card-h" }, icon("connection"), t("connectors.title")),
+      h("p", { class: "hint" }, t("connectors.body")));
+    if (!c) {
+      card.appendChild(h("p", { class: "hint" }, h("span", { class: "spinner" })));
+      connectorsLoad().then((d) => { if (card.isConnected !== false) card.replaceWith(connectorsCard(d)); }).catch(() => {});
+      return card;
+    }
+    const post = async (body) => { try { const j = await api("/api/connectors", body); connectorsData = j.connectors; card.replaceWith(connectorsCard(j.connectors)); } catch (e) { fail(e); } };
+    const ic = (e) => icon(CONNECTOR_ICONS[(e && e.category) || ""] || "connection");
+    const connRow = (cn, e) => h("div", { class: "connectors-row on" + (cn.status === "connected" ? "" : " warn") }, ic(e),
+      h("div", { class: "connectors-main" }, h("b", {}, cn.label),
+        cn.account ? h("span", { class: "muted" }, t("connectors.account", { account: cn.account })) : null,
+        cn.status !== "connected" ? h("span", { class: "tag bad" }, t("connectors.status.needs_signin"))
+          : cn.error ? h("span", { class: "mcp-err" }, icon("alert"), h("span", {}, cn.error))
+          : h("span", { class: "tag good" }, t("connectors.tools", { n: cn.tools.length })),
+        cn.tools.length ? h("details", { class: "mcp-tools" }, h("summary", {}, t("mcp.showtools")), h("p", { class: "muted" }, cn.tools.join(", "))) : null),
+      h("div", { class: "connectors-actions" },
+        cn.status !== "connected" ? h("button", { class: "btn primary small", type: "button", onclick: () => connectorsStart(cn.custom ? cn.url : cn.service, cn.custom ? { url: cn.url, label: cn.label } : {}).catch(fail) }, icon("refresh"), t("connectors.signin_again")) : null,
+        h("label", { class: "toggle-row" }, h("span", {}, t("connectors.chat")), h("span", { class: "switch" },
+          h("input", { type: "checkbox", checked: cn.chat, onchange: (ev) => post({ action: "update", name: cn.name, chat: ev.target.checked }) }), h("span", { class: "knob" }))),
+        h("button", { class: "btn ghost small", type: "button", onclick: async () => {
+          if (await confirmSheet(t("connectors.disconnect.title", { name: cn.label }), t("connectors.disconnect.body"), t("connectors.disconnect"))) post({ action: "disconnect", name: cn.name });
+        } }, icon("trash"), t("connectors.disconnect"))));
+    const entryRow = (e) => h("div", { class: "connectors-row" }, ic(e),
+      h("div", { class: "connectors-main" }, h("b", {}, e.name), e.about ? h("span", { class: "muted" }, e.about) : null,
+        e.auth === "client" && !e.client_saved ? h("span", { class: "tag" }, t("connectors.needs_client")) : null,
+        e.auth === "metadata" ? h("span", { class: "tag" }, t("connectors.metadata")) : null,
+        e.note ? h("span", { class: "hint" }, t("connectors.note." + e.note)) : null),
+      h("div", { class: "connectors-actions" },
+        e.auth === "client" && e.client_saved ? h("button", { class: "btn ghost small", type: "button", onclick: () => connectorsClientSheet(e, {}) }, t("connectors.client.change")) : null,
+        h("button", { class: "btn primary small", type: "button", onclick: () => connectorsStart(e.id, {}).catch(fail) }, t("connectors.connect"))));
+    const connected = c.catalog.filter((e) => e.connection).map((e) => connRow(e.connection, e)).concat((c.custom || []).map((cn) => connRow(cn, null)));
+    const groups = (c.categories || []).map((cat) => {
+      const items = c.catalog.filter((e) => e.category === cat && !e.connection);
+      return items.length ? h("details", { class: "connectors-group" }, h("summary", {}, icon(CONNECTOR_ICONS[cat] || "connection"), t("connectors.cat." + cat), h("span", { class: "muted" }, " " + items.length)), items.map(entryRow)) : null;
+    });
+    const accRow = (a) => h("div", { class: "connectors-row on" }, icon(a.kind === "mail" ? "inbox" : "calendar"),
+      h("div", { class: "connectors-main" }, h("b", {}, a.label || a.address || a.id),
+        a.kind === "mail" ? h("span", { class: "muted" }, a.address) : h("span", { class: "muted" }, a.type === "ics" ? t("connectors.cal.readonly") : t("connectors.cal.calendars", { n: (a.calendars || []).length }))),
+      h("div", { class: "connectors-actions" },
+        a.type === "ics" ? null : h("button", { class: "btn ghost small", type: "button", onclick: () => connectorsAccountSheet(a.kind, a) }, icon("edit")),
+        h("button", { class: "btn ghost small", type: "button", onclick: async () => {
+          if (await confirmSheet(t("connectors.acct.remove.title", { name: a.label || a.id }), t("connectors.acct.remove.body"), t("connectors.acct.remove"))) post({ action: "account_remove", id: a.id });
+        } }, icon("trash"))));
+    const tplRow = (tp) => h("div", { class: "connectors-row" + (tp.available ? "" : " off") }, icon(tp.needs === "mail" ? "inbox" : "calendar"),
+      h("div", { class: "connectors-main" }, h("b", {}, t("connectors.tpl." + tp.id)), tp.available ? null : h("span", { class: "hint" }, t("connectors.tpl.needs." + tp.needs))),
+      tp.added ? h("span", { class: "tag good" }, t("connectors.tpl.added"))
+        : h("button", { class: "btn ghost small", type: "button", disabled: !tp.available || null, onclick: async () => { await post({ action: "template", id: tp.id }); toast(t("connectors.tpl.done")); } }, icon("plus"), t("connectors.tpl.add")));
+    append(card, [
+      h("h4", { class: "connectors-h" }, t("connectors.connected")),
+      connected.length ? h("div", { class: "connectors-list" }, connected) : h("p", { class: "hint" }, t("connectors.none")),
+      h("h4", { class: "connectors-h" }, t("connectors.available")),
+      h("div", { class: "connectors-list" }, groups),
+      h("button", { class: "btn ghost", type: "button", onclick: connectorsOtherSheet }, icon("plus"), t("connectors.other")),
+      h("p", { class: "hint" }, t("connectors.checked", { date: c.checked })),
+      h("h4", { class: "connectors-h" }, t("connectors.accounts")),
+      h("p", { class: "hint" }, t("connectors.accounts.body")),
+      h("div", { class: "connectors-list" }, (c.accounts || []).map(accRow)),
+      h("div", { class: "qcard-actions connectors-add" },
+        h("button", { class: "btn ghost", type: "button", onclick: () => connectorsAccountSheet("mail") }, icon("inbox"), t("connectors.mail.add")),
+        h("button", { class: "btn ghost", type: "button", onclick: () => connectorsAccountSheet("calendar") }, icon("calendar"), t("connectors.cal.add"))),
+      h("h4", { class: "connectors-h" }, t("connectors.tpl.title")),
+      h("p", { class: "hint" }, t("connectors.tpl.body")),
+      h("div", { class: "connectors-list" }, (c.templates || []).map(tplRow))]);
+    return card;
+  }
+
+  // The Connect card a bot posts with request_connection (a system message with connector_card).
+  function connectorsMsgCard(m) {
+    const c = m.connector_card || {};
+    const card = h("div", { class: "qcard connectors-card" + (c.state === "connected" ? " answered" : "") },
+      h("div", { class: "qcard-head" }, icon("connection"), h("span", {}, t("connectors.card.title", { service: c.label || c.service }))),
+      h("div", { class: "qcard-q" }, m.key ? tv(m.key, m.vars) : m.text),
+      c.url ? h("code", { class: "mono connectors-url" }, c.url) : null,           // another service: where the sign-in goes
+      c.reason ? h("p", { class: "hint" }, t("connectors.card.reason", { reason: c.reason })) : null);
+    if (c.state === "connected") {
+      card.appendChild(h("div", { class: "qcard-a" }, icon("check"), h("span", {}, c.account ? t("connectors.card.connected_as", { account: c.account }) : t("connectors.card.connected"))));
+      return card;
+    }
+    if (c.state === "dismissed") { card.appendChild(h("div", { class: "qcard-a closed" }, icon("x"), h("span", {}, t("connectors.card.dismissed")))); return card; }
+    if (c.state === "failed") card.appendChild(h("p", { class: "hint bad-text" }, t("connectors.card.failed", { reason: c.error || "" })));
+    const go = h("button", { class: "btn primary", type: "button", onclick: async () => {
+      go.disabled = true;
+      try { await connectorsStart(c.url || c.service, Object.assign({ room: m.room, card: m.id }, c.url ? { url: c.url, label: c.label } : {})); }
+      catch (e) { fail(e); }
+      go.disabled = false;
+    } }, icon("connection"), t(c.state === "failed" ? "connectors.card.retry" : "connectors.card.connect"));
+    const no = h("button", { class: "btn ghost", type: "button", onclick: async () => {
+      try { await api("/api/connectors", { action: "dismiss_card", room: m.room, card: m.id }); } catch (e) { fail(e); }
+    } }, t("connectors.card.close"));
+    card.appendChild(h("div", { class: "qcard-actions" }, no, go));
+    if (c.state === "signing_in") card.appendChild(h("p", { class: "hint" }, t("connectors.card.signing_in")));
+    return card;
   }
 
   function backgroundCard() {
