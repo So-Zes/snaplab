@@ -121,12 +121,12 @@
 
   // Markdown -> one plain line (for list previews)
   function plain(text) {
-    return String(text || "").replace(/```[^`]*```/g, " ").replace(/[*`#>]+/g, "").replace(/^\s*(?:[-•]|\d+[.)])\s+/gm, "").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1");
+    return String(text || "").replace(/```[^`]*```/g, " ").replace(/^[\s|:-]*-{2,}[\s|:-]*$/gm, "").replace(/[ \t]*\|[ \t]*/g, " ").replace(/[*`#>]+/g, "").replace(/^\s*(?:[-•]|\d+[.)])\s+/gm, "").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1");
   }
 
   // light Markdown -> HTML (input is escaped first; only http(s) links)
   function md(text) {
-    let src = String(text || "").replace(/[\u0000\u0001]/g, "");   // these mark code blocks and links below
+    let src = String(text || "").replace(/[\u0000-\u0003]/g, "");   // these mark code blocks, links and table cells below
     const blocks = [];
     src = src.replace(/```[\w-]*\n?([\s\S]*?)```/g, (_, code) => { blocks.push(code.replace(/\n$/, "")); return "\u0000" + (blocks.length - 1) + "\u0000"; });
     let s = esc(src);
@@ -142,11 +142,48 @@
     const lines = s.split("\n");
     const out = [];
     const stack = [];                     // open lists: {kind, indent}
+    // GitHub-style tables: a header row, a separator row (|---|:---:|) and body rows. The text is escaped already; a
+    // table becomes <table> in a box that scrolls sideways on a narrow screen. Some models put blank lines between rows.
+    const SEP = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
+    const cells = (row) => {
+      const keep = [];
+      let r = row.trim().replace(/<code>[\s\S]*?<\/code>|<a [^>]*>[\s\S]*?<\/a>/g, (x) => { keep.push(x); return "\u0002" + (keep.length - 1) + "\u0002"; })
+        .replace(/\\\|/g, "\u0003");
+      if (r.startsWith("|")) r = r.slice(1);
+      if (r.endsWith("|")) r = r.slice(0, -1);
+      return r.split("|").map((c) => c.trim().replace(/\u0003/g, "|").replace(/\u0002(\d+)\u0002/g, (_, k) => keep[Number(k)]));
+    };
+    const nextFilled = (j) => { while (j < lines.length && lines[j].trim() === "") j++; return j; };
+    const table = (i) => {
+      const ln = lines[i];
+      if (!ln.includes("|")) return null;
+      const sepAt = /^\s*\|/.test(ln) ? nextFilled(i + 1) : i + 1;
+      if (sepAt >= lines.length || !lines[sepAt].includes("|") || !SEP.test(lines[sepAt])) return null;
+      const head = cells(ln), aligns = cells(lines[sepAt]).map((c) => (/^:-+:$/.test(c) ? "c" : /-:$/.test(c) ? "r" : ""));
+      if (head.length !== aligns.length) return null;
+      const rows = [];
+      let j = sepAt + 1;
+      while (j < lines.length) {
+        if (lines[j].trim() === "") {
+          const k = nextFilled(j);
+          if (k < lines.length && /^\s*\|/.test(lines[k]) && !SEP.test(lines[k])) { j = k; continue; }
+          break;
+        }
+        if (!lines[j].includes("|")) break;
+        rows.push(cells(lines[j])); j++;
+      }
+      const cell = (tag, txt, a) => "<" + tag + (a ? ' class="al-' + a + '"' : "") + ">" + txt + "</" + tag + ">";
+      const html = '<div class="md-table"><table><thead><tr>' + head.map((c, n) => cell("th", c, aligns[n])).join("") + "</tr></thead><tbody>"
+        + rows.map((r) => "<tr>" + aligns.map((a, n) => cell("td", r[n] !== undefined ? r[n] : "", a)).join("") + "</tr>").join("") + "</tbody></table></div>";
+      return { html, end: j };
+    };
     const ITEM = /^(\s*)([-*•]|\d+[.)])\s+(.*)$/;
     const openList = (kind, num, indent) => { out.push(kind === "ol" && num > 1 ? '<ol start="' + num + '">' : "<" + kind + ">"); stack.push({ kind, indent }); };
     const closeAll = () => { while (stack.length) out.push("</li></" + stack.pop().kind + ">"); };
     for (let i = 0; i < lines.length; i++) {
       const ln = lines[i];
+      const tb = table(i);
+      if (tb) { closeAll(); out.push(tb.html); i = tb.end - 1; continue; }
       const m = ln.match(ITEM);
       const hd = ln.match(/^\s*#{1,4}\s+(.*)$/);
       if (m) {

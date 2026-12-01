@@ -376,6 +376,17 @@ html:lang(ja) .section { text-transform: none; letter-spacing: .04em; }
 .bubble-body code { background: var(--surface-2); padding: 1px 5px; border-radius: 6px; }
 .bubble-body pre { background: #14151A; color: #E8E8EC; padding: 10px 12px; border-radius: 12px; overflow-x: auto; margin: 6px 0; font-size: 14px; line-height: 1.5; }
 .bubble-body pre code { background: none; padding: 0; color: inherit; }
+/* Markdown tables (md() in app.js): a box that scrolls sideways when the table is wider than the bubble */
+.md-table { max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; margin: 6px 0; border: 1px solid var(--line);
+  border-radius: 10px; background: var(--surface); }
+.md-table table { border-collapse: collapse; min-width: 100%; font-size: 14px; line-height: 1.45; }
+.md-table th, .md-table td { padding: 7px 10px; text-align: left; vertical-align: top; min-width: 4.5em; max-width: 22em;
+  border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); overflow-wrap: break-word; }
+.md-table th { background: var(--surface-2); font-weight: 700; color: var(--ink); }
+.md-table tr > :last-child { border-right: 0; }
+.md-table tbody tr:last-child > * { border-bottom: 0; }
+.md-table .al-c { text-align: center; }
+.md-table .al-r { text-align: right; }
 .bubble-body a { color: var(--brand-ink); text-decoration: underline; text-underline-offset: 2px; }
 .caret { display: inline-block; width: 7px; height: 1.05em; margin-left: 2px; vertical-align: -2px; border-radius: 2px; background: var(--brand); animation: caret 1s steps(1) infinite; }
 @keyframes caret { 50% { opacity: 0; } }

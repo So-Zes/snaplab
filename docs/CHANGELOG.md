@@ -32,6 +32,10 @@ and layout faults where the seven workstreams meet.
   (the icon took half the row), and the empty Spaces card has a small illustration.
 - People: a card's recent conversations say where in the user's language (`place`: 「ミナト」とのチャット) instead of
   `chat "ミナト"`.
+- Chat: Markdown tables (GitHub style, with alignment, also with blank lines between rows as some models write them)
+  are drawn as tables in a box that scrolls sideways on a phone, in light and dark (`md()` in app.js, `.md-table`).
+  Everything stays escaped; a pipe inside inline code, a link or `\|` is not a column. Previews drop the table marks.
+  Test: `node tests/review1201_ui.mjs`.
 
 ### Putting the 1.3 workstreams together (2026-12-01)
 
