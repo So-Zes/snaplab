@@ -6,10 +6,13 @@ Search providers
 - "tavily": Tavily API, used when TAVILY_API_KEY is set.
 - "tavily-keyless": Tavily's own keyless access (header X-Tavily-Access-Mode: keyless), free and rate-limited
   per connection.
-- "rustxng": a RustXNG (or SearXNG) on this PC, see rustxng.py: open indexes only, no key, no limit.
+- "searxng": the SearXNG on this PC (searxng.py), installed by SnapLab: many engines at once, no key, no limit.
+- "rustxng": a RustXNG that an earlier SnapLab downloaded (rustxng.py). Its source was removed from GitHub in
+  November 2026, so it is no longer installed; one already on the PC is used only while SearXNG is not ready.
 With provider "auto" SnapLab tries them in this order and uses the first that answers: Tavily (key), Brave (key),
-DuckDuckGo, Tavily keyless, RustXNG (when it is installed and running). Free sources are often refused on a connection that shares its public address with
-many people (mobile and 5G home routers); a key of the user's own does not depend on that.
+DuckDuckGo, Tavily keyless, then SearXNG when it runs (or else a RustXNG that runs). Free sources are often refused on
+a connection that shares its public address with many people (mobile and 5G home routers); a key of the user's own
+does not depend on that.
 
 A source that answers with a human check (CAPTCHA / "are you a robot") instead of results is skipped for this
 search and the next one is tried; it is asked again next time. A source that says its limit is used up is paused
@@ -383,7 +386,7 @@ def search_tavily(query: str, count: int, key: str | None) -> list[dict]:
 
 
 LABELS = {"tavily": "Tavily", "brave": "Brave Search", "duckduckgo": "DuckDuckGo", "tavily-keyless": "Tavily (no key)",
-          "rustxng": "RustXNG"}
+          "searxng": "SearXNG", "rustxng": "RustXNG"}
 NOTES = {"rustxng": "RustXNG searches open indexes (Mwmbl, Wikipedia and others); it finds few current or Japanese pages"}
 KEY_ENVS = {"tavily": "TAVILY_API_KEY", "brave": "BRAVE_API_KEY"}
 
@@ -419,6 +422,55 @@ def search_rustxng(query: str, count: int, url: str) -> list[dict]:
     return out
 
 
+KANA = re.compile("[\u3040-\u30ff]")
+REFUSALS = ("captcha", "access denied", "too many requests", "suspended")
+
+
+def search_searxng(query: str, count: int, url: str) -> list[dict]:
+    """The JSON API of SearXNG (normally the one SnapLab installed on 127.0.0.1, see searxng.py). Japanese text asks
+    for Japanese pages. No results while engines failed is an error that names them."""
+    params = {"q": query, "format": "json", "pageno": 1}
+    if KANA.search(query):
+        params["language"] = "ja"
+    # X-Real-IP: SearXNG trusts it from 127.0.0.1 and does not log a missing client address for each search.
+    req = urllib.request.Request(url.rstrip("/") + "/search?" + urllib.parse.urlencode(params),
+                                 headers={"User-Agent": UA, "Accept": "application/json", "X-Real-IP": "127.0.0.1"})
+    try:
+        with _local_opener.open(req, timeout=60) as resp:
+            status, body = resp.status, resp.read(5_000_000)
+    except urllib.error.HTTPError as e:
+        status, body = e.code, b""
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        raise SearchError("network", f"SearXNG did not answer: {getattr(e, 'reason', e)}") from None
+    if status == 429:
+        raise SearchError("limit", "SearXNG says it is busy", 60)
+    if status == 403:
+        raise SearchError("config", "SearXNG refused the JSON format (search.formats needs json in its settings.yml)")
+    if status != 200:
+        raise SearchError("http", f"SearXNG answered HTTP {status}")
+    try:
+        data = json.loads(body.decode("utf-8", "replace"))
+    except ValueError:
+        raise SearchError("http", "SearXNG did not answer with JSON") from None
+    out, seen = [], set()
+    for r in data.get("results") or []:
+        link = str(r.get("url") or "")
+        if not link.startswith(("http://", "https://")) or link in seen:
+            continue
+        seen.add(link)
+        out.append({"title": " ".join(html.unescape(str(r.get("title") or "")).split())[:200], "url": link[:2000],
+                    "snippet": " ".join(html.unescape(str(r.get("content") or "")).split())[:400]})
+        if len(out) >= count:
+            break
+    failed = [(str(e[0]), str(e[1])) for e in data.get("unresponsive_engines") or []
+              if isinstance(e, (list, tuple)) and len(e) == 2]
+    if not out and failed:
+        said = "; ".join(f"{n}: {why}" for n, why in failed)[:400]
+        refused = any(w in why.lower() for _, why in failed for w in REFUSALS)
+        raise SearchError("captcha" if refused else "network", f"SearXNG: no engine answered ({said})")
+    return out
+
+
 class Searcher:
     def __init__(self, cfg: dict, redactor=None):
         self.provider = (cfg.get("provider") or "auto").lower()
@@ -427,7 +479,8 @@ class Searcher:
         self.paused_until: dict[str, float] = {}
         self.pause_kind: dict[str, str] = {}
         self.last: dict = {}
-        self.rustxng = None            # a rustxng.RustXNG, set by the app
+        self.searxng = None            # a searxng.SearXNG, set by the app
+        self.rustxng = None            # a rustxng.RustXNG (an earlier download), set by the app
 
     def chain(self) -> list[tuple[str, str | None]]:
         """The providers to try, in order, with their keys."""
@@ -437,9 +490,11 @@ class Searcher:
             return [("tavily", tav)]
         if self.provider == "brave":
             return [("brave", brave)]
-        rx = self.rustxng
+        sx, rx = self.searxng, self.rustxng
         if self.provider in ("duckduckgo", "tavily-keyless"):
             return [(self.provider, None)]
+        if self.provider == "searxng":
+            return [("searxng", sx.url if sx is not None and sx.usable() else None)]
         if self.provider == "rustxng":
             return [("rustxng", rx.url if rx else None)]
         out = []
@@ -448,7 +503,9 @@ class Searcher:
         if brave:
             out.append(("brave", brave))
         out += [("duckduckgo", None), ("tavily-keyless", None)]
-        if rx is not None and rx.usable():
+        if sx is not None and sx.usable():
+            out.append(("searxng", sx.url))
+        elif rx is not None and rx.usable():         # an earlier RustXNG, only while SearXNG is not ready
             out.append(("rustxng", rx.url))
         return out
 
@@ -471,6 +528,7 @@ class Searcher:
         return {"mode": self.provider, "keys": {p: any(n == p and k for n, k in chain) for p in KEY_ENVS},
                 "order": [{"name": n, "label": LABELS[n], "paused_minutes": mins(n)} for n, _ in chain],
                 "paused_minutes": self.paused_minutes(chain), "last": self.last,
+                "searxng": self.searxng.view() if self.searxng is not None else None,
                 "rustxng": self.rustxng.view() if self.rustxng is not None else None}
 
     def run(self, name: str, query: str, count: int, key: str | None) -> list[dict]:
@@ -480,6 +538,15 @@ class Searcher:
             return search_tavily(query, count, None)
         if name == "brave":
             return search_brave(query, count, key)
+        if name == "searxng":
+            if not key:
+                raise SearchError("config", "SearXNG is selected but not ready (Settings > Web search)")
+            try:
+                return search_searxng(query, count, key)
+            except SearchError as e:
+                if e.kind == "network" and "did not answer" in e.message and self.searxng is not None:
+                    self.searxng.revive()        # gone (sleep, WSL shut down): started again for the next search
+                raise
         if name == "rustxng":
             if not key:
                 raise SearchError("config", "RustXNG is selected but not installed (Settings > Web search)")
@@ -493,6 +560,9 @@ class Searcher:
         if self.redactor:
             query = self.redactor.clean(query)
         count = max(1, min(int(count or 5), 10))
+        sx = self.searxng
+        if sx is not None and sx.enabled and sx.state == "error":
+            sx.revive(every_s=120)               # it failed earlier: try again in the background for later searches
         chain = self.chain()
         if len(chain) == 1 and chain[0][0] in KEY_ENVS and not chain[0][1]:
             raise SearchError("config", f"{chain[0][0]} is selected but its API key is not set (Settings > Web search)")
@@ -522,8 +592,9 @@ class Searcher:
             out = {"provider": name, "query": query, "results": results}
             if notes:
                 out["skipped"] = notes
-            if name in NOTES:
-                out["note"] = NOTES[name]
+            note = self.searxng.note() if name == "searxng" and self.searxng is not None else NOTES.get(name)
+            if note:
+                out["note"] = note
             return out
         msg = "; ".join(notes) + "."
         if stopped and self.paused_minutes(chain):

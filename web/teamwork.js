@@ -418,11 +418,14 @@
 
   // ------------------------------------------------------------------ dashboard entries
 
-  function dashboardFolds() {
-    const link = (href, ic, key) => h("a", { class: "row teamwork-link", href }, icon(ic), h("span", {}, t(key)), icon("right"));
-    return U.dashboardFold("teamwork", "users", t("teamwork.dash"), h("div", { class: "card teamwork-links" },
-      h("p", { class: "hint" }, t("teamwork.dash.note")),
-      link("#/teamwork", "progress", "teamwork.title"), link("#/skills", "spark", "skills.title"), link("#/people", "person", "people.title")));
+  // Under the Dashboard's one "Team" fold, after the bots (app.js): Team work, Skills and People, each with a line that
+  // says what it is for. Until 2026-12-01 this was a second fold that also started with the team icon.
+  function teamLinks() {
+    const link = (href, ic, key, note) => h("a", { class: "row teamwork-link", href }, icon(ic),
+      h("span", { class: "teamwork-link-text" }, h("b", {}, t(key)), h("span", { class: "muted" }, t(note))), icon("right"));
+    return h("div", { class: "card teamwork-links" },
+      link("#/teamwork", "progress", "teamwork.title", "teamwork.link.work"), link("#/skills", "spark", "skills.title", "teamwork.link.skills"),
+      link("#/people", "person", "people.title", "teamwork.link.people"));
   }
 
   // ------------------------------------------------------------------ registration
@@ -447,7 +450,7 @@
       teamwork: () => renderTeamwork(),
     }),
     botCards: (b) => [nowCard(b), skillsCard(b)],
-    dashboardFolds, onEvent,
+    teamLinks, onEvent,
   });
   window.snapTeamwork = { renderSkills, renderSkill, renderPeople, renderPerson, renderTeamwork, nowCard, skillsCard, importSkills, readFile, X };
 })();

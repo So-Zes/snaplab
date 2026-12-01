@@ -128,6 +128,9 @@ install lines above again.
   GitHub after you create a sign-in app with them once), and your mail and calendar with an app password; bots ask
   for a service with a Connect card when they need one, and can register tools SnapCode built for them. See
   [docs/connectors.md](docs/connectors.md).
+- **Web search.** Bots search with a Tavily or Brave Search key of yours or with free sources, and last with
+  SearXNG, a metasearch engine SnapLab installs on your computer (on Windows in a small WSL distribution of its own),
+  so they can search even where the free sources refuse. Settings › Web search.
 - **Files and photos.** Send photos, PDFs and documents from the chat; bots read them, and SnapCode can work on them.
 - **Home and dashboard.** Decisions waiting for you, running work, scheduled tasks, API usage, and widgets your bots
   keep up to date.

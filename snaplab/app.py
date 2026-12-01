@@ -105,11 +105,16 @@ class App:
         self.models = ModelRegistry(cfg, self.slots, self.redactor, self.usage, override=llm)
         self.guard.extra_env = sorted(set(self.guard.extra_env) | set(self.models.key_envs()) | {"BRAVE_API_KEY", "TAVILY_API_KEY"})
         self.searcher = searcher or Searcher(cfg.get("search") or {}, self.redactor)
-        if searcher is None:                       # RustXNG starts with the other background work (server.py)
+        if searcher is None:                       # SearXNG starts with the other background work (server.py)
             from .rustxng import RustXNG
-            self.searcher.rustxng = RustXNG((cfg.get("search") or {}).get("rustxng") or {})
-            if self.store.settings().get("rustxng_profile"):  # chosen in Settings > Web search
-                self.searcher.rustxng.profile = self.store.settings()["rustxng_profile"]
+            from .searxng import PROFILES, SearXNG
+            search_cfg = cfg.get("search") or {}
+            self.searcher.searxng = SearXNG(search_cfg.get("searxng") or {})
+            self.searcher.rustxng = RustXNG(search_cfg.get("rustxng") or {})   # only an earlier download
+            chosen = self.store.settings()                 # the profile chosen in Settings > Web search
+            profile = chosen.get("searxng_profile") or chosen.get("rustxng_profile")
+            if profile in PROFILES:
+                self.searcher.searxng.profile = self.searcher.rustxng.profile = profile
         self._page_reader = page_reader
         self.push = Push(self.store, (cfg.get("push") or {}).get("subject") or "mailto:snaplab@example.com",
                          sender=push_sender, guard=self.guard)

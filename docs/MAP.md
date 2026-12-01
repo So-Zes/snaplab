@@ -35,6 +35,7 @@ flowchart LR
 | `config.json` in the app folder | Machine-specific settings (ignored by git). Optional |
 | Data folder (`~/.snaplab/data` by default) | Everything SnapLab records. See section 4 |
 | WSL distribution `SnapLab-Worker` | The SnapCode workspace: Codex, Pi, Chrome and a virtual screen. Set up and updated by `python tools/setup_wsl.py --resume`; see [local-wsl.md](local-wsl.md) |
+| WSL distribution `SnapLab-Search` (Windows) | SearXNG for web search, made and started by `searxng.py`; elsewhere it lives in `~/.snaplab/searxng/` |
 
 ## 2. Main parts
 
@@ -65,10 +66,20 @@ flowchart LR
 - `slots.py`: how many model calls may run at once (file locks).
 - `mcp_client.py`, `web_mcp.py`, `plugins.py`, `websearch.py`: external MCP servers as tools (Streamable HTTP and
   stdio), the MCP server that gives SnapCode its web and MCP tools, single-file tool plugins, and web search.
-  Web search tries Tavily (key), Brave (key), DuckDuckGo, then Tavily keyless, and pauses a source that refuses;
-  keys are entered in Settings > Web search (`setup.search_key`, credential names `TAVILY_API_KEY` / `BRAVE_API_KEY`).
-  `rustxng.py` installs RustXNG on the first start when it is missing (pinned release, SHA-256 checked) and starts it
-  on every start; its profile (full by default, standard, clean) is chosen in Settings > Web search.
+  Web search tries Tavily (key), Brave (key), DuckDuckGo, Tavily keyless, then SearXNG, and pauses a source that
+  refuses; keys are entered in Settings > Web search (`setup.search_key`, credential names `TAVILY_API_KEY` /
+  `BRAVE_API_KEY`).
+- `searxng.py` (2026-12-01): SearXNG on this computer, the last source. Installed in the background on the first
+  start when it is missing or older than the pin (`ensure_in_background`), then started on every start; one that
+  already answers with this version and profile is reused. The source is the commit in `searxng_pin.json`, checked by
+  recomputing the git tree of GitHub's tarball against the pinned commit object; its packages come from PyPI.
+  Linux and macOS: a Python environment per commit in `~/.snaplab/searxng/` (`_Host`). Windows: its own WSL
+  distribution `SnapLab-Search` with a standalone CPython, run as the account `searxng` (`_Wsl`; WSL forwards
+  127.0.0.1). Listens on 127.0.0.1:29484, JSON on, limiter off, random `secret_key`. Profiles full (default),
+  standard and clean choose the engines (`settings_text`). `tools/searxng_pin.py` pins another commit;
+  `tools/setup_searxng.py` installs, stops or removes it by hand.
+  `rustxng.py`: a RustXNG an earlier SnapLab downloaded (its source left GitHub in November 2026) still starts and is
+  used only while SearXNG is not ready; nothing is downloaded any more.
 - `mcp_admin.py`: MCP servers added in Settings (`data/mcp_servers.json`, secrets in the OS credential store);
   each is tested before it is saved, and `app.reload_mcp(only=name)` applies a change without a restart, restarting
   only that server.
@@ -90,7 +101,9 @@ flowchart LR
 
 ### Telegram channel
 Bots reachable from Telegram ([telegram.md](telegram.md)); bots themselves know nothing of it.
-- `telegram.py`: Settings > Telegram (`GET/POST /api/telegram`, `view` / `action`): the bot token (checked with getMe,
+- `telegram.py`: Settings > Telegram (`GET/POST /api/telegram`, `view` / `action`; the page, `telegramView` in app.js,
+  walks through three steps until someone is linked: make the bot in BotFather, paste the token or BotFather's whole
+  message (`find_tokens`), connect your own Telegram with a link code made by itself): the bot token (checked with getMe,
   kept in the OS credential store under a name per data folder, added to the exit guard, never sent back), on/off,
   one-time link codes (`t.me/<bot>?start=<code>`, 15 minutes, only the hash is saved), linked people, chat → room
   mappings and the options `mirror` and `notify`. State in `data/telegram.json`. Polling starts with the other
@@ -304,7 +317,8 @@ flowchart LR
   look, `web/sw.js` and `web/update.js` updates and draft protection. Other files can add screens and cards through
   `EXT` (routes, events, Home, the bot screen, Settings, task cards, chat cards); `web/auto.js` does so for triggers,
   goals and suggestions. `web/teamwork.js` adds the Skills, People and
-  Team work screens through `window.snapExt` (screens, dashboard folds, bot-screen cards, events).
+  Team work screens through `window.snapExt` (screens, the links under the Dashboard's Team fold `teamLinks`,
+  bot-screen cards, events).
 - `usage.py`: API usage views. `dashboard.py`: widgets bots write (list items with `done` are a checklist the user ticks: `POST /api/dashboard/tick`). `push.py`: Web Push. `avatars.py`, `icons.py`:
   faces and icons. `i18n.py`: language files for the server.
 
@@ -361,8 +375,9 @@ sequenceDiagram
 - `spaces.py`: spaces, small apps a bot builds for the user (a tracker, a planner, a board): files with versions, one
   JSON data document that the app and the bots share (`ops` applied on the newest data), the data set aside before a
   bot or a restore changes it, a card (dashboard widget shapes with `{{bindings}}` to the data) for Home, the dashboard
-  and phone widgets, and the app as one document (`frame_html`) sent with a CSP sandbox: an opaque origin with no
-  network. Templates: `spaces_assets/templates/` (tracker, planner, board); `spaces_assets/sdk.js` is `window.space`.
+  and phone widgets, and the app as one document (`frame_html`) sent with a CSP sandbox: an opaque origin that may
+  use https services (config `spaces.web`, on by default since 2026-12-01). Templates: `spaces_assets/templates/`
+  (tracker, planner, board); `spaces_assets/sdk.js` is `window.space`.
 - `space_tools.py`: the bots' tools (`list_spaces`, `read_space`, `create_space`, `update_space`, `delete_space`),
   mixed into `tools.Toolbox`. `context.py` adds one line per space to the SnapLab context.
 - `spaces_http.py`: the routes (`/spaces/<id>/frame`, `/api/spaces...`, `/api/widgets...`, `/widget/<token>.json`),
@@ -384,7 +399,9 @@ sequenceDiagram
   TOTP codes are made here. Nothing returns a secret.
 - `outbound.py` (1.3, the owner's rule of 2026-12-01: sending is allowed): `outbound_check(kind, destination,
   payload)` runs cheap checks and, only when something looks like a secret, a separate evaluator model call; it stops
-  only dangerous secrets going where they do not belong. Called by `Toolbox` for web, MCP and plugin tools
+  only dangerous secrets going where they do not belong. Text typed into password and login fields, and values the
+  user gave in their own messages or SnapCode instructions (`user_texts`, sessions' `user_prompts`), go through
+  without it (the owner's rule of 2026-12-01). Called by `Toolbox` for web, MCP and plugin tools
   (`check_tool`) and by a SnapCode turn's translator for shell commands (`command_hook`, applied in
   `proxy.stream_back`). Decisions: `data/outbound/log.jsonl`, Settings > Outbound checks, "Allow" for the user.
 - `config.py`, `bus.py`: settings and in-process events.
@@ -464,8 +481,10 @@ sequenceDiagram
   `memory_chars`, `user_note_chars`: 0 means no limit, and that is the default (2026-11-21). Waits without a time
   limit end with the Stop button.
 - `context`: how much a bot sees per call.
-- `spaces`: `{"web": true}` lets spaces' apps load and connect to https addresses (off by default; they keep their
-  own origin either way).
+- `search`: `provider` (`auto` by default), `searxng` (`enabled`, `port`, `contact_url`, or `url` for a SearXNG you
+  run yourself) and `rustxng` (`enabled`).
+- `spaces`: `{"web": false}` stops spaces' apps from loading and connecting to https addresses (on by default since
+  2026-12-01; they keep their own opaque origin either way).
 - `updates`: `check_hours` (6), `mode` (the default until the user chooses: `auto`, `ask` or `off`; a developer's
   checkout can set `off`), `night_hours` ([2, 5]), `wait_hours` (24), `quiet_looks` (2), `tick_s` (60),
   `start_timeout_s` (240), and `repo` / `api` (the official repository and its releases API; a fork or a test points
@@ -498,13 +517,14 @@ only (codex.backend "ssh" with host 127.0.0.1), see [linux.md](linux.md). The sa
 - Sending out (the owner's decision of 2026-12-01): sending is allowed, the user's name, phone, email, address and
   other personal details included. Only when a send is likely to be a problem does a separate check look at it, and it
   stops only very dangerous data such as passwords, keys, one-time codes and card details (`outbound.py`); the user
-  can allow a stopped send. Saved logins are typed by SnapLab and never reach a model (`logins.py`).
+  can allow a stopped send. Saved logins are typed by SnapLab and never reach a model (`logins.py`). Typing a
+  password into a login field, and anything the user told the bot to send, just go through (the owner, 2026-12-01).
 - Security boundaries, kept until the owner decides otherwise: key redaction (`guard.py`); replacement of the
   machine's private words (`privacy.py`) and the instruction not to save secrets in memory; instructions inside
   outside material are not followed; chat bots never run code; bot-only session file
   tools stay inside the project folder; the dashboard takes data only; `read_page` refuses local, private and
-  tailnet addresses and non-http(s) URLs; a space's app runs only in a sandboxed frame with its own opaque origin and
-  no network, and reaches SnapLab only through the bridge for its own space; widget links are read-only, one card
+  tailnet addresses and non-http(s) URLs; a space's app runs only in a sandboxed frame with its own opaque origin (https
+  services allowed since 2026-12-01, the owner's decision) and reaches SnapLab only through the bridge for its own space; widget links are read-only, one card
   each, revocable, and still need the tailnet owner; the WSL workspace's network relay and bubblewrap sandbox; secret
   environment variables and credential files never reach SnapCode, and files with personal details are not sent
   to it; HTML is download-only; device pairing and the tailnet-owner check; git never climbs out of a project; the

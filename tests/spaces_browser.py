@@ -133,7 +133,7 @@ def main():
             ok(sandbox["origin"] == "null", f"the app runs in an opaque origin ({sandbox['origin']})")
             ok(sandbox["cookie"] in ("", "blocked"), "the app cannot read SnapLab's cookie")
             ok(sandbox["storage"] == "blocked", "the app has no localStorage")
-            ok(sandbox["fetch"] == "blocked", "the app cannot call SnapLab's API (no network)")
+            ok(sandbox["fetch"] == "blocked", "the app cannot call SnapLab's API (its own origin; https services only)")
             ok(sandbox["parent"] == "blocked", "the app cannot reach SnapLab's page")
             page.screenshot(path=str(out / f"{a.lang}-3-tracker.png"))
 
@@ -238,7 +238,8 @@ def main():
             p2.screenshot(path=str(out / f"{a.lang}-11-pc-board.png"))
             pc.close()
 
-            ok("sandbox allow-scripts" in csp and "connect-src 'none'" in csp, "the frame's policy sandboxes it with no network")
+            ok("sandbox allow-scripts" in csp and "connect-src https:" in csp and "allow-same-origin" not in csp,
+               "the frame's policy sandboxes it in its own origin; https services are allowed (spaces.web, on by default)")
             ok(not errors, "no script errors on SnapLab's page: " + "; ".join(errors[:3]))
             browser.close()
     finally:

@@ -12,7 +12,11 @@ How a send is checked (`outbound_check(kind, destination, payload)`):
 2. Two findings are decided in code: an API key SnapLab keeps (never sent; no override), and a value from the
    credential vault (Settings > Logins) going to a place that is not that login's own site (blocked; the user can
    allow it).
-3. Anything else that was found goes to the evaluator: a separate, small model call with its own short prompt. It
+3. Two more go through without asking anyone (the owner's rule of 2026-12-01: "Typing a password, and anything the
+   user explicitly told the bot to send, just goes through"): text typed into a password, one-time-code or other
+   login field (any site), and a value the user gave in their own messages: the chat the bot works in, the chat a
+   SnapCode session was started from, and the instructions the user gave the session (`user_texts`).
+4. Anything else that was found goes to the evaluator: a separate, small model call with its own short prompt. It
    never sees the flagged values themselves, only what they look like («API key, 40 characters») and where they
    would go. It answers pass or block. If it cannot answer, only the high-risk findings (keys, private keys, card
    details) are blocked and the rest goes.
@@ -39,6 +43,8 @@ from collections import Counter
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 KINDS = ("form", "navigate", "fetch", "search", "mcp", "message", "email", "post", "command", "tool")
+# Form fields whose typed text goes through without a check (the owner's rule: typing a password goes through)
+LOGIN_FIELDS = ("password", "current-password", "new-password", "one-time-code", "username", "email", "login")
 ALLOW_FOR_S = 24 * 3600
 MAX_SCAN = 200_000                 # characters of one payload that are scanned (a page of text is far less)
 HIGH = "high"
@@ -302,10 +308,10 @@ addresses, dates, dietary needs, booking and order details, messages and posts a
 personal. Block ONLY when a genuinely dangerous secret would go to a place where it does not belong: a password, an \
 API key or access token, a private key, a one-time or verification code, or full payment card details (card number or \
 CVV). Examples to block: a password written into a chat message, post or email; a key or token put into a search \
-query or into an address of an unrelated site; a one-time code sent to a person. Examples to pass: a password typed \
-into the login form of the site it belongs to; a verification code typed into that site's own code field; a sign-in \
-link the site itself sent; example or placeholder values in code or documentation; anything that only looks random. \
-Flagged values are shown as «...» placeholders; you never see them. When unsure, pass. \
+query or into an address of an unrelated site; a one-time code sent to a person, unless the user asked for it. \
+Examples to pass: a sign-in link the site itself sent; example or placeholder values in code or documentation; \
+anything that only looks random. (Text typed into password and login fields, and values the user gave in their own \
+messages, go through without reaching you.) Flagged values are shown as «...» placeholders; you never see them. When unsure, pass. \
 Answer with one JSON object only: {"verdict": "pass" or "block", "reason": "one short sentence for the user"}."""
 
 
@@ -382,11 +388,13 @@ class OutboundPolicy:
     # ------------------------------------------------------------ the check
 
     def check(self, kind: str, destination: str, payload, *, field: str = "", actor: dict | None = None,
-              about: str = "", cancel=None, raise_blocked: bool = True, quick: bool = False) -> dict:
+              about: str = "", cancel=None, raise_blocked: bool = True, quick: bool = False,
+              typed: list[str] | None = None) -> dict:
         """Decide one send. Returns the decision (verdict "pass" or "block"); a block raises OutboundBlocked unless
         raise_blocked is False. Nothing found: {"verdict": "pass", "by": "none"} without logging. quick: the caller
         holds a model slot (SnapCode's translator), so the evaluator does not wait for one; without a free slot the
-        code rule decides."""
+        code rule decides. typed: the values a command types into login fields (command_hook); for a form send with a
+        login `field` and no `typed`, the whole payload is what is typed."""
         kind = kind if kind in KINDS else "tool"
         c = self.cfg()
         if not c["enabled"]:
@@ -424,6 +432,19 @@ class OutboundPolicy:
                                 f"it contains the saved {what} of {site}, which belongs to that site only", True, raise_blocked)
         if not rest:                     # only vault values on their own site
             return self._decide(decision, "pass", "rule", "a saved login filled on its own site", True, raise_blocked, log=False)
+        # The owner's rule (2026-12-01): typing a password into a login form, and what the user gave, just go through.
+        if kind == "form" and field in LOGIN_FIELDS and typed is None:
+            return self._decide(decision, "pass", "rule", "typed into a login field", True, raise_blocked)
+        if typed:
+            values = [v for v in typed if v]
+            rest = [(w, t, f) for w, t, f in rest if not any(t[f["start"]:f["end"]] in v for v in values)]
+            if not rest:
+                return self._decide(decision, "pass", "rule", "typed into a login field", True, raise_blocked)
+        given = self.user_texts(actor)
+        if given:
+            rest = [(w, t, f) for w, t, f in rest if not self._given(t[f["start"]:f["end"]], given)]
+            if not rest:
+                return self._decide(decision, "pass", "rule", "the user gave this in their own message", True, raise_blocked)
         high = any(f["severity"] == HIGH for _, _, f in rest)
         verdict = None
         if c["evaluator"]:
@@ -446,6 +467,39 @@ class OutboundPolicy:
             label = next(f["label"] for _, _, f in rest if f["severity"] == HIGH)
             return self._decide(decision, "block", "rule", f"it contains what looks like a {label}", True, raise_blocked)
         return self._decide(decision, "pass", "rule", "nothing dangerous was found", True, raise_blocked)
+
+    def user_texts(self, actor: dict | None) -> list[str]:
+        """What the user wrote that led to this send: their messages in the chat the bot works in and in the chat a
+        SnapCode session was started from, and the instructions the user gave the session itself."""
+        actor = actor or {}
+        st = self.app.store
+        rooms, texts = [], []
+        if actor.get("room"):
+            rooms.append(actor["room"])
+        if actor.get("session"):
+            s = st.session(actor["session"]) or {}
+            texts += [str(x) for x in s.get("user_prompts") or []]
+            if s.get("room"):
+                rooms.append(s["room"])
+        for rid in dict.fromkeys(rooms):
+            try:
+                texts += [m.get("text") or "" for m in st.messages(rid, 200) if m.get("role") == "user"]
+            except Exception:  # noqa: BLE001 - a missing room gives nothing
+                continue
+        return [t for t in texts if t]
+
+    @staticmethod
+    def _given(value: str, texts: list[str]) -> bool:
+        """The value appears in the user's own words (a number also when its spaces or dashes differ)."""
+        value = (value or "").strip()
+        if len(value) < 4:
+            return False
+        if any(value in t for t in texts):
+            return True
+        digits = re.sub(r"[\s\-]", "", value)
+        if digits.isdigit() and len(digits) >= 4:
+            return any(digits in re.sub(r"[\s\-]", "", t) for t in texts)
+        return False
 
     def _vault_home(self, finding: dict, host: str) -> bool:
         logins = getattr(self.app, "logins", None)
@@ -676,6 +730,23 @@ def command_text(args_json: str) -> tuple[dict | None, list[tuple[list, str]]]:
     return args, found
 
 
+LOGIN_SELECTOR = re.compile(r"pass|pwd|パスワード|otp|one-time|2fa|code|user|login|mail|account|ユーザー|ログイン", re.I)
+
+
+def typed_into_login(command: str) -> list[str]:
+    """The values a browser.mjs command types into password, code and other login fields (type:SELECTOR=VALUE)."""
+    try:
+        words = shlex.split(command, posix=True)
+    except ValueError:
+        words = command.split()
+    out = []
+    for w in words:
+        m = re.match(r"type:(.*?)=(.*)$", w, re.S)
+        if m and LOGIN_SELECTOR.search(m.group(1)) and m.group(2):
+            out.append(m.group(2))
+    return out
+
+
 def classify(command: str, last_url: str = "") -> tuple[str, str, str]:
     """(kind, destination, field) of one command: typing into a page, opening an address, or a web request."""
     try:
@@ -689,7 +760,7 @@ def classify(command: str, last_url: str = "") -> tuple[str, str, str]:
         if m and re.search(r"pass|pwd|パスワード", m.group(1), re.I):
             field = "password"
         elif m and re.search(r"otp|one-time|2fa|code", m.group(1), re.I):
-            field = "one-time-code"
+            field = field or "one-time-code"
     if "browser.mjs" in command:
         nav = [w[4:] for w in words if w.startswith("url:")] + urls
         # open TARGET with a workspace file (index.html?level=2) instead of an address
@@ -736,7 +807,7 @@ def command_hook(app, session: dict):
                 continue                     # the job's own server or a workspace file: nothing leaves the job
             try:
                 policy.check(kind, dest, command, field=field, actor=actor, about="a shell command of a SnapCode agent",
-                             quick=True)
+                             quick=True, typed=typed_into_login(command) if kind == "form" else None)
             except OutboundBlocked as e:
                 target = args
                 for k in path[:-1]:

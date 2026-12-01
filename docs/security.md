@@ -197,6 +197,15 @@ Settings > Connectors ([connectors.md](connectors.md)) signs in to services and 
   differently the second time cannot reach the PC or the home network). Text types only, capped size.
 - A search site or page that answers with a human check (CAPTCHA) instead of content counts as no answer; search
   goes on to the next source. A source that says its limit is used up is paused for its Retry-After.
+- SearXNG (`searxng.py`), the last search source, runs on this computer and listens on 127.0.0.1 only; SnapLab is
+  its only client, so its limiter is off. Its source is one pinned commit, checked against that commit's git tree
+  before anything is installed; its Python packages come from PyPI at the versions SearXNG pins (not hash-checked).
+  It gets no secrets from SnapLab's environment. On Windows it runs in its own WSL distribution `SnapLab-Search`
+  as the locked account `searxng`, with no Windows drives and no Windows programs, apart from the SnapCode
+  workspace. Search engines see the PC's public address, as with the other free sources; Wikipedia, Wikidata and
+  OpenStreetMap also see the SnapLab project page in its User-Agent, as their policy asks.
+- RustXNG, the source before SearXNG, is no longer downloaded (its source left GitHub); a copy an earlier SnapLab
+  checked and kept is still started.
 
 ## Guarded web research for SnapCode
 
@@ -275,12 +284,19 @@ How a send is checked (`snaplab/outbound.py`, `outbound_check(kind, destination,
 2. Two findings are decided in code. An API key SnapLab keeps is never sent, and this cannot be overridden. A saved
    login's password or authenticator secret is let through only to that login's own site; anywhere else it is
    stopped, and the user can allow it.
-3. Anything else that was found goes to the evaluator: a separate, small model call with its own short prompt (the
+3. Two kinds go through without asking anyone (the owner's rule of 2026-12-01: "Typing a password, and anything the
+   user explicitly told the bot to send, just goes through"): text typed into a password, one-time-code or other
+   login field on any site (a form send with such a `field`, or the `type:<selector>=<value>` parts of a SnapCode
+   browser command whose selector names a password, code, user, login or mail field), and a value that appears in
+   the user's own words: their messages in the chat the bot works in, in the chat a SnapCode session was started
+   from, and the instructions the user gave the session (`user_prompts`; a bot's follow-up is not counted).
+4. Anything else that was found goes to the evaluator: a separate, small model call with its own short prompt (the
    "background" model unless config `outbound.model` names another). It never sees the flagged values, only
    placeholders such as «password, 17 characters, lowercase + uppercase + digits», the surrounding text and where the
    send goes. It answers pass or block, and is told to pass anything that is not a genuinely dangerous secret going
-   where it does not belong (a password typed into the login form of its own site passes). If it cannot answer,
-   only the high-risk findings (keys, private keys, card details) are stopped.
+   where it does not belong. So it is left with secrets a bot or agent would send on its own initiative somewhere
+   the user did not ask. If it cannot answer, only the high-risk findings (keys, private keys, card details) are
+   stopped.
 
 Where it is applied: every web search, page read, connected-service (MCP) call and tool plugin call of a bot or of
 SnapCode (`Toolbox`, `check_tool`), and each shell command a SnapCode agent runs that types into the browser
@@ -333,17 +349,19 @@ A space's app is HTML and JavaScript a bot wrote, so it never runs in SnapLab's 
 
 - The server sends it as one document from `GET /spaces/<id>/frame` (paired device only) with
   `Content-Security-Policy: sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox
-  allow-downloads; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:;
-  connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'; frame-ancestors 'self'; ...`. Without
-  `allow-same-origin` the document's origin is opaque (`null`), also if it is opened on its own; the iframe in the
-  app has the same sandbox. It cannot read SnapLab's cookie or storage, cannot reach SnapLab's page, cannot call the
-  API (cross-origin, no `X-SnapLab`, no cookie) and has no network at all, so its data cannot be sent anywhere.
-  Requests whose `Sec-Fetch-Dest` is not `iframe` are refused.
+  allow-downloads; default-src 'none'; script-src 'unsafe-inline' https:; style-src 'unsafe-inline' https:; img-src
+  data: blob: https:; connect-src https:; form-action 'none'; base-uri 'none'; frame-src 'none'; frame-ancestors
+  'self'; ...`. Without `allow-same-origin` the document's origin is opaque (`null`), also if it is opened on its
+  own; the iframe in the app has the same sandbox. It cannot read SnapLab's cookie or storage, cannot reach
+  SnapLab's page and cannot call the API (cross-origin, no `X-SnapLab`, no cookie). Requests whose `Sec-Fetch-Dest`
+  is not `iframe` are refused.
 - It talks only to SnapLab's page through `postMessage`. The bridge (web/spaces.js) accepts messages only from that
   frame's window and for that space, and only these requests: read or change the space's data, set its card, ask its
   bot (a visible message in the bot's chat, marked as coming from the space), show a short notice, open the bot's chat.
-- `config.json` `"spaces": {"web": true}` allows https images, fonts, scripts and connections for apps that need a
-  public service; the opaque origin (and so the protection of SnapLab's cookie and API) stays. Off by default.
+- Network (the owner's decision of 2026-12-01, on by default): an app may load https images, fonts and scripts and
+  connect to https services, so a bot-built app can use a public API; what the app shows or sends is the app's, as
+  with any web page the user opens. `"spaces": {"web": false}` in config.json closes it again (`connect-src 'none'`).
+  The opaque origin, and so the protection of SnapLab's cookie and API, stays either way.
 - Space files and data pass the exit guard like every other file. Changes waiting while the PC is offline, and the
   last data of an open space, are kept in the phone's `localStorage` (this device only, like drafts).
 

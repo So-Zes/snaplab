@@ -50,6 +50,56 @@ for (const lang of ["en", "ja", "ru"]) {
   assert.equal(input.value, "", "the token leaves the page once it is saved");
   assert.equal(painted.at(-1).bot.username, "snap_bot");
 
+  // 2026-12-01 (the owner: setup in a few steps): step 1 opens BotFather and offers what to send, each with Copy
+  view = ui.telegramView({ configured: false, enabled: false, status: { state: "off" }, links: [], chats: [] }, paint);
+  const rows = all(view, ".tg-copy");
+  const codes = rows.map((r) => r.querySelector("code").textContent);
+  assert.equal(codes[0], "/newbot");
+  assert.ok(/^[a-z0-9_]{5,32}$/.test(codes[2]) && codes[2].endsWith("_snaplab_bot"), codes[2]);
+  assert.equal(rows.filter((r) => r.querySelector("button")).length, 3);
+  assert.ok(all(view, "a").filter((a) => a.getAttribute("href") === "https://t.me/BotFather").length >= 2, "the button and @BotFather in the text");
+  assert.ok(text(view).includes(t("telegram.step3.later")), "what comes after the token is said before it");
+  // a refused token: the reason in the user's language under the field, until the field is edited
+  context.reply = (path) => path === "/api/telegram" ? { ok: false, error: "Paste the whole token from @BotFather (numbers, a colon, then letters).",
+    error_code: "telegram.token_format" } : {};
+  const field2 = all(view, "input")[0];
+  field2.value = "123456:INVALID_TOKEN_TEST";
+  await all(view, "button").at(-1).emit("click");
+  await flush();
+  const errEl = all(view, ".field-error")[0];
+  assert.equal(errEl.textContent, t("err.req.telegram.token_format"));
+  assert.equal(errEl.hidden, false);
+  view = ui.telegramView({ configured: false, enabled: false, status: { state: "off" }, links: [], chats: [] }, paint);
+  assert.equal(all(view, ".field-error")[0].textContent, t("err.req.telegram.token_format"), "it stays when the page is drawn again");
+  const field3 = all(view, "input")[0];
+  await field3.emit("input");
+  assert.equal(all(view, ".field-error")[0].hidden, true, "editing the field clears it");
+  // the whole BotFather message can be pasted: the token is found in it
+  context.reply = (path) => path === "/api/telegram" ? { ok: true, telegram: { configured: true, enabled: true, bot: { username: "snap_bot" }, status: { state: "ok" }, links: [], chats: [] } } : {};
+  const token = "123456789:AAH" + "x".repeat(32);
+  await field3.emit("paste", { clipboardData: { getData: () => "Done! Use this token to access the HTTP API:\n" + token + "\nKeep your token secure" }, preventDefault() {} });
+  await flush();
+  assert.deepEqual(JSON.parse(requests.filter((r) => r.path === "/api/telegram").at(-1).options.body), { action: "token", token });
+
+  // step 3: with the bot connected but nobody linked, a link code is asked for by itself, and the QR code shows on a PC
+  const before = requests.filter((r) => r.path === "/api/telegram").length;
+  view = ui.telegramView({ configured: true, enabled: true, bot: { username: "snap_bot", name: "Snap" }, status: { state: "ok" }, links: [], chats: [] }, paint);
+  await flush(); await flush();
+  assert.deepEqual(JSON.parse(requests.filter((r) => r.path === "/api/telegram").at(-1).options.body), { action: "pair" });
+  assert.equal(requests.filter((r) => r.path === "/api/telegram").length, before + 1);
+  assert.equal(all(view, ".tg-step").filter((x) => x.className.includes("done")).length, 2);
+  assert.equal(all(view, ".tg-copy").length, 0, "a finished step keeps only its title");
+  view = ui.telegramView({ configured: true, enabled: true, bot: { username: "snap_bot", name: "Snap" }, status: { state: "ok" }, links: [], chats: [],
+    pairing: { code: "AbCdEf123456", link: "https://t.me/snap_bot?start=AbCdEf123456", qr: "<svg></svg>", expires: "2026-12-01T20:15:00+09:00" } }, paint);
+  const nowStep = all(view, ".tg-step").find((x) => x.className.includes("now"));
+  assert.ok(nowStep.querySelector(".phone-qr").html.includes("<svg"), "a PC shows the QR code");
+  assert.ok(text(view).includes(t("telegram.step3.waiting")), "it says it waits for Start");
+  assert.equal(all(view, ".telegram-people").length, 0, "people, chats and options come after the link");
+  // linked: it says so, with the name
+  view = ui.telegramView({ configured: true, enabled: true, bot: { username: "snap_bot" }, status: { state: "ok" }, links: [{ id: "1", name: "Sam" }], chats: [] }, paint);
+  assert.ok(text(view).includes(t("telegram.connected.as", { names: "Sam", bot: "@snap_bot" })));
+  assert.equal(all(view, ".telegram-setup").length, 0);
+
   // connected: the bot, its state, a way to link a person
   const connected = { configured: true, enabled: true, bot: { username: "snap_bot", name: "Snap" }, status: { state: "ok" },
     links: [{ id: "111", name: "Sam", username: "sam" }], mirror: false, notify: true,

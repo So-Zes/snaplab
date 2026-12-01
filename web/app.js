@@ -1489,7 +1489,8 @@
       await remember();
       if (!phone) api("/api/phone", { action: "decline" }).catch(() => {});
       sh.close();
-      if (phone) go("#/phone");
+      if (phone === "telegram") go("#/telegram");          // Telegram instead of the phone app: its three steps
+      else if (phone) go("#/phone");
     };
     const paint = () => {
       const [ic, key] = slides[i];
@@ -1502,6 +1503,7 @@
         h("div", { class: "qcard-actions" },
           last ? h("button", { class: "btn ghost", type: "button", onclick: () => finish(false) }, t("tour.notnow"))
             : i > 0 ? h("button", { class: "btn ghost", type: "button", onclick: () => { i -= 1; paint(); } }, t("ob.back")) : null,
+          last ? h("button", { class: "btn ghost", type: "button", onclick: () => finish("telegram") }, icon("chat"), t("tour.telegram")) : null,
           last ? h("button", { class: "btn primary", type: "button", onclick: () => finish(true) }, icon("phone"), t("tour.setup"))
             : h("button", { class: "btn primary", type: "button", onclick: () => { i += 1; paint(); } }, t("ob.next"))));
     };
@@ -1624,32 +1626,128 @@
     poll();
   }
 
+  // The token inside whatever was pasted: the token alone or BotFather's whole message (an input field drops the line
+  // breaks, so the token may run into the next word: Telegram's tokens have 35 characters after the colon).
+  function telegramToken(text) {
+    const s = String(text || "");
+    const m = s.match(/(\d{3,20}:[A-Za-z0-9_-]{30,80})(?![A-Za-z0-9_-])/) || s.match(/(\d{3,20}:[A-Za-z0-9_-]{35})/);
+    return m ? m[1] : "";
+  }
+  // A name and a username to give BotFather, the same on this device each time (a username is Telegram-wide: a number
+  // makes a free one likely; if it is taken, BotFather says so and another number does).
+  function telegramSuggest() {
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem("snaplab-tg-suggest") || "null"); } catch (_) { saved = null; }
+    const lead = S.bots.find((b) => b.orchestrator) || S.bots[0] || {};
+    const who = (S.settings && S.settings.user_name) || lead.call_user || "";
+    const slug = String(who || lead.name || "").normalize("NFKD").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "").toLowerCase().slice(0, 14);
+    if (!saved || !saved.n) saved = { n: String(Math.floor(10 + Math.random() * 90)) };
+    const username = (slug.length >= 3 ? slug : "my") + saved.n + "_snaplab_bot";
+    try { localStorage.setItem("snaplab-tg-suggest", JSON.stringify(saved)); } catch (_) { /* private mode */ }
+    return { name: who ? t("telegram.suggest.name", { name: who }) : "SnapLab", username };
+  }
+  // "@BotFather" in a sentence becomes a link to it (it opens the Telegram app on a phone)
+  function withBotFather(text) {
+    const parts = String(text).split("@BotFather");
+    return h("span", {}, parts.flatMap((p, i) => (i ? [h("a", { class: "text-link", href: "https://t.me/BotFather", target: "_blank", rel: "noopener" }, "@BotFather"), p] : [p])));
+  }
+
+  // Settings > Telegram. Not linked yet: three steps (make a bot in BotFather, paste the token, connect your own
+  // Telegram), each said plainly; the page moves on by itself (it asks the PC every few seconds). Linked: the bot, the
+  // people, the chats and the options.
   function telegramView(tg, paint) {
+    const ui = S.tgUI = S.tgUI || { err: "" };
     const run = async (body, done) => {
       try { const j = await api("/api/telegram", body); if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); paint(j.telegram); if (done) toast(done); return j; }
       catch (e) { fail(e); return null; }
     };
     const st = (tg.status || {}).state || "off";
     const bot = tg.bot || {};
-    const out = [h("div", { class: "card form" }, h("h3", { class: "card-h" }, icon("shield"), t("telegram.how")), h("p", { class: "hint" }, t("telegram.how.body")))];
+    const linked = (tg.links || []).length > 0;
+    const phoneLike = !!((window.matchMedia && window.matchMedia("(pointer: coarse)").matches) || /Android|iPhone|iPad|iPod/i.test((navigator && navigator.userAgent) || ""));
+    const out = [h("div", { class: "card form" }, h("h3", { class: "card-h" }, icon("shield"), t("telegram.how")), h("p", { class: "hint" }, withBotFather(t("telegram.how.body"))))];
+    const copyBtn = (value) => h("button", { class: "btn ghost small", type: "button", onclick: async () => {
+      try { await navigator.clipboard.writeText(value); toast(t("telegram.copied")); } catch (e) { toast(value); }
+    } }, icon("page"), t("telegram.copy"));
+    // the token field: the whole BotFather message may be pasted; a refusal stays under the field until it is edited
     const tokenForm = () => {
-      const input = h("input", { class: "input mono", type: "password", autocomplete: "off", spellcheck: "false", placeholder: t("telegram.token.ph") });
+      const input = h("input", { class: "input mono" + (ui.err ? " bad" : ""), type: "password", autocomplete: "off", spellcheck: "false",
+        placeholder: t("telegram.token.ph"), "aria-invalid": ui.err ? "true" : null });
+      const err = h("p", { class: "field-error", role: "alert", hidden: !ui.err }, ui.err || "");
       const go_ = h("button", { class: "btn primary", type: "button" }, icon("check"), t("telegram.token.save"));
-      go_.addEventListener("click", async () => {
-        if (!input.value.trim()) { input.focus(); return; }
-        go_.disabled = true;
-        const j = await run({ action: "token", token: input.value.trim() }, t("telegram.token.saved"));
-        if (j) input.value = "";
-        go_.disabled = false;
+      const paste = h("button", { class: "btn ghost", type: "button" }, icon("page"), t("telegram.paste"));
+      const clearErr = () => { ui.err = ""; err.textContent = ""; err.hidden = true; input.classList.remove("bad"); input.removeAttribute("aria-invalid"); };
+      const submit = async () => {
+        const raw = input.value.trim();
+        if (!raw) { input.focus(); return; }
+        go_.disabled = paste.disabled = true;
+        try {
+          const j = await api("/api/telegram", { action: "token", token: telegramToken(raw) || raw });
+          input.value = ""; clearErr(); toast(t("telegram.token.saved")); paint(j.telegram);
+        } catch (e) {
+          ui.err = errText(e); err.textContent = ui.err; err.hidden = false; input.classList.add("bad"); input.setAttribute("aria-invalid", "true");
+        }
+        go_.disabled = paste.disabled = false;
+      };
+      input.addEventListener("input", clearErr);
+      // a paste is checked at once; the clipboard's own text keeps its line breaks, so the token is found exactly
+      input.addEventListener("paste", (e) => {
+        const text = (e.clipboardData && e.clipboardData.getData("text/plain")) || "";
+        const found = telegramToken(text);
+        if (found) { e.preventDefault(); clearErr(); input.value = found; submit(); }
+        else setTimeout(() => { if (telegramToken(input.value)) submit(); }, 0);
       });
-      return [h("ol", { class: "phone-list" },
-        h("li", {}, t("telegram.token.step1"), " ", h("a", { href: "https://t.me/BotFather", target: "_blank", rel: "noopener" }, "@BotFather")),
-        h("li", {}, t("telegram.token.step2")), h("li", {}, t("telegram.token.step3"))),
-        input, h("p", { class: "hint" }, t("telegram.token.note")), h("div", { class: "qcard-actions" }, go_)];
+      input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !imeEnter(e)) { e.preventDefault(); submit(); } });
+      go_.addEventListener("click", submit);
+      paste.addEventListener("click", async () => {
+        let text = "";
+        try { text = await navigator.clipboard.readText(); } catch (e) { text = ""; }
+        if (!text) { toast(t("telegram.paste.denied")); input.focus(); return; }
+        clearErr(); input.value = telegramToken(text) || text.trim(); submit();
+      });
+      return [input, err, h("p", { class: "hint" }, t("telegram.token.note")), h("div", { class: "qcard-actions" }, navigator && navigator.clipboard && navigator.clipboard.readText ? paste : null, go_)];
     };
-    if (!tg.configured) {
-      out.push(h("div", { class: "card form telegram-token" }, h("h3", { class: "card-h" }, icon("chat"), t("telegram.token.title")), tokenForm()));
-      return out;
+    const step = (n, state, title, ...body) => h("li", { class: "tg-step " + state },
+      h("div", { class: "tg-step-head" }, h("span", { class: "tg-step-n" }, state === "done" ? icon("check") : String(n)), h("b", {}, title)),
+      body.length ? h("div", { class: "tg-step-body" }, ...body) : null);
+    if (!linked) {
+      const sug = telegramSuggest();
+      const row = (label, value, mono) => h("div", { class: "tg-copy" }, h("span", { class: "tg-copy-label" }, label), h("code", { class: mono ? "" : "plain" }, value), copyBtn(value));
+      const s1 = tg.configured ? "done" : "now", s2 = tg.configured ? "done" : "now", s3 = tg.configured ? "now" : "todo";
+      let third = [h("p", { class: "hint" }, t("telegram.step3.later"))];
+      if (tg.configured) {
+        const pair = tg.pairing;
+        if (!pair && tg.enabled && bot.username && !(ui.pairAsked > Date.now() - 20000)) { ui.pairAsked = Date.now(); Promise.resolve().then(() => run({ action: "pair" })); }
+        if (!tg.enabled) third = [h("p", { class: "hint" }, t("telegram.step3.off")),
+          h("button", { class: "btn primary", type: "button", onclick: () => run({ action: "enable", enabled: true }) }, t("telegram.enabled"))];
+        else if (!pair) third = [h("p", { class: "hint" }, h("span", { class: "spinner sm" }), " ", t("telegram.step3.making"))];
+        else {
+          const qr = h("div", { class: "phone-qr", role: "img", "aria-label": t("telegram.link") });
+          qr.innerHTML = pair.qr || "";
+          third = phoneLike
+            ? [h("p", {}, t("telegram.step3.body.phone")), h("a", { class: "btn primary wide big", href: pair.link, target: "_blank", rel: "noopener" }, icon("chat"), t("telegram.step3.open"))]
+            : [h("p", {}, t("telegram.step3.body.pc")), qr, h("a", { class: "btn ghost", href: pair.link, target: "_blank", rel: "noopener" }, t("telegram.step3.pc_open"))];
+          third.push(h("p", { class: "tg-waiting" }, h("span", { class: "spinner sm" }), t("telegram.step3.waiting")),
+            h("details", { class: "tg-more" }, h("summary", {}, t("telegram.step3.other")),
+              phoneLike ? qr : null,
+              h("p", { class: "hint" }, t("telegram.link.or", { bot: "@" + (bot.username || "") })), h("code", { class: "phone-url" }, "/start " + pair.code),
+              h("p", { class: "hint" }, t("telegram.link.until", { time: clockTime(pair.expires) }))));
+        }
+      }
+      out.push(h("div", { class: "card form telegram-setup" }, h("h3", { class: "card-h" }, icon("chat"), t("telegram.setup.title")),
+        h("ol", { class: "tg-steps" },
+          step(1, s1, t("telegram.step1.title"), ...(tg.configured ? [] : [      // done: only its title stays
+            h("p", {}, t("telegram.step1.body")),
+            h("a", { class: "btn primary wide big", href: "https://t.me/BotFather", target: "_blank", rel: "noopener" }, icon("chat"), t("telegram.step1.open")),
+            row(t("telegram.step1.cmd"), "/newbot", true), row(t("telegram.step1.name"), sug.name, false), row(t("telegram.step1.user"), sug.username, true)])),
+          step(2, s2, tg.configured ? t("telegram.step2.done", { bot: "@" + (bot.username || bot.name || "") }) : t("telegram.step2.title"),
+            ...(tg.configured ? [] : [h("p", {}, t("telegram.step2.body")), ...tokenForm()])),
+          step(3, s3, t("telegram.step3.title"), ...third))));
+      if (!tg.configured) return out;
+    } else {
+      out.push(h("div", { class: "card form telegram-done" }, h("h3", { class: "card-h" }, icon("check"), t("telegram.connected.title")),
+        h("p", {}, t("telegram.connected.as", { names: tg.links.map((p) => p.name).join(t("list.sep")), bot: "@" + (bot.username || "") })),
+        bot.username ? h("a", { class: "btn ghost", href: "https://t.me/" + bot.username, target: "_blank", rel: "noopener" }, icon("chat"), t("telegram.connected.open")) : null));
     }
     const tag = st === "ok" ? "good" : ["token", "error", "conflict"].includes(st) ? "bad" : "";
     const enabled = h("input", { type: "checkbox", checked: !!tg.enabled, onchange: (e) => run({ action: "enable", enabled: e.target.checked }) });
@@ -1666,6 +1764,7 @@
           if (await confirmSheet(t("telegram.remove.title"), t("telegram.remove.body"), t("telegram.remove"))) run({ action: "remove" });
         } }, icon("trash"), t("telegram.remove"))),
       replace));
+    if (!linked) return out;                   // the people, chats and options come once someone is linked
     const pair = tg.pairing;
     let pairBox;
     if (pair) {
@@ -1705,7 +1804,10 @@
   // ------------------------------------------------------------------ onboarding
 
   function renderOnboarding() {
-    if (!S.ob) S.ob = { step: 0, lang: S.lang, name: "", color: "#F59E0B", avatar: "c1", tone: "friendly", tone_custom: "", call_user: "", prompt: "", promptEdited: false };
+    // The setup page already asked for the language: start at the first step (it offers to change the language)
+    let picked = null;
+    try { picked = localStorage.getItem("snaplab-lang-picked"); } catch (_) { picked = null; }
+    if (!S.ob) S.ob = { step: picked && picked === S.lang ? 1 : 0, lang: S.lang, name: "", color: "#F59E0B", avatar: "c1", tone: "friendly", tone_custom: "", call_user: "", prompt: "", promptEdited: false };
     const ob = S.ob;
     S.lang = ob.lang;
     document.documentElement.lang = S.lang; window.snapRememberLang(S.lang);
@@ -1729,9 +1831,12 @@
               h("span", { class: "lang-hello" }, hello), h("span", { class: "lang-name" }, name), icon("right"))))));
       return;
     }
+    const langName = (window.snapLangs().find((x) => x.code === ob.lang) || {}).name || ob.lang;
     const steps = h("div", { class: "ob-top" },
       h("button", { class: "icon-btn", type: "button", "aria-label": t("ob.back"), onclick: () => { ob.step -= 1; renderOnboarding(); } }, icon("back")),
       h("div", { class: "ob-dots" }, [1, 2, 3].map((n) => h("span", { class: "ob-dot" + (n <= ob.step ? " on" : "") }))),
+      ob.step === 1 ? h("button", { class: "ob-lang", type: "button", "aria-label": t("ob.lang.change"), title: t("ob.lang.change"), onclick: () => { ob.step = 0; renderOnboarding(); } },
+        icon("globe"), h("span", {}, langName)) : null,
       h("span", { class: "ob-count" }, t("ob.step", { n: ob.step, total })));
     wrap.appendChild(steps);
     const body = h("div", { class: "ob-body" });
@@ -3165,8 +3270,9 @@
       dashboardFold("tasks", "calendar", t("task.title"), h("div", {}, tasksCard(null) || h("p", {}, t("task.empty")),
         EXT.taskCards.map((fn) => fn(null)))),
       EXT.dash.map((fn) => fn(dashboardFold)),
-      dashboardFold("team", "users", t("dash.team"), teamCard()),
-      ext("dashboardFolds") ? ext("dashboardFolds")() : null,        // Team work, Skills, People (teamwork.js)
+      // one Team fold: the bots, then Team work, Skills and People (teamwork.js teamLinks)
+      dashboardFold("team", "users", t("dash.team"), h("div", { class: "team-fold" }, teamCard(), ext("teamLinks") ? ext("teamLinks")() : null)),
+      ext("dashboardFolds") ? ext("dashboardFolds")() : null,        // folds other added scripts may give
       dashboardFold("activity", "clock", t("dash.activity"), h("div", { id: "activity-card" }, activityCard())));
     screen({ title: t("dash.title") }, body);
     renderUsageCard();
@@ -4589,23 +4695,24 @@
     return [m.model, provider].filter(Boolean).join(" · ") || m.label || m.name;
   }
 
-  // While RustXNG is being downloaded or started, ask the PC every 2 s and show the result.
-  let rustxngTimer = null;
-  function watchRustxng() {
-    if (rustxngTimer) return;
+  // While SearXNG is being installed or started, ask the PC every 2 s and show its step, then the result.
+  let searxngTimer = null;
+  function watchSearxng() {
+    if (searxngTimer) return;
     const tick = async () => {
-      rustxngTimer = null;
+      searxngTimer = null;
       try {
         const j = await api("/api/search", { action: "view" });
         S.search = j.search;
-        const st = (j.search.rustxng || {}).state;
-        if (st === "installing" || st === "starting") { rustxngTimer = setTimeout(tick, 2000); return; }
+        const st = (j.search.searxng || {}).state;
+        const busy = st === "installing" || st === "starting";
+        if (busy) searxngTimer = setTimeout(tick, 2000);
         // Redraw only the search card, so a key or note being typed elsewhere on the page is kept.
-        if (location.hash.startsWith("#/settings")) { const old = document.getElementById("set-search"), card = searchCard(); if (old && card) old.replaceWith(card); else if (!typingIn($("#app"))) render(); }
-        if (st === "ready") toast(t("settings.search.rustxng.ready"));
+        if (location.hash.startsWith("#/settings")) { const old = document.getElementById("set-search"), card = searchCard(); if (old && card) old.replaceWith(card); else if (!busy && !typingIn($("#app"))) render(); }
+        if (st === "ready") toast(t("settings.search.searxng.ready"));
       } catch (e) { /* the next visit to Settings shows the state */ }
     };
-    rustxngTimer = setTimeout(tick, 2000);
+    searxngTimer = setTimeout(tick, 2000);
   }
 
   // Settings > Web search: which sources bots use now, and a Tavily or Brave Search key of the user's own.
@@ -4615,7 +4722,8 @@
     const order = sv.order || [];
     const using = order.find((o) => !o.paused_minutes);
     const name = (p) => (p === "tavily" ? "Tavily" : "Brave Search");
-    const label = (o) => (o.name === "tavily-keyless" ? t("settings.search.keyless") : o.name === "rustxng" ? t("settings.search.rustxng") : o.label);
+    const label = (o) => (o.name === "tavily-keyless" ? t("settings.search.keyless") : o.name === "searxng" ? t("settings.search.searxng")
+      : o.name === "rustxng" ? t("settings.search.rustxng") : o.label);
     const rows = order.map((o) => h("div", { class: "kv" }, h("span", {}, label(o)),
       h("span", { class: "tag " + (o.paused_minutes ? "bad" : o === using ? "good" : "") },
         o.paused_minutes ? t("settings.search.paused", { n: o.paused_minutes }) : t(o === using ? "settings.search.using" : "settings.search.next"))));
@@ -4633,33 +4741,45 @@
       try { const j = await api("/api/search", { action: "remove", provider: p }); S.search = j.search; render(); } catch (e) { fail(e); }
     } }, icon("trash"), t("settings.search.remove", { name: name(p) })));
     const hasKey = (sv.keys || {}).tavily || (sv.keys || {}).brave;
-    // RustXNG: a metasearch engine on this PC that asks only open indexes; installed and started from here.
+    // SearXNG: a metasearch engine on this PC (on Windows in its own WSL distribution), installed and started from
+    // here; the profile chooses its engines. A RustXNG an earlier version downloaded is only mentioned.
+    const sx = sv.searxng;
+    let sxBox = null;
+    if (sx && sx.state !== "off") {
+      const busy = sx.state === "installing" || sx.state === "starting";
+      const send = async (body) => {
+        try { const j = await api("/api/search", body); S.search = j.search; render(); watchSearxng(); } catch (e) { fail(e); }
+      };
+      const parts = [];
+      if (sx.state === "unsupported") parts.push(h("p", { class: "hint" }, t(sx.reason === "32bit" ? "settings.search.searxng.unsupported.32bit" : "settings.search.searxng.unsupported", { why: sx.reason || "" })));
+      else if (sx.where === "external") parts.push(h("p", { class: "hint" }, t("settings.search.searxng.external", { url: sx.url || "" })),
+        sx.state === "error" ? h("p", { class: "hint bad-text" }, t("settings.search.searxng.error", { why: sx.error || "" })) : null);
+      else {
+        if (sx.state !== "ready") parts.push(h("p", { class: "hint" }, t("settings.search.searxng.about")));
+        if (sx.state === "error") parts.push(h("p", { class: "hint bad-text" }, t("settings.search.searxng.error", { why: sx.error || "" })));
+        if (busy && sx.step) parts.push(h("p", { class: "hint" }, icon("clock"), " ", t("settings.search.searxng.step." + sx.step)));
+        if (sx.state === "ready") parts.push(h("p", { class: "hint" }, t("settings.search.searxng.version", { v: sx.installed_version || sx.version || "" })));
+        if (sx.installed && !busy) {
+          const cur = sx.profile || "full";
+          parts.push(h("div", { class: "searxng-profile" },
+            h("div", { class: "seg three" }, (sx.profiles || ["full", "standard", "clean"]).map((p) => h("button", {
+              type: "button", class: cur === p ? "on" : "", "aria-pressed": String(cur === p),
+              onclick: () => send({ action: "searxng_profile", profile: p }) }, t("settings.search.searxng.p." + p)))),
+            h("p", { class: "hint" }, t("settings.search.searxng.d." + cur))));
+        }
+        const act = busy ? "busy" : sx.state === "ready" ? "restart" : sx.state === "error" ? "retry" : "install";
+        parts.push(h("button", { class: "btn ghost" + (act === "restart" ? " small" : ""), type: "button", disabled: busy,
+          onclick: () => send({ action: "searxng" }) }, icon(busy ? "clock" : act === "install" ? "search" : "refresh"), t("settings.search.searxng." + act)));
+      }
+      if (busy) watchSearxng();
+      sxBox = h("div", { class: "searxng-box" }, parts);
+    }
     const rx = sv.rustxng;
-    let rxBox = null;
-    let rxProfile = null;
-    if (rx && rx.installed && rx.state !== "off") {
-      const cur = rx.profile || "full";
-      rxProfile = h("div", { class: "rustxng-profile" },
-        h("div", { class: "seg three" }, (rx.profiles || ["full", "standard", "clean"]).map((p) => h("button", {
-          type: "button", class: cur === p ? "on" : "", "aria-pressed": String(cur === p), onclick: async () => {
-            try { const j = await api("/api/search", { action: "rustxng_profile", profile: p }); S.search = j.search; render(); watchRustxng(); } catch (e) { fail(e); }
-          } }, t("settings.search.rustxng.p." + p)))),
-        h("p", { class: "hint" }, t("settings.search.rustxng.d." + cur)));
-    }
-    if (rx && rx.supported && rx.state !== "ready" && rx.state !== "off") {
-      const busy = rx.state === "installing" || rx.state === "starting";
-      rxBox = h("div", { class: "rustxng-box" },
-        h("p", { class: "hint" }, t("settings.search.rustxng.about")),
-        rx.state === "error" ? h("p", { class: "hint bad-text" }, t("settings.search.rustxng.error", { why: rx.error || "" })) : null,
-        h("button", { class: "btn ghost", type: "button", disabled: busy, onclick: async () => {
-          try { const j = await api("/api/search", { action: "rustxng" }); S.search = j.search; render(); watchRustxng(); } catch (e) { fail(e); }
-        } }, icon(busy ? "clock" : "search"), t(busy ? "settings.search.rustxng.busy" : rx.installed ? "settings.search.rustxng.start" : "settings.search.rustxng.install")));
-      if (busy) watchRustxng();
-    }
+    const rxNote = rx && rx.installed && rx.state !== "off" ? h("p", { class: "hint" }, t("settings.search.rustxng.legacy")) : null;
     return h("div", { class: "card form search-card", id: "set-search" }, h("h3", { class: "card-h" }, icon("search"), t("settings.search")),
       h("div", { class: "search-order" }, rows),
-      rxBox,
-      rxProfile,
+      sxBox,
+      rxNote,
       h("p", { class: "hint" }, h("span", {}, t(hasKey ? "settings.search.haskey" : "settings.search.nokey"), " ",
         h("a", { href: "https://app.tavily.com", target: "_blank", rel: "noopener" }, "app.tavily.com"))),
       h("div", { class: "search-key" }, sel, key), save,

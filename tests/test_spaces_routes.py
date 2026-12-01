@@ -99,8 +99,16 @@ class SpaceRoutesTest(RouteBase):
         csp = headers["Content-Security-Policy"]
         self.assertTrue(csp.startswith("sandbox allow-scripts"))
         self.assertNotIn("allow-same-origin", csp)
-        self.assertIn("connect-src 'none'", csp)
+        self.assertIn("connect-src https:", csp)            # network on by default (the owner, 2026-12-01)
+        self.assertNotIn("connect-src 'none'", csp)
         self.assertEqual(headers["Cache-Control"], "no-store")
+        self.app.cfg["spaces"] = {"web": False}                # config can still turn it off
+        try:
+            csp = self.req("GET", path, extra={"Sec-Fetch-Dest": "iframe"})[2]["Content-Security-Policy"]
+            self.assertIn("connect-src 'none'", csp)
+            self.assertNotIn("allow-same-origin", csp)
+        finally:
+            self.app.cfg["spaces"] = {"web": True}
         self.assertIn(b"window.__snaplabSpace=", raw)
         self.assertIn(b'"lang":"ja"', raw.replace(b" ", b""))
 

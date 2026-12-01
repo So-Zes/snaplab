@@ -452,8 +452,9 @@ SANDBOX = "allow-scripts allow-forms allow-modals allow-popups allow-popups-to-e
 
 
 def frame_csp(web: bool = False) -> str:
-    """The policy of a space's document: its own opaque origin (sandbox), no network unless config spaces.web.
-    Even with spaces.web the document stays in its own origin, so SnapLab's cookies and API are out of reach."""
+    """The policy of a space's document: its own opaque origin (sandbox); with web (config spaces.web, on by default
+    since 2026-12-01) it may load and connect to https addresses, without it no network at all. Either way the
+    document stays in its own origin, so SnapLab's cookies and API are out of reach."""
     net = " https:" if web else ""
     connect = "https:" if web else "'none'"
     return (f"sandbox {SANDBOX}; default-src 'none'; script-src 'unsafe-inline'{net}; style-src 'unsafe-inline'{net}; "

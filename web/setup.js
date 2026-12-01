@@ -36,6 +36,8 @@
     for(let i=1;i<options.length;i++) options[i].textContent=options[i].value+(options[i].disabled?' · '+t('providers.unsupported'):'');
     window.snapRememberLang(lang);
   }
+  // The language chosen here is the one the first-run steps use, so they do not ask for it again (review 2026-12-01).
+  function finished() { try { localStorage.setItem("snaplab-lang-picked", lang); } catch (_) { /* private mode: asked again */ } }
   $("setup-language").value = lang;
   $("setup-language").onchange = () => { lang = $("setup-language").value; translate(); };
   translate();
@@ -77,7 +79,7 @@
         btn.onclick = async () => {
           for (const x of list.querySelectorAll("button")) x.disabled = true;
           $("apps-status").textContent = t("setup.apps.testing", {program: a.program});
-          try { await post({action: "use", app: a.id}); location.replace("/"); }
+          try { await post({action: "use", app: a.id}); finished(); location.replace("/"); }
           catch (e) { $("apps-status").textContent = t("setup.apps.failed", {program: a.program, why: e.message}); for (const x of list.querySelectorAll("button")) x.disabled = false; }
         };
       } else if (a.can_open) {
@@ -171,6 +173,7 @@
       payload.key = "";
       const result = await response.json();
       if (!response.ok) { const error=new Error('Provider setup failed');error.code=result.error_code;throw error; }
+      if (!adding) finished();
       location.replace(adding ? "/#/settings" : "/");
     } catch (error) {
       payload.key = "";

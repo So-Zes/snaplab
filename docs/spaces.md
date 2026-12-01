@@ -100,11 +100,11 @@ every time it is shown.
  ┌──────────────────────────────────────────────┐          ┌─────────────────────────────────────────┐
  │ web/spaces.js                                │ message  │ window.space (spaces_assets/sdk.js)     │
  │  bridge: one space, its data, its bot ───────┼─────────►│ the app's own HTML, CSS, JS (inline)    │
- │  POST /api/spaces/<id>/data|card|ask   ◄─────┼──────────┤ no network, no cookies, no storage,    │
- │                                              │          │ cannot reach SnapLab's page             │
+ │  POST /api/spaces/<id>/data|card|ask   ◄─────┼──────────┤ https services only, no cookies, no     │
+ │                                              │          │ storage, cannot reach SnapLab's page    │
  └──────────────────────────────────────────────┘          └─────────────────────────────────────────┘
         <iframe sandbox="allow-scripts allow-forms allow-modals allow-popups ...">  (never allow-same-origin)
-        GET /spaces/<id>/frame  ->  Content-Security-Policy: sandbox ...; default-src 'none'; connect-src 'none'; ...
+        GET /spaces/<id>/frame  ->  Content-Security-Policy: sandbox ...; default-src 'none'; connect-src https:; ...
 ```
 
 - The server sends the app as **one document** (`GET /spaces/<id>/frame`, paired device only) with a
@@ -112,19 +112,21 @@ every time it is shown.
   even if it is opened on its own, and the iframe carries the same sandbox. Its origin is `null`, so it cannot read
   SnapLab's cookie or storage, cannot reach SnapLab's page, and SnapLab's API refuses its requests (they are
   cross-origin, carry no `X-SnapLab` header and no cookie).
-- `default-src 'none'`, `connect-src 'none'`, `form-action 'none'`, `frame-src 'none'`, `base-uri 'none'`: no network
-  at all, so the app cannot send its data anywhere. Scripts and styles must be inline (SnapLab inlines the space's
-  own files). `frame-ancestors 'self'`: only SnapLab may show it. The server also refuses it when the browser says it
-  is not being loaded into a frame (`Sec-Fetch-Dest`).
+- `default-src 'none'`, `form-action 'none'`, `frame-src 'none'`, `base-uri 'none'`; scripts, styles, images, fonts and
+  connections may come from the space itself (inline) and from https addresses (`script-src 'unsafe-inline' https:`,
+  `connect-src https:`, ...): an app can call a public API, load a chart library from a CDN or show a map. Plain
+  http, other frames and form posts stay closed. `frame-ancestors 'self'`: only SnapLab may show it. The server also
+  refuses it when the browser says it is not being loaded into a frame (`Sec-Fetch-Dest`).
 - The only way out is `postMessage` to SnapLab's page. The bridge there (web/spaces.js) accepts messages only from that
   frame's window, only for that space, and only these requests: read or change this space's data, set its card, ask
   its bot, show a short notice, open the bot's chat. It never hands over anything else.
 - `space.ask` posts a normal, visible message in the bot's chat, marked `[Space "Name" (sp-...)]`; the bot knows where
   it came from.
 - Everything a space stores passes the exit guard like every other file (API key values are removed).
-- `config.json` `"spaces": {"web": true}` lets apps load https images, fonts and scripts and connect to https servers
-  (for example a public exchange-rate API). The app keeps its opaque origin, so SnapLab's cookie and API stay out of
-  reach; only the "no network" part changes. Off by default.
+- Network: on by default since 2026-12-01 (the owner: "remove every needless restriction"; until then apps had no
+  network unless config said so). `config.json` `"spaces": {"web": false}` turns it off again: then `connect-src
+  'none'` and no outside scripts, fonts or images. Either way the app keeps its opaque origin, so SnapLab's cookie and
+  API stay out of reach.
 
 ## Files
 

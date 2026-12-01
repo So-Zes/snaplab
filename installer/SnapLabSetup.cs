@@ -817,6 +817,19 @@ namespace SnapLabSetup
             }
             else Log.Write("workspace left in place (" + (how ?? "not made by this installation") + ")");
             try { File.Delete(mark); } catch (Exception) { }
+            // SearXNG (web search, snaplab/searxng.py) is shared by the installations of this account: its WSL
+            // distribution and folder go with the default installation only, and only when SnapLab made them.
+            string sxHome = Environment.GetEnvironmentVariable("SNAPLAB_SEARXNG_HOME");
+            if (string.IsNullOrEmpty(sxHome)) sxHome = Path.Combine(o.Home, "searxng");
+            string sxDistro = Environment.GetEnvironmentVariable("SNAPLAB_SEARXNG_DISTRO");
+            if (string.IsNullOrEmpty(sxDistro)) sxDistro = "SnapLab-Search";
+            if (o.Name == "SnapLab" && Directory.Exists(Path.Combine(sxHome, "wsl")))
+            {
+                say(sxDistro);
+                Shell.Run("wsl.exe", "--terminate " + sxDistro, null, 120000, null, Encoding.Unicode);
+                Shell.Run("wsl.exe", "--unregister " + sxDistro, null, 600000, null, Encoding.Unicode);
+                TryDelete(sxHome);
+            }
             using (var k = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run")) k.DeleteValue(o.Name, false);
             using (var k = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\RunOnce")) k.DeleteValue(o.Name + "Setup", false);
             try { File.Delete(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), o.Name + ".lnk")); } catch (Exception) { }

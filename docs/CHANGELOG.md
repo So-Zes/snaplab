@@ -63,6 +63,38 @@ version until the next sign-in. The owner wants updates to reach people without 
   run again over a 1.2.2 installation stopped it and started 1.3.0, which then updated itself with its `.venv` Python.
   Settings > Updates and the Home card were looked at in Chrome at phone width, in English and Japanese.
 
+### Fewer restrictions: spaces may use the network, outbound sends the user asked for go (2026-12-01)
+
+Why: the owner, after the review: "Remove every needless restriction."
+
+- **Spaces may use https services by default** (`config` `"spaces": {"web": true}` is now the default; `false` turns it
+  off). A bot-built app can call a public API, load a library from a CDN or show a map. It still runs in its own
+  opaque origin (the CSP sandbox without `allow-same-origin`), so it cannot read SnapLab's cookie or storage, reach
+  SnapLab's page or call its API. The bots' guide (`read_space guide=true`) says so. Docs: spaces.md, security.md.
+- **Outbound: typing a password and what the user gave go through** (`outbound.py`, the owner's rule: "Typing a
+  password, and anything the user explicitly told the bot to send, just goes through"). Text typed into a password,
+  one-time-code or other login field on any site passes without the evaluator (a form send with such a `field`; in a
+  SnapCode browser command, the values of `type:` parts whose selector names a password, code, user, login or mail
+  field, `typed_into_login`). A value that appears in the user's own words passes too: their messages in the chat
+  the bot works in and in the chat a SnapCode session came from, and the instructions the user gave the session
+  (`user_texts`; sessions keep the user's own instructions in `user_prompts`, a bot's follow-up is not one). The
+  evaluator is left with secrets a bot would send on its own initiative where the user did not ask. Kept: SnapLab's
+  own API keys never leave, and a saved login's secret goes only to its own site (saved logins are typed by
+  `fill_login`). Tests: `tests/test_outbound_policy.py`. Docs: security.md, MAP.
+- **Telegram in three plain steps** (Settings > Telegram, `telegramView` in app.js; the owner: "extremely simple for
+  any user"). Until someone is linked the page shows three numbered steps and moves on by itself: (1) a big "Open
+  BotFather in Telegram" button (a phone opens the app) and the three lines to send, each with Copy: `/newbot`, a
+  suggested name and a username such as `taro42_snaplab_bot`; (2) paste the token, or BotFather's whole message
+  (the token is found in it, also when a text field dropped the line breaks: `Telegram.find_tokens`), with a Paste
+  button where the browser allows it; a paste is checked with Telegram at once, and a refusal is said in the user's
+  language under the field until the field is edited (review item: it was an English toast that vanished); (3)
+  connect your own Telegram: the link code is made by itself; a phone gets one "Open my bot in Telegram" button (tap
+  Start), a PC the QR code and a link; the page notices the Start and says "Connected as <name>". People, chats and
+  options show once someone is linked. @BotFather in the text is a link. The first-run tour's last card offers "Use
+  Telegram". Only linked accounts reach SnapLab, as before. docs/telegram.md: the new steps, and Telegram's managed
+  bots as a possible future option (they need a central manager bot; not built). Tests: `node tests/telegram_ui.mjs`,
+  `tests/test_telegram_channel.py`.
+
 ### Review fixes (2026-12-01)
 
 Why: a hands-on review of the 1.3 candidate (a fresh installation, Codex CLI as the model, PC and phone sizes, light
@@ -125,6 +157,94 @@ and layout faults where the seven workstreams meet.
   - Browser panel: the View sheet's three layout buttons keep one height when a label wraps. On an upright phone the
     back, forward, reload and tabs buttons are compact, the address shows without "https://" and "www.", and while it
     is being edited it takes the whole bar and the whole address.
+- Dashboard: one "Team" fold holds the bots and then Team work, Skills and People, each with a line saying what it is
+  for (teamwork.js gives `teamLinks` instead of a second fold, "Team work, skills and people", that started with the
+  same icon).
+- First run: after the setup page (where the language is chosen) the onboarding starts at its first step instead of
+  asking for the language again (`snaplab-lang-picked` in the browser's storage, set when setup finishes). A language
+  chip beside the step dots, and Back, still change it.
+- Not changed: the review saw SnapCode try Pi first and fail when only the Codex CLI sign-in was set up. That came
+  from a sign-in patch used for the review only; SnapCode needs a model with an API key, and the "no API model" band
+  says so correctly.
+- Checked in Chrome (Playwright, `channel="chrome"`) against a seeded installation started with `tools/launch.py`: PC
+  1440x900 and a phone 390x844 with touch, light and dark, Japanese and English: Team work, the Now card, chats with a
+  table and a handoff, Home, the Dashboard's Team fold and a failed trigger, the trigger form, a space's menu and
+  versions, a SnapCode session, Settings (pills, connectors, mail choices), Telegram (steps, a refused token), the
+  browser panel's bar and View sheet, and a fresh first run (setup language, the tour's Telegram button, empty Spaces).
+
+### SearXNG replaces RustXNG (2026-12-01)
+
+Why: RustXNG, the last web search source since 1.1.0, can no longer be installed. Its GitHub organisation
+(github.com/RustXNG, before that sahenjp/RustXNG), its releases and its release manifest answer 404, and a mirror
+notes "upstream repo removed"; every new installation failed to download it, so bots on a shared connection (mobile
+and 5G home routers, where DuckDuckGo and Tavily keyless refuse) had no search at all. The owner chose SearXNG
+(github.com/searxng/searxng, AGPL-3.0, actively maintained; RustXNG was a rewrite of it) for now; a longer-term plan
+for RustXNG is on hold.
+
+- `snaplab/searxng.py` (new): installs, starts and reports SearXNG. On the first start (and in Settings > Web search)
+  it is installed in the background, then started on every start; one that already answers with this version and
+  profile is used as it is.
+  - Linux (x86-64, ARM64, a Raspberry Pi with a 64-bit system) and macOS: a Python environment per commit in
+    `~/.snaplab/searxng/<commit>/`, run as the user. 32-bit systems are not supported (its packages need 64-bit).
+  - Windows: SearXNG supports only Linux-like systems (`searx/valkeydb.py` imports `pwd`), so it runs in a WSL
+    distribution of its own, `SnapLab-Search` (Ubuntu 24.04 base image, SHA-256 pinned; no Windows drives, no Windows
+    programs, `wsl.conf` as for the SnapCode workspace), as the locked account `searxng`. Python is a standalone
+    CPython 3.13 (python-build-standalone, SHA-256 pinned), not Ubuntu's packages: on the 5G test connection
+    archive.ubuntu.com did not answer while GitHub and PyPI did. WSL forwards its 127.0.0.1 port to the PC's
+    127.0.0.1 (as for the workspace's SSH). The SnapCode workspace (`SnapLab-Worker`) is not used: it is stopped after
+    each job and reaches the internet only through SnapLab's relay.
+  - The source is one pinned commit (`snaplab/searxng_pin.json`), downloaded as GitHub's tarball and checked against
+    the commit hash: the pin holds the commit object, whose SHA-1 must be the commit id, and the git tree hash
+    recomputed from the downloaded files must be the tree it names (`tree_of_tar`). Only `searx/`, the requirement
+    files and the licence are kept, with `searx/version_frozen.py` (SearXNG asks git for its version otherwise).
+    Python packages come from PyPI at the versions its `requirements.txt` pins, plus Granian (the server of SearXNG's
+    own container; its built-in server if Granian does not install).
+  - Settings written by SnapLab (`settings.yml` as JSON, merged with SearXNG's defaults): JSON output on, bound to
+    127.0.0.1 (port 29484, `search.searxng.port`), a random 64-hex `secret_key` kept in `~/.snaplab/searxng/`,
+    limiter and public-instance mode off (SnapLab is its only client; `limiter.toml` lets 127.0.0.1 pass if someone
+    turns it on), image proxy off, `contact_url` set to the SnapLab project page because Wikipedia, Wikidata and
+    OpenStreetMap need contact details in the User-Agent (SearXNG does not load them without it;
+    `search.searxng.contact_url` sets your own).
+  - Profiles (Settings > Web search, as before): full (default) adds Google, Bing, Yahoo and Qwant to SearXNG's
+    defaults (SearXNG ships with them off; their terms may forbid automated access); standard keeps SearXNG's
+    defaults (DuckDuckGo, Wikipedia, Wikidata and specialist sources); clean keeps only sources with a public API
+    (Wikipedia, Wikidata, GitHub, Stack Overflow, arXiv, OpenAlex, Crossref, Hacker News). Wikipedia results are
+    listed (SearXNG shows them only as an info box by default). A profile change restarts it in a few seconds.
+  - Updates: `python tools/searxng_pin.py [commit]` (new) pins another commit after the same check; SnapLab installs
+    it next to the running one at its next start, switches and removes the old one. `tools/setup_searxng.py` (new)
+    does the install in the foreground (`--search` tries one search, `--stop`, `--remove`).
+  - `search.searxng`: `{"enabled": false}` turns it off; `{"url": ...}` uses a SearXNG you run yourself (Docker or
+    another computer, with format=json allowed) and installs nothing.
+- `websearch.py`: `searxng` is the last source of `auto` while it runs; a RustXNG that an earlier SnapLab downloaded
+  is used only while SearXNG is not ready. `search_searxng` reads the JSON API (titles and snippets unescaped,
+  duplicates dropped, Japanese kana ask for Japanese pages); no results while engines failed is an error naming them
+  (a CAPTCHA or refusal counts as a human check); a SearXNG that stopped answering is started again for the next
+  search. The bot is told when the standard or clean profile limited the sources.
+- `rustxng.py`: no download or install any more; a copy in `~/.snaplab/rustxng/` keeps starting and its profile
+  follows Settings. The Settings action `rustxng` only starts it again.
+- Settings > Web search: the SearXNG box (what it is, install, the current step while installing, the error and
+  "Try again", the running version, the profile, "Restart SearXNG"; a 32-bit system or a SearXNG of your own say so)
+  and one line about an earlier RustXNG. Texts in English, Japanese and Russian.
+- Windows installer: removing the default installation also unregisters `SnapLab-Search` and deletes
+  `~/.snaplab/searxng` (they are shared by the installations of one account).
+- Docs: MAP, linux, mac, raspberry-pi, installer, security, README.
+
+Tested (2026-12-01/02, Windows 11 x86-64 on a 5G home connection), in a throwaway WSL distribution
+(`SnapLab-SearxTest`, test ports 18601-18603) and never in a real installation's:
+- Through SnapLab's own App from nothing (no distribution, no state): the first start installed it in the background
+  in 53 s (Ubuntu base image, standalone Python, the tarball's tree check, the packages, Granian run as `searxng` and
+  reached from Windows), Settings switched the profile (ready again in 3 s), "Restart SearXNG" restarted it, a search
+  after `wsl --terminate` failed once, started it again and the next search answered, and a second App start reused the
+  running one in 0.2 s.
+- Real searches through it: with the full profile Bing, Yahoo and Google's custom search engine answered (also in
+  Japanese); DuckDuckGo asked for a CAPTCHA and Google and Qwant refused, which SearXNG reported per engine. Each
+  profile started and answered.
+- The Linux path (`_Host`) inside the same distribution, as a Linux computer runs it: install, Granian, a search,
+  `--stop`.
+- Unit tests: `tests/test_searxng.py` (a fake SearXNG JSON server, the tree check against `git archive`, the chain,
+  the lifecycle, the Windows commands, the Settings actions), the updated `tests/test_rustxng.py`, and
+  `node tests/search_ui.mjs`. The installer compiles.
+- Not tested: macOS, a real Raspberry Pi, Windows on ARM64, WSL's mirrored networking mode, the installer's removal.
 
 ### Putting the 1.3 workstreams together (2026-12-01)
 

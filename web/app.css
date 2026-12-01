@@ -331,6 +331,9 @@ html:lang(ja) .section { text-transform: none; letter-spacing: .04em; }
 .lang-card .ic { color: var(--brand); }
 
 .ob-top { display: flex; align-items: center; gap: 10px; height: 44px; }
+.ob-lang { display: inline-flex; align-items: center; gap: 5px; height: 32px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--line);
+  background: var(--surface); color: var(--ink-2); font-size: 13px; font-weight: 650; cursor: pointer; flex: none; }
+.ob-lang .ic { width: 15px; height: 15px; }
 .ob-dots { flex: 1; display: flex; gap: 6px; justify-content: center; }
 .ob-dot { width: 26px; height: 5px; border-radius: 999px; background: var(--line-2); transition: background .3s, width .3s var(--ease); }
 .ob-dot.on { background: var(--brand); }
@@ -1718,8 +1721,8 @@ button.ubar:focus-visible { outline: 2px solid var(--chart); outline-offset: 1px
 .search-key { display: flex; gap: 8px; flex-wrap: wrap; }
 .search-key select { flex: 0 0 auto; width: auto; }
 .search-key input { flex: 1 1 180px; min-width: 0; }
-.rustxng-box, .rustxng-profile { display: grid; gap: 8px; }
-.rustxng-box .bad-text { color: var(--bad, #c0392b); }
+.searxng-box, .searxng-profile { display: grid; gap: 8px; }
+.searxng-box .bad-text { color: var(--bad, #c0392b); }
 .card .hint.bad-text { color: var(--bad); }
 
 /* Settings: a row of jumps to the sections (the page is long), and room under the top bar when jumping. */
@@ -1835,6 +1838,33 @@ button.ubar:focus-visible { outline: 2px solid var(--chart); outline-offset: 1px
 .telegram-pair { display: grid; gap: 8px; }
 .telegram-person { gap: 10px; }
 .telegram-replace { display: grid; gap: 8px; margin-top: 8px; }
+/* Settings > Telegram: three steps until the user's own Telegram is linked (2026-12-01) */
+.tg-steps { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 10px; }
+.tg-step { border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; background: var(--surface); }
+.tg-step.now { border-color: color-mix(in srgb, var(--brand) 45%, var(--line)); box-shadow: var(--shadow-1, none); }
+.tg-step.todo { opacity: .62; }
+.tg-step-head { display: flex; align-items: center; gap: 10px; }
+.tg-step-n { flex: none; display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; font-size: 14px;
+  font-weight: 750; background: var(--surface-2); color: var(--ink-2); }
+.tg-step.now .tg-step-n { background: var(--brand); color: #fff; }
+.tg-step.done .tg-step-n { background: var(--good-soft); color: var(--good); }
+.tg-step-n .ic { width: 15px; height: 15px; }
+.tg-step-body { display: grid; gap: 10px; margin-top: 10px; min-width: 0; }
+.tg-step-body > p { margin: 0; line-height: 1.55; }
+.tg-copy { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; align-items: center; padding: 8px 10px;
+  border-radius: 12px; background: var(--surface-2); }
+.tg-copy-label { grid-column: 1 / -1; font-size: 13px; color: var(--ink-2); }
+.tg-copy code { font-size: 15px; overflow-wrap: anywhere; }
+.tg-copy code.plain { font-family: var(--font); font-weight: 650; }
+.text-link { color: var(--brand); text-decoration: underline; text-underline-offset: 2px; }
+.tg-waiting { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--ink-2); font-size: 14px; }
+.tg-more summary { cursor: pointer; color: var(--ink-2); font-size: 14px; }
+.tg-more[open] { display: grid; gap: 8px; }
+.btn.big { min-height: 52px; font-size: 16px; }
+.field-error { margin: -2px 0 0; color: var(--bad); font-size: 14px; line-height: 1.5; }
+.field-error[hidden] { display: none; }
+.input.bad { border-color: var(--bad); }
+.telegram-done p { margin: 0 0 8px; }
 /* ---------------------------------------------------------------- Spaces (web/spaces.js): small apps bots build,
    opened full screen in a sandboxed frame, pinned to Home or the dashboard, and put on the phone's home screen */
 @media (max-width: 999px) { .tab { font-size: 13px; } .tab-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; } }
@@ -2107,6 +2137,9 @@ h2.goal-title { font-size: 22px; line-height: 1.25; }
 .teamwork-links { display: flex; flex-direction: column; gap: 4px; }
 .teamwork-link { color: var(--ink); border-radius: 12px; }
 .teamwork-link > span:not(.ic) { flex: 1; font-weight: 650; text-align: left; }
+.teamwork-link-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.teamwork-link-text .muted { font-weight: 400; font-size: 14px; }
+.team-fold { display: flex; flex-direction: column; gap: 10px; }
 .teamwork-link > .ic { flex: none; }
 .teamwork-link + .teamwork-link::before { left: 14px; }
 /* Connectors (Settings > Connectors and the Connect card in chats; app.js connectorsCard, connectorsMsgCard). */

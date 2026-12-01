@@ -1,23 +1,14 @@
-"""RustXNG: a self-hosted metasearch engine (a Rust rewrite of SearXNG, github.com/RustXNG/RustXNG, AGPL-3.0).
+"""RustXNG that an earlier SnapLab downloaded: kept working, no longer installed (2026-12-01).
 
-SnapLab uses it as the last web search source. Its profile is chosen in Settings > Web search (search.rustxng.profile
-in config.json sets the default, "full"):
-- full: standard plus HTML providers whose terms may forbid automated access (Naver, Yahoo, Yahoo Japan, Keenable,
-  Fynd and others). RustXNG prints a notice to read each provider's terms. It finds current and Japanese pages.
-- standard: only providers that allow automated use (Mwmbl, Wikipedia, Wikidata, wiby; GitHub, Stack Overflow, arXiv
-  and others for their topics). Few current or Japanese pages.
-- clean: documented public APIs and its own crawl only.
-It needs no key and has no limit of its own.
-
-When SnapLab starts and RustXNG is not there yet, SnapLab installs it (Settings > Web search can also do it): the
-official release for this platform is downloaded from GitHub and checked against the SHA-256 written below before it
-is kept in ~/.snaplab/rustxng/<version>/. SnapLab then starts it on 127.0.0.1 (port 29483) on every start, or uses one
-that already answers there. search.rustxng.enabled = false turns it off. Why: without a key of the user's own, the
-free search sources refuse automated searches on many connections, and bots then had no search at all.
+RustXNG (a Rust rewrite of SearXNG, AGPL-3.0) was SnapLab's last web search source from 1.1.0 (2026-11-21). Its source
+disappeared in November 2026: the GitHub organisation github.com/RustXNG (before that sahenjp/RustXNG), its releases
+and the release manifest answer 404, and a mirror notes "upstream repo removed". A new installation could not get it,
+so SearXNG (searxng.py) replaced it. A copy already in ~/.snaplab/rustxng/<version>/ is still started on 127.0.0.1
+(port 29483) and used only while SearXNG is not ready; nothing is downloaded any more. Its profile (full, standard,
+clean) follows the one chosen in Settings > Web search. search.rustxng.enabled = false turns it off.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import platform
@@ -30,9 +21,9 @@ import urllib.request
 from pathlib import Path
 
 VERSION = "v0.32.0"
-REPO = "RustXNG/RustXNG"
 PORT = 29483
-# From the release's release-manifest.json (checked 2026-11-21). A download that does not match is deleted.
+# The release files an earlier SnapLab downloaded (from the release's release-manifest.json, checked 2026-11-21);
+# kept only to find that copy on this computer.
 ASSETS = {
     ("win32", "amd64"): ("rustxng-v0.32.0-x86_64-pc-windows-msvc.exe",
                          "58ee07c420f5d3787024210c1e2fedc8685b6593ae9d8cfadf56db632950eca1"),
@@ -113,7 +104,7 @@ def healthy(url: str, timeout: float = 2.0) -> bool:
 
 
 class RustXNG:
-    """Install, start and report RustXNG for one SnapLab."""
+    """Start and report a RustXNG that is already on this computer, for one SnapLab."""
 
     def __init__(self, cfg: dict):
         self.cfg = cfg if isinstance(cfg, dict) else {}
@@ -181,60 +172,9 @@ class RustXNG:
             self.start_in_background()
 
     def ensure_in_background(self) -> None:
-        """At SnapLab's start: install RustXNG when it is not there yet, then start it."""
-        if not self.enabled or asset() is None:
-            return
-        if installed():
+        """At SnapLab's start: start a RustXNG that an earlier SnapLab downloaded. Nothing is downloaded."""
+        if self.enabled and asset() is not None and installed():
             self.start_in_background()
-        else:
-            self.install_in_background()
 
     def start_in_background(self) -> None:
         threading.Thread(target=self.start, daemon=True, name="rustxng-start").start()
-
-    # ------------------------------------------------------------------ install
-    def install(self) -> bool:
-        """Download the pinned release for this platform, check its SHA-256, keep it, then start it."""
-        a = asset()
-        if not a:
-            self.state, self.error = "error", f"no RustXNG release for {sys.platform} {_machine()}"
-            return False
-        if not self.lock.acquire(blocking=False):
-            return False
-        try:
-            self.enabled = True
-            self.state, self.error = "installing", ""
-            name, digest = a
-            target = exe_path()
-            target.parent.mkdir(parents=True, exist_ok=True)
-            if not target.is_file():
-                url = f"https://github.com/{REPO}/releases/download/{VERSION}/{name}"
-                part = target.with_suffix(target.suffix + ".part")
-                h = hashlib.sha256()
-                try:
-                    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "SnapLab"}), timeout=60) as r, \
-                            open(part, "wb") as f:
-                        while chunk := r.read(1 << 20):
-                            h.update(chunk)
-                            f.write(chunk)
-                except (OSError, urllib.error.URLError) as e:
-                    part.unlink(missing_ok=True)
-                    self.state, self.error = "error", f"download failed: {getattr(e, 'reason', e)}"
-                    return False
-                if h.hexdigest() != digest:
-                    part.unlink(missing_ok=True)
-                    self.state, self.error = "error", "the download did not match the expected SHA-256; it was deleted"
-                    return False
-                if os.name != "nt":
-                    part.chmod(0o755)
-                os.replace(part, target)
-                (target.parent / "SOURCE.json").write_text(json.dumps(
-                    {"repo": REPO, "version": VERSION, "asset": name, "sha256": digest, "license": "AGPL-3.0-or-later",
-                     "installed": time.strftime("%Y-%m-%dT%H:%M:%S")}, indent=1), encoding="utf-8")
-            return self.start()
-        finally:
-            self.lock.release()
-
-    def install_in_background(self) -> None:
-        self.state, self.error = "installing", ""
-        threading.Thread(target=self.install, daemon=True, name="rustxng-install").start()

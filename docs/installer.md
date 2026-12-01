@@ -30,6 +30,9 @@ once: `created` when it made the distribution, `existing` when the distribution 
 installation, or SnapLab run from a git checkout, uses it), `skipped` with `--skip-wsl`. Only `created` (and a
 `setup-result.json` in its folder) leads to `wsl --unregister`. An installation from 1.1.0 or earlier has no such
 file; then only the default installation ("SnapLab") removes the workspace.
+SearXNG's WSL distribution (`SnapLab-Search`, made by SnapLab at its first start for web search) and
+`~\.snaplab\searxng` are shared by the installations of one account; removing the default installation ("SnapLab")
+unregisters and deletes them (`SNAPLAB_SEARXNG_DISTRO` and `SNAPLAB_SEARXNG_HOME` name a test's own).
 Data and saved API keys are removed only when the user ticks the box.
 
 ## Running setup again

@@ -13,6 +13,9 @@ files into its own private copy, which the SnapLab logon task cannot see. A setu
 `%LOCALAPPDATA%\SnapLab\wsl` is copied over once, and the distribution's disk stays where WSL registered it.
 Run the same command to refresh a previously managed environment after updating SnapLab.
 
+Web search uses a second, separate distribution, `SnapLab-Search` (`snaplab/searxng.py`): SearXNG as an
+unprivileged account, started with SnapLab and kept running. It is not the workspace and shares nothing with it.
+
 WSL2 must already be installed. Windows Home supports WSL2. If Windows asks for administrator
 permission or a restart while installing WSL, finish that Windows operation yourself before rerunning
 SnapLab setup. SnapLab does not enable Windows features, change `.wslconfig`, change Windows

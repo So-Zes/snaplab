@@ -63,7 +63,9 @@ DEFAULTS: dict = {
     # removed (0 = keep every day); enabled false writes nothing.
     "qwen_log": {"enabled": True, "keep_days": 30},
     "proxy": {"port": 18432},
-    "search": {"provider": "auto", "cooldown_minutes": 30, "rustxng": {"enabled": True}},
+    # searxng: installed and started by SnapLab (searxng.py; "port", or "url" for one you run yourself).
+    # rustxng: only a copy an earlier SnapLab downloaded (its source left GitHub in November 2026).
+    "search": {"provider": "auto", "cooldown_minutes": 30, "searxng": {"enabled": True}, "rustxng": {"enabled": True}},
     # Experimental: a decision model watches quiet work and wakes a bot (decision_watch.py; on by default since
     # 1.1.6, idle until OPENROUTER_API_KEY is set; the switch is in Settings > Experiments).
     "decision_watch": {"enabled": True},
@@ -106,6 +108,9 @@ DEFAULTS: dict = {
     "max_bots": None,                # no limit; set a number to cap how many bots may exist
     "rooms": {"default_responder": "all"},  # all members can choose to speak or stay silent
     "bot_conversations": {"max_consecutive": 0, "max_hourly": 0},   # 0 = no limit
+    # Spaces' apps may load and connect to https addresses (the owner's decision of 2026-12-01; false turns it off).
+    # They keep their own opaque origin either way, so SnapLab's cookie and API stay out of reach.
+    "spaces": {"web": True},
     "codex": {"read_paths": [], "backend": "local",
               "remote": {"host": None, "user": "snaplab", "ssh_exe": "ssh", "ssh_port": 22,
                          "codex_bin": ".local/bin/codex"}},

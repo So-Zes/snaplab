@@ -252,19 +252,27 @@ def search_key(app, body):
     action = str(body.get("action") or "save")
     if action == "view":
         return {"search": app.searcher.view()}
-    if action == "rustxng":                      # download the pinned release, check it, start it (rustxng.py)
-        rx = getattr(app.searcher, "rustxng", None)
-        if rx is None:
-            raise ValueError("RustXNG is not available in this SnapLab.")
-        rx.install_in_background()
+    if action == "searxng":                      # install it (pinned commit, checked) when needed, else start it again
+        sx = getattr(app.searcher, "searxng", None)
+        if sx is None:
+            raise ValueError("SearXNG is not available in this SnapLab.")
+        sx.act()
         return {"search": app.searcher.view()}
-    if action == "rustxng_profile":              # full / standard / clean; RustXNG starts again with it
+    if action in ("searxng_profile", "rustxng_profile"):   # full / standard / clean; each starts again with it
+        profile = str(body.get("profile") or "")
+        sx, rx = getattr(app.searcher, "searxng", None), getattr(app.searcher, "rustxng", None)
+        if sx is None and rx is None:
+            raise ValueError("SearXNG is not available in this SnapLab.")
+        for engine in (sx, rx):
+            if engine is not None:
+                engine.set_profile(profile)
+        app.store.update_settings(searxng_profile=profile, rustxng_profile=profile)
+        return {"search": app.searcher.view()}
+    if action == "rustxng":                      # an earlier download only: start it again (RustXNG left GitHub)
         rx = getattr(app.searcher, "rustxng", None)
         if rx is None:
             raise ValueError("RustXNG is not available in this SnapLab.")
-        profile = str(body.get("profile") or "")
-        rx.set_profile(profile)
-        app.store.update_settings(rustxng_profile=profile)
+        rx.start_in_background()
         return {"search": app.searcher.view()}
     provider = str(body.get("provider") or "")
     if provider not in KEY_ENVS:

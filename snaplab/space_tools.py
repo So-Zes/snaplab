@@ -40,7 +40,8 @@ SPACE_TOOLS = [
     _fn("create_space", "Build a space: a small app the user opens full screen in SnapLab and keeps using (a savings "
         "tracker, a weekly family planner, a renovation board...). Start from a template (tracker, planner, board) for a "
         "polished result: its files are used unless you give your own, and you can change them later with update_space. "
-        "The app runs sandboxed (no network) and reads and writes its data through the `space` object; the user and you "
+        "The app runs sandboxed in its own origin (it may use https services) and reads and writes its data through the "
+        "`space` object; the user and you "
         "share that data. Read read_space guide=true before writing your own files.",
         {"name": S, "template": TEMPLATE, "files": FILES,
          "data": {"type": "object", "description": "the starting data (default: the template's)"}, "card": CARD,
@@ -67,9 +68,10 @@ GUIDE = """How a space's app works
 - Files: index.html (required), usually style.css and app.js. <link rel="stylesheet" href="style.css"> and
   <script src="app.js"></script> are put inline; other files (json, txt, md, csv, svg) are read with
   space.file(name) or used as <img src="x.svg">. Write plain classic scripts (no imports between files).
-- Sandbox: the app has its own origin with no network (no fetch, no external scripts, fonts or images; use data: URLs
-  or inline SVG), no localStorage and no cookies. Keep every state in space.data. Forms, <dialog>, alert/confirm and
-  links that open in a new tab work.
+- Sandbox: the app has its own origin. It may load https scripts, styles, fonts and images and call https services
+  with fetch (a public API, a map, a chart library from a CDN), unless the owner turned that off (config spaces.web
+  false; then use data: URLs or inline SVG). It cannot reach SnapLab itself, and has no localStorage and no cookies:
+  keep every state in space.data. Forms, <dialog>, alert/confirm and links that open in a new tab work.
 - window.space (ready before your code runs):
   space.data / space.rev: the data object, kept current.
   space.update([{op, path, value, where}]): op set | merge | append | remove | inc; path "goal", "entries",
