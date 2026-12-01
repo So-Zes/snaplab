@@ -165,25 +165,23 @@ def to_plain(text: str) -> str:
 def _cut_text(text: str, limit: int, measure=units) -> list[str]:
     """A long line cut at spaces (anywhere inside a word longer than a message) into parts whose measure (units of
     the text, or of its HTML) is at most `limit`."""
-    out, cur = [], ""
-    for word in re.split(r"(?<=\s)", text):
-        if cur and measure(cur + word) > limit:
-            out.append(cur)
-            cur = ""
-        while measure(cur + word) > limit:         # one very long word: the longest start that fits
-            lo, hi = 0, len(word)
-            while lo < hi:
-                mid = (lo + hi + 1) // 2
-                if measure(cur + word[:mid]) <= limit:
-                    lo = mid
-                else:
-                    hi = mid - 1
-            lo = max(lo, 1)
-            out.append(cur + word[:lo])
-            cur, word = "", word[lo:]
-        cur += word
-    if cur:
-        out.append(cur)
+    out, rest = [], text
+    while rest:
+        if measure(rest) <= limit:
+            out.append(rest)
+            break
+        lo, hi = 1, len(rest)                    # the longest start that fits (a few measures, not one per word)
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if measure(rest[:mid]) <= limit:
+                lo = mid
+            else:
+                hi = mid - 1
+        space = max(rest.rfind(" ", 0, lo), rest.rfind("\n", 0, lo))
+        if space > lo // 2 and measure(rest[:space + 1]) <= limit:
+            lo = space + 1                       # end at a space when one is near
+        out.append(rest[:lo])
+        rest = rest[lo:]
     return [x for x in out if x]
 
 

@@ -409,7 +409,10 @@ class Outbound:
         chats = [cid for cid, info in st["chats"].items() if info.get("room") == q.get("room")]
         if not chats:
             return
-        if self.app.chat.busy(q["room"]):              # after the reply of the turn that asked
+        with self.cv:                                    # the reply that asked is still to be sent
+            reply_waits = bool(q.get("message_id")) and any(
+                j[0] == "message" and (j[2] or {}).get("id") == q["message_id"] for j in list(self.jobs))
+        if self.app.chat.busy(q["room"]) or reply_waits:  # after the reply of the turn that asked
             waiting = self.deferred.setdefault(q["room"], [])
             if qid not in waiting:
                 waiting.append(qid)

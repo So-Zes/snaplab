@@ -1185,7 +1185,7 @@ window.SNAPLAB_I18N.ja = {
   "telegram.state.starting": "開始中",
   "telegram.state.ok": "つながっています",
   "telegram.state.offline": "再試行中",
-  "telegram.state.token": "トークンが通りません",
+  "telegram.state.token": "トークンが使えません",
   "telegram.state.conflict": "ほかで使用中",
   "telegram.state.error": "問題があります",
   "telegram.state.starting.note": "SnapLab がボットのメッセージを読み始めるところです。",
