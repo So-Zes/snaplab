@@ -28,6 +28,7 @@ from .store import now_iso
 STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/auto.js": ("auto.js", "text/javascript; charset=utf-8"),          # 1.3: triggers, goals, suggestions
     "/update.js": ("update.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
     "/i18n.js": ("i18n/core.js", "text/javascript; charset=utf-8"),      # served as core + every language file
@@ -320,7 +321,7 @@ class Handler(BaseHTTPRequestHandler):
         u = urlsplit(self.path)
         path = u.path
         asset_version = None
-        if m := re.fullmatch(r"/assets/([a-zA-Z0-9_-]+)/(app\.js|app\.css|i18n\.js|update\.js)", path):
+        if m := re.fullmatch(r"/assets/([a-zA-Z0-9_-]+)/(app\.js|auto\.js|app\.css|i18n\.js|update\.js)", path):
             asset_version, path = m.group(1), "/" + m.group(2)
         if path == "/healthz":
             health = {"ok": True, "app": "snaplab", "version": self.app.version}
@@ -526,6 +527,15 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self.send_json(200, {"ok": True, **out})
         else:
+            from . import auto_api                  # 1.3: triggers, goals, suggestions
+            try:
+                out = auto_api.get(app, path, parse_qs(u.query))
+            except LookupError as e:
+                self.send_json(404, {"ok": False, "error": str(e).strip("'\"")})
+                return
+            if out is not None:
+                self.send_json(200, {"ok": True, **out})
+                return
             self.send_json(404, {"ok": False, "error": "not found"})
 
     def pair_page(self, token: str):
@@ -660,6 +670,10 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if m := re.fullmatch(rf"/api/rooms/({ID})/files", path):
             self.upload(m.group(1))
+            return
+        if path.startswith("/hook/"):                  # 1.3: a webhook trigger, called by another program
+            from . import auto_api
+            auto_api.webhook(self, path)
             return
         raw = self.read_body(1_400_000 if path == "/api/avatars" else None)
         if raw is None:
@@ -973,6 +987,10 @@ class Handler(BaseHTTPRequestHandler):
             app.push.notify("needs_you", "SnapLab", app.t("push.test"),
                             url="/#/settings", tag="test", force=True, wait=True)
             return {"results": app.push.last_results}
+        from . import auto_api                          # 1.3: triggers, goals, suggestions
+        out = auto_api.post(app, path, b, via_phone=self.via_phone)
+        if out is not None:
+            return out
         raise LookupError("no such endpoint")
 
     def upload(self, room_id: str):
@@ -1063,6 +1081,8 @@ def serve_forever(app, host: str, port: int) -> None:
             app.searcher.rustxng.ensure_in_background()
         app.housekeeper.start()
         app.tasks.start()
+        app.triggers.start()                        # 1.3: fires what waited during a deploy hold, then checks on time
+        app.suggestions.start()
         app.decision_watch.start()                  # experimental; checks only while switched on
     from . import deploy
     deploy.begin(app, stopping, background)     # after an update, once the updater has checked the data
@@ -1073,6 +1093,8 @@ def serve_forever(app, host: str, port: int) -> None:
         srv.server_close()
         app._status_stop.set()
         app.housekeeper.stop.set()
+        app.triggers.stop_ev.set()
+        app.suggestions.stop_ev.set()
         if app.translator:
             app.translator.stop()
         app.close_mcp()

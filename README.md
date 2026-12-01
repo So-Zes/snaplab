@@ -82,7 +82,12 @@ tailnet, on a paired device, gets in.
 - **Computer use.** SnapCode can click, type and read the screen of its private desktop. See
   [docs/computer-use.md](docs/computer-use.md).
 - **Scheduled tasks and wake-ups.** "Every morning at 8, check …" becomes a task of that bot. A bot can also set a
-  wake-up to look in on its own work later.
+  wake-up to look in on its own work later. A task can report only when something meaningful changed.
+- **Triggers.** A bot is woken when something happens: a web page changes, a feed has a new item, another program
+  calls the trigger's webhook address, files change in a project, an MCP tool's result changes, or a GitHub
+  repository gets a new issue, pull request, push or release.
+- **Suggestions and goals.** Now and then a bot offers something useful it could do ("Want me to …?"); a dial in
+  Settings sets how often. Goals become plans with steps, check-ins and progress, kept up to date by their bot.
 - **External tools (MCP).** Add MCP servers in `config.json` (`mcp_servers`); their tools appear for bots and for
   SnapCode. See [docs/extending.md](docs/extending.md).
 - **Files and photos.** Send photos, PDFs and documents from the chat; bots read them, and SnapCode can work on them.

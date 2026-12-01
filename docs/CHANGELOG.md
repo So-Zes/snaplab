@@ -2,6 +2,57 @@
 
 Newest first. Each entry: the date, what changed, and why.
 
+## Unreleased
+
+### Things happen by themselves: triggers, change-only results, suggestions and goals (2026-12-01)
+
+Why: the owner compared SnapLab with assistants that keep working on their own (routines with schedules and event
+triggers, "comes back when something changes", proactive suggestions with a frequency dial, goals turned into plans
+with progress) and approved four items. Until now a bot was woken only by the clock (scheduled tasks and wake-ups).
+
+- **Event triggers** (`triggers.py`, `trigger_sources.py`). A trigger wakes a bot when something happens, with the
+  event in the wake-up note (wrapped as outside material; the turn counts as one that read outside material). The
+  note fits what the bot's context shows of one message; a longer event is kept whole in the record and the note
+  says how `recall` reads it. Six
+  sources: a web page's meaningful text changed (scripts, styles and markup do not count; optional CSS selector and
+  regular expression focus; ETag and Last-Modified), a new RSS/Atom item, a call to the trigger's secret webhook
+  address (`POST /hook/<token>`, on this PC or from the owner's tailnet devices, no pairing needed), files added,
+  changed or removed in a project, an MCP tool's result changed, and GitHub issues, pull requests, pushes and releases
+  (public REST API with ETags; an optional token in Settings, kept in the OS credential store as `GITHUB_TOKEN`).
+  Any interval above 0 minutes; only a site's own rate limit (Retry-After, GitHub's rate-limit headers) makes a check
+  wait. The layer is open: another part registers a `Source` and calls `app.triggers.emit(kind, event)`.
+- Triggers keep their state on disk and start with the other background work, after an updater's hold: nothing fires
+  while SnapLab is held, events that arrive meanwhile wait in `data/triggers/pending.json` and fire once afterwards
+  (together per trigger), and a change made while SnapLab was off fires once at the first check.
+- Bots have `create_trigger`, `list_triggers` and `update_trigger` (wake-ups go to the bot's own chat unless
+  `where="here"`). The bots never see a webhook's secret; the user copies the address from the trigger.
+- **Only when something changed** (`changes.py`). A scheduled task with `only_changes` (the `schedule_task` tool, or the
+  switch on the task) runs quietly: its note and reply stay hidden until the reply is compared with the result the
+  user last saw. A cheap check comes first (the text without dates, times, spacing and case); only when it differs,
+  one small model call asks whether the difference matters. No change: the reply stays hidden (`silent`), no push.
+  A change: it shows with what changed and the phone is notified. A web or MCP trigger with `only_changes` asks the
+  same question before it wakes its bot at all. Trigger reports notify the phone too (Settings: "Notify me about
+  changes", on by default).
+- **Proactive suggestions** (`suggestions.py`). When the model is idle (no reply or SnapCode call holds or waits for a
+  slot, and nobody wrote in the last 10 minutes) a bot may offer one useful thing ("Want me to ...?") from its recent
+  chat, notes, goals and schedule. A dial (off, fewer, normal, more; "fewer" by default) in Settings and on each bot's
+  screen sets how often a bot is looked at: at most once a day, every 8 hours or every 3 hours, longer after each
+  "Not now" in a row, and never while one of its offers is open. Offers are cards on Home and in the bot's chat: "Do
+  it" sends the offer's request as the user's message; "Not now" closes it, and the bot sees it among the declined
+  offers next time.
+- **Goals** (`goals.py`). A goal has an owner bot, an optional date and project, a plan of steps with dates, progress
+  and a status. A goal the user creates is posted to its bot, which drafts the plan and a check-in rhythm (a
+  scheduled task of the bot linked to the goal). Bots have `create_goal`, `update_goal` and `list_goals`, and see
+  their own active goals in a few lines of their context. `data/goals.json`.
+- Screens (`web/auto.js`, loaded after `app.js` through its new extension points): Home shows open suggestions and
+  the next step of each goal (tick it there); a Goals screen (`#/goals`, active, finished, all) and a goal page
+  (`#/goal/<id>`: plan with ticks and dates, check-in, linked tasks and triggers, progress notes, two columns on a PC);
+  triggers next to the scheduled tasks on the dashboard and on each bot's screen (create, edit, pause, check now,
+  delete, last fired, last error, the webhook address with Copy); "Only when something changed" on repeating tasks;
+  trigger and suggestion cards in the chat; Settings > Suggestions and changes (dial, notifications, GitHub token).
+- Routes: `/api/triggers`, `/api/goals`, `/api/suggestions`, `/api/auto/settings`, `/api/tasks/<id>/options` and
+  `POST /hook/<token>` (`auto_api.py`).
+
 ## 2026-12-01 Version 1.2.2: the warning band no longer hides the page
 
 Why: found while the 1.2.1 fixes were checked on a copy of the owner's own SnapLab. When something needs attention (for

@@ -338,6 +338,10 @@ class ContextBuilder:
         if getattr(self.app, "ledger", None):
             state += ("\n# Program-owned current state (observations; worker reports do not prove completion)\n"
                       + json.dumps(self.app.ledger.concise(bot, limit=8), ensure_ascii=False))
+        if getattr(self.app, "goals", None):          # 1.3: the bot's own goals, a few lines (goals.py)
+            goals_block = self.app.goals.context_block(bot)
+            if goals_block:
+                state += "\n" + goals_block
         latest = next((m for m in reversed(recent) if m.get("role") == "user" and (m.get("text") or "").strip()), None)
         found, found_ids = ("", [])
         if latest and recall_budget:

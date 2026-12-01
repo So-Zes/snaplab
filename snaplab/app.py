@@ -149,6 +149,15 @@ class App:
         self.tasks = Scheduler(self)
         from .decision_watch import DecisionWatch          # experimental; on by default, switched in Settings
         self.decision_watch = DecisionWatch(self)
+        # 1.3: things that happen by themselves (triggers, change-only results, suggestions, goals)
+        from .changes import ChangeGate
+        from .goals import Goals
+        from .suggestions import Suggestions
+        from .triggers import Triggers
+        self.changes = ChangeGate(self)
+        self.triggers = Triggers(self)
+        self.goals = Goals(self)
+        self.suggestions = Suggestions(self)
         from .ledger import StateLedger
         from .facts import MemoryFacts
         self.ledger = StateLedger(self)
@@ -580,6 +589,11 @@ class App:
         tasks = [t["id"] for t in self.tasks.all() if t.get("bot") == bot_id]
         for tid in tasks:
             self.tasks.change(tid, "delete")
+        self.triggers.remove_for_bot(bot_id)
+        lead = self.store.orchestrator()
+        for g in self.goals.for_bot(bot_id):          # its goals go to the lead, like its projects
+            if lead:
+                self.goals.update(g["id"], {"bot": lead["id"]}, by=by)
         self.release_projects(bot_id)
         with self.chat.answer_lock, self.store.lock:
             for p in self.store.projects():
@@ -631,6 +645,9 @@ class App:
         paused = [t["id"] for t in self.tasks.all() if t.get("bot") == bot_id and t.get("status") == "active"]
         for tid in paused:
             self.tasks.change(tid, "pause")
+        paused_triggers = [t["id"] for t in self.triggers.all() if t.get("bot") == bot_id and t.get("status") == "active"]
+        for tid in paused_triggers:
+            self.triggers.change(tid, "pause", by=by)
         owned = [p["id"] for p in self.store.projects() if p.get("bot") == bot_id]
         self.release_projects(bot_id)
         at = now_iso()
@@ -662,7 +679,8 @@ class App:
                     self.bus.publish("question.updated", {"question": self.chat.question_view(q)})
             index = next((i for i, b in enumerate(self.store.bots()) if b["id"] == bot_id), 0)
             self.store.archive_bot(bot_id, {"at": at, "by": by, "index": index, "stopped_sessions": stopped,
-                                            "paused_tasks": paused, "projects": owned, "shared": shared,
+                                            "paused_tasks": paused, "paused_triggers": paused_triggers,
+                                            "projects": owned, "shared": shared,
                                             "groups": groups, "rooms": hidden})
         self.act("bot", "act.bot_archived", ref=bot_id, who=self.who(by), name=bot["name"])
         self.store.event("bot.archive", actor=by, where=bot_id, data={"stopped_sessions": stopped, "paused_tasks": paused})
@@ -711,6 +729,10 @@ class App:
                 continue
             self.tasks.change(t["id"], "resume")
             resumed.append(t["id"])
+        for tid in rec.get("paused_triggers") or []:
+            t = self.triggers.get(tid)
+            if t and t.get("status") == "paused":
+                self.triggers.change(tid, "resume", by=by)
         self.act("bot", "act.bot_restored", ref=bot_id, who=self.who(by), name=bot["name"])
         self.store.event("bot.restore", actor=by, where=bot_id, data={"resumed_tasks": resumed})
         self._publish_team()
@@ -1112,8 +1134,12 @@ class App:
                 return "note.plugin", {"tool": label, "result": text[:600]}
             if a.get("type") == "schedule_task":
                 t = self.tasks.create(bot_id=a["bot"], title=a.get("title", ""), prompt=a.get("prompt", ""),
-                                      schedule=a.get("schedule") or {}, by=proposer)
+                                      schedule=a.get("schedule") or {}, by=proposer,
+                                      only_changes=bool(a.get("only_changes")))
                 return "note.task_added", {"title": t["title"]}
+            if a.get("type") == "create_trigger":
+                from .auto_tools import approved
+                return approved(self, a)
             if a.get("type") == "create_bot":
                 b = self.create_bot(name=a["name"], role=a.get("role", ""), color=a.get("color", ""),
                                     projects=a.get("projects") or [], by=proposer)
@@ -1244,4 +1270,14 @@ class App:
             "tool_labels": {n: p.label for n, p in self.plugin_tools.items() if p.label},
             "push": {"public_key": self.push.public_key_b64(), "devices": len(self.push.subscriptions())},
             "device": {"id": (device or {}).get("id"), "label": (device or {}).get("label")},
+            "auto": self.auto_view(),
         }
+
+    def auto_view(self) -> dict | None:
+        """1.3: triggers, goals and suggestions for the phone. A failure here must not keep the app from opening."""
+        try:
+            from .auto_api import view
+            return view(self)
+        except Exception as e:  # noqa: BLE001
+            self.log(f"auto view failed: {type(e).__name__}: {e}")
+            return None

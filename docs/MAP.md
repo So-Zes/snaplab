@@ -136,6 +136,41 @@ flowchart LR
   one-time wake-ups (`schedule_wakeup`). A run missed while the PC was off is done once when SnapLab is back,
   however late.
 - `get_session(events=N)` and `list_sessions(status="active")` let a bot look at progress when it wants to.
+
+### Things that happen by themselves (1.3)
+- `triggers.py`: the event layer. A trigger (`data/triggers.json`) wakes its bot when something happens: a note with
+  the events (outside material) goes into the bot's chat (or the room it was set in) and the bot answers there like a
+  scheduled task, [SILENT] allowed. Sources are registered `Source` objects; polled ones run `check()` on the
+  trigger's interval (a thread looks every 10 s), pushed ones arrive through `app.triggers.emit(kind, event)`.
+  Firing waits for the background start and for an updater's hold to end (`ready()`, `data/triggers/pending.json`).
+  Per trigger: `data/triggers/<id>.json` (source state) and `<id>.events.jsonl` (what fired).
+- `trigger_sources.py`: the built-in sources: `web` (meaningful text of a page, optional CSS selector and regular
+  expression), `rss` (RSS and Atom), `webhook` (`POST /hook/<token>`), `files` (a project folder), `mcp` (a connected
+  tool's result) and `github` (issues, pull requests, pushes, releases; ETags; `GITHUB_TOKEN`). Web, feed and GitHub
+  go through `Triggers.http` (`safe_fetch`: public addresses only, like read_page).
+- `changes.py`: "only when something changed". A task with `only_changes` runs quietly; `chat.run_turn` asks
+  `ChangeGate.settle` before the reply is saved: the same fingerprint (text without dates and spacing) or a small
+  model's "no" keeps it hidden (silent); a change shows with `change` and a push. Triggers' reports notify too.
+  State per task: `data/changes.json`.
+- `suggestions.py`: proactive offers. A thread looks every minute for a bot whose dial (Settings, or the bot's own)
+  allows a look, only while the model is idle, and makes at most one card per look (`data/suggestions.json`). "Do it"
+  posts the offer's request as the user's message.
+- `goals.py`: goals with plans, progress and check-ins (`data/goals.json`); a check-in is a scheduled task with
+  `goal` set. `context.py` adds the bot's own active goals to its state block.
+- `auto_tools.py`: the bots' tools for triggers and goals (added to `CHAT_TOOLS`); `auto_api.py`: their routes and the
+  webhook; `web/auto.js`: their screens, drawn through `window.SnapLabUI` and registered in app.js's `EXT` extension
+  points (routes, Home sections, task cards, the bot screen, Settings, chat cards).
+
+```mermaid
+flowchart LR
+  src["sources: web, rss, files, mcp, github<br/>(polled) · webhook, emit() (pushed)"] --> tr["triggers.py<br/>fire()"]
+  tr -- "held or not started" --> pend[("pending.json")]
+  pend -- "after the hold" --> tr
+  tr -- "only_changes: small model call" --> ch["changes.py"]
+  tr --> note["note in the bot's chat<br/>(outside material)"] --> turn["bot turn (chat.py)"]
+  task["scheduled task<br/>only_changes"] --> turn
+  turn --> settle["ChangeGate.settle<br/>hidden, or shown + push"]
+```
 - Experiment (2026-11-22, on by default since 1.1.6): `decision_watch.py`. While on (Settings > Experiments) and
   `OPENROUTER_API_KEY` is set, every 2 minutes it looks at running SnapCode sessions and bot replies being written.
   Work without progress for 10 minutes (a model writing its reply counts as progress, `Translator.activity`) is
@@ -192,7 +227,9 @@ flowchart LR
   any restart, a room whose newest message is the user's unanswered one gets its turn (`chat.answer_waiting`).
 - `migrate.py`: data migrations between versions.
 - `web/app.js`: the whole UI (no framework, no build). `web/i18n/{en,ja,ru}.js` hold the text, `web/app.css` the
-  look, `web/sw.js` and `web/update.js` updates and draft protection.
+  look, `web/sw.js` and `web/update.js` updates and draft protection. Other files can add screens and cards through
+  `EXT` (routes, events, Home, the bot screen, Settings, task cards, chat cards); `web/auto.js` does so for triggers,
+  goals and suggestions.
 - `usage.py`: API usage views. `dashboard.py`: widgets bots write (list items with `done` are a checklist the user ticks: `POST /api/dashboard/tick`). `push.py`: Web Push. `avatars.py`, `icons.py`:
   faces and icons. `i18n.py`: language files for the server.
 
@@ -241,6 +278,8 @@ sequenceDiagram
 | `sessions/<sid>.json`, `.events.jsonl`, `.result.json` | SnapCode state, records and results |
 | `projects/<slug>/` | Project folders (git); `.worktrees/<sid>` per session |
 | `tasks.json` | Scheduled tasks and wake-ups |
+| `triggers.json`, `triggers/` | Triggers; per trigger its source state and recent events; `pending.json` (events that wait for the start) |
+| `changes.json`, `goals.json`, `suggestions.json` | Change-only results, goals, suggestion cards and per-bot look times |
 | `usage.json`, `usage/<date>.json` | API usage |
 | `dashboard.json`, `settings.json`, `questions.json` | Dashboard, settings, question cards |
 | `archive/` | The raw archive and its search index |
@@ -253,6 +292,8 @@ sequenceDiagram
   or `ssh` (an advanced option: a Linux machine you prepare yourself).
 - `mcp_servers`: external MCP servers; `label` and `about` are what bots are told.
 - `approvals`: which bot actions wait for the user's OK on a card (none by default).
+- `triggers` (`check_s`, `github_api`) and `suggestions` (`check_s`, `quiet_minutes`, `min_messages`):
+  the dial itself is a setting (Settings, `suggest_dial`; per bot `suggest_dial` on the bot).
 - `sessions`, `tasks`, `bot_conversations`, `api.timeout_s`, `chat.max_tokens`, `api.work_max_tokens`,
   `memory_chars`, `user_note_chars`: 0 means no limit, and that is the default (2026-11-21). Waits without a time
   limit end with the Stop button.

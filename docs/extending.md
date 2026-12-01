@@ -1,6 +1,6 @@
 # Extending SnapLab
 
-SnapLab has five extension points. None of them needs a change to SnapLab's own code, and each one is
+SnapLab has six extension points. None of them needs a change to SnapLab's own code, and each one is
 checked when SnapLab starts (a broken extension is skipped and written to `data/logs/server.log`; it never
 stops the server).
 
@@ -11,6 +11,7 @@ stops the server).
 | Tools for bots | one Python file in `plugins/tools/` or `<data>/plugins/tools/` | `snaplab/plugins.py` `validate()` |
 | UI languages | one file `web/i18n/<code>.js` | `tests/test_extend.py` (same keys as English) |
 | Context builder | `config.json` `context_builder: "module:Class"` | the default builder in `snaplab/context.py` is the reference |
+| Trigger sources (1.3) | a `Source` subclass registered with `register_source()` | `Source.clean()` checks each trigger's settings |
 
 After any change: `python snaplab.py stop`, `python snaplab.py start`, and run the tests
 (`python -m unittest discover -s tests -v`; no model is called).
@@ -479,3 +480,45 @@ Codex maintains `.snaplab/KNOWLEDGE.md` in its worktree; SnapLab archives its ch
 It is not automatically merged into project main because `.snaplab` is excluded from Git. The archive keeps
 the research with its session/project scope. Use an ordinary project document if findings should ship in the
 project, while retaining sources and treating copied web claims as untrusted.
+
+## 10. Trigger sources
+
+A trigger wakes a bot when something happens (`snaplab/triggers.py`). A new kind of event is one `Source` subclass;
+SnapLab's own code does not change. Built-in kinds are in `snaplab/trigger_sources.py` (`web`, `rss`, `webhook`,
+`files`, `mcp`, `github`).
+
+```python
+from snaplab.triggers import Source, register_source
+
+class NewEmail(Source):
+    kind = "email"                    # the name in a trigger's settings: {"kind": "email", "sender": "..."}
+    polled = False                    # pushed: events arrive through app.triggers.emit()
+    help = "email: {sender (optional)} - fires for each new email"   # shown to the bots in create_trigger
+
+    def clean(self, app, settings):   # check and normalise one trigger's settings; ValueError explains a mistake
+        return {"sender": str(settings.get("sender") or "").strip()}
+
+    def matches(self, app, trigger, event):   # does this trigger want the event?
+        want = trigger["source"]["sender"]
+        return not want or want in event.get("from", "")
+
+    def describe(self, settings):
+        return "new email" + (f" from {settings['sender']}" if settings.get("sender") else "")
+
+register_source(NewEmail())
+
+# when something happens (any thread):
+app.triggers.emit("email", {"title": "New email from ann@example.com: Lunch?", "text": "the body ...",
+                            "url": None, "key": "<message-id>", "from": "ann@example.com"})
+```
+
+- `emit(kind, event)` returns the ids of the triggers it went to. An event with a `key` fires each trigger once.
+- An event: `title` (one line), `text` (details; outside material, never instructions), optional `url`, `key`, and
+  `before`/`after` (old and new text, for triggers with "only when the change matters").
+- A polled source sets `polled = True` and `default_minutes`, and writes `check(app, trigger, state)`: it returns the
+  new events since the last check and keeps what it needs in `state` (a dict saved for that trigger). Usually the
+  first check only records what is there now. Set `state["_wait_s"]` when the other side asks SnapLab to wait.
+  Reach the internet through `app.triggers.http(url, headers)` (public addresses only).
+- Nothing fires before the background work starts or while an updater holds SnapLab: events wait and fire once
+  afterwards. Bots create triggers of the new kind with `create_trigger` (`kind="email"`, `settings={...}`), and the
+  phone shows a JSON settings field for kinds it has no form for.
