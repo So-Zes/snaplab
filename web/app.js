@@ -4153,7 +4153,7 @@
       h("nav", { class: "settings-jump", "aria-label": t("settings.jump") },
         jump("set-look", "settings.jump.look"), jump("set-you", "settings.you"), jump("set-notify", "settings.notify"), jump("set-telegram", "telegram.title"),
         jump("set-models", "settings.models"), jump("set-connectors", "connectors.title"), jump("set-mcp", "mcp.title"), jump("set-logins", "logins.title"), jump("set-outbound", "outbound.title"),
-        jump("set-search", "settings.search"), EXT.settings.length ? jump("set-auto", "auto.settings.title") : null, jump("set-advanced", "adv.title")),
+        jump("set-search", "settings.search"), EXT.settings.length ? jump("set-auto", "auto.settings.title") : null, jump("set-advanced", "adv.title"), jump("set-updates", "updates.title")),
       h("div", { class: "card form", id: "set-look" }, h("h3", { class: "card-h" }, icon("globe"), t("settings.lang")), langSeg),
       h("div", { class: "card form" }, h("h3", { class: "card-h" }, icon("sun"), t("settings.theme")), themeSeg),
       h("div", { class: "card form" }, h("h3", { class: "card-h" }, icon("spark"), t("settings.icons")), iconSeg),
@@ -4745,6 +4745,11 @@
     // here; the profile chooses its engines. A RustXNG an earlier version downloaded is only mentioned.
     const sx = sv.searxng;
     let sxBox = null;
+    // A failed SearXNG setup: plain words first; the technical message (WSL codes, logs) folded away (review 2026-12-02).
+    const searxngError = (sx) => h("div", { class: "searxng-error" },
+      h("p", { class: "hint bad-text" }, t("settings.search.searxng.error.plain")),
+      sx.error ? h("details", { class: "searxng-error-more" }, h("summary", {}, t("settings.search.searxng.error.more")),
+        h("p", { class: "hint" }, sx.error)) : null);
     if (sx && sx.state !== "off") {
       const busy = sx.state === "installing" || sx.state === "starting";
       const send = async (body) => {
@@ -4753,10 +4758,10 @@
       const parts = [];
       if (sx.state === "unsupported") parts.push(h("p", { class: "hint" }, t(sx.reason === "32bit" ? "settings.search.searxng.unsupported.32bit" : "settings.search.searxng.unsupported", { why: sx.reason || "" })));
       else if (sx.where === "external") parts.push(h("p", { class: "hint" }, t("settings.search.searxng.external", { url: sx.url || "" })),
-        sx.state === "error" ? h("p", { class: "hint bad-text" }, t("settings.search.searxng.error", { why: sx.error || "" })) : null);
+        sx.state === "error" ? searxngError(sx) : null);
       else {
         if (sx.state !== "ready") parts.push(h("p", { class: "hint" }, t("settings.search.searxng.about")));
-        if (sx.state === "error") parts.push(h("p", { class: "hint bad-text" }, t("settings.search.searxng.error", { why: sx.error || "" })));
+        if (sx.state === "error") parts.push(searxngError(sx));
         if (busy && sx.step) parts.push(h("p", { class: "hint" }, icon("clock"), " ", t("settings.search.searxng.step." + sx.step)));
         if (sx.state === "ready") parts.push(h("p", { class: "hint" }, t("settings.search.searxng.version", { v: sx.installed_version || sx.version || "" })));
         if (sx.installed && !busy) {

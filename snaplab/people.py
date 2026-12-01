@@ -24,6 +24,15 @@ import re
 import threading
 import unicodedata
 
+# Markdown tables read badly in a one-line snippet: drop the |---| rows and turn the cell bars into dots (review 2026-12-02).
+_TABLE_RULE = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$", re.M)
+
+
+def _plain(text: str) -> str:
+    text = _TABLE_RULE.sub("", text)
+    text = re.sub(r"\s*\|\s*", " · ", text)
+    return re.sub(r"(?:\s*·\s*){2,}", " · ", text).strip(" ·\n")
+
 from .agent import ToolResult
 from .store import new_id, now_iso
 
@@ -397,7 +406,7 @@ class People:
                     found[h["id"]] = h
         rows = sorted(found.values(), key=lambda h: str(h.get("ts") or ""), reverse=True)[:limit]
         return [{"id": h["id"], "ts": h.get("ts"), "where": arc.where(h), "place": self._place(h), "ref": h.get("ref"),
-                 "who": (h.get("meta") or {}).get("role"), "snippet": snippet(h.get("text") or "", [norm(names[0])], 200)}
+                 "who": (h.get("meta") or {}).get("role"), "snippet": snippet(_plain(h.get("text") or ""), [norm(names[0])], 200)}
                 for h in rows]
 
     def _place(self, rec: dict) -> dict:

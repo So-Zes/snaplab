@@ -534,6 +534,8 @@ window.SNAPLAB_I18N.ja = {
   "settings.search.searxng.step.start": "SearXNG を起動しています…",
   "settings.search.searxng.ready": "SearXNG の準備ができました。ほかの検索に断られたときに Bot が使います。",
   "settings.search.searxng.error": "SearXNG を準備できませんでした：{why}",
+  "settings.search.searxng.error.plain": "今回は SearXNG を準備できませんでした。Windows が WSL を準備している途中だと、こうなることがあります。少し待ってから「もう一度試す」を押してください。",
+  "settings.search.searxng.error.more": "詳しい内容",
   "settings.search.searxng.unsupported": "この PC（{why}）では SearXNG を動かせません。Bot はほかの検索を使います。",
   "settings.search.searxng.unsupported.32bit": "SearXNG には 64 ビットのシステムが必要ですが、この PC のシステムは 32 ビットです。Bot はほかの検索を使います。",
   "settings.search.searxng.external": "Bot は {url} の SearXNG を使います（config.json で設定しています）。",

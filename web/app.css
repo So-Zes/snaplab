@@ -1666,7 +1666,7 @@ button.ubar:focus-visible { outline: 2px solid var(--chart); outline-offset: 1px
   .bp-bar .icon-btn { width: 34px; height: 40px; }
   .bp-bar .bp-tabs { height: 40px; padding: 0 7px; gap: 3px; min-width: 0; }
   .bp-bar .bp-url { padding-left: 10px; padding-right: 10px; }
-  .bp-bar:focus-within > :not(.bp-url) { display: none; }
+  .bp-bar:has(.bp-url:focus) > :not(.bp-url) { display: none; }   /* only the address field, or a tapped button vanishes before its click */
 }
 /* A PC: the panel uses the width; the keyboard field is one quiet line under the page. */
 @media (min-width: 900px) {

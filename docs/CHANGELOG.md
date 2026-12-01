@@ -11,6 +11,17 @@ register their own tools; skills, people cards, team work and "what are you doin
 phones, saved logins filled without the model seeing them, and the owner's outbound policy; spaces (small apps) and
 phone widgets; ARM64 and Raspberry Pi; SearXNG instead of the vanished RustXNG; and SnapLab now updates itself.
 
+### Second review fixes (2026-12-02)
+
+A second hands-on review (Neon) found every earlier finding fixed and these new ones, now fixed:
+- Phone browser takeover: the back, forward, reload, tabs and View buttons could not be tapped. The rule that widens the
+  address field hid the other buttons whenever anything in the bar had focus, so a tapped button vanished before its
+  click. It now applies only while the address field itself has focus.
+- Settings > Web search: a failed SearXNG setup shows plain words and a Try again hint first; the technical message
+  (WSL error codes) is under Details.
+- Settings: the jump row has Updates.
+- People cards: snippets of messages with Markdown tables read as text (no |---| rows).
+
 ### Automatic updates (2026-12-01)
 
 Why: SnapLab had no updater. People who installed 1.2.2 (collaborators among them) had to come back to GitHub and run

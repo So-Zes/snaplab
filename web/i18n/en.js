@@ -537,6 +537,8 @@ window.SNAPLAB_I18N.en = {
   "settings.search.searxng.step.start": "Starting SearXNG…",
   "settings.search.searxng.ready": "SearXNG is ready. Bots use it when the other sources refuse.",
   "settings.search.searxng.error": "SearXNG could not be set up: {why}",
+  "settings.search.searxng.error.plain": "SearXNG could not be set up this time. This sometimes happens while Windows prepares WSL. Wait a moment, then press Try again.",
+  "settings.search.searxng.error.more": "Details",
   "settings.search.searxng.unsupported": "SearXNG cannot run on this system ({why}). Bots use the other sources.",
   "settings.search.searxng.unsupported.32bit": "SearXNG needs a 64-bit system, and this one is 32-bit. Bots use the other sources.",
   "settings.search.searxng.external": "Bots use the SearXNG at {url} (set in config.json).",
