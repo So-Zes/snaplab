@@ -223,7 +223,7 @@
       try { await api("/api/triggers/" + tr.id, { action }); toast(t("trigger.done." + action)); } catch (e) { fail(e); }
     };
     const btn = (ic, key, fn) => h("button", { class: "btn ghost small", type: "button", onclick: fn }, icon(ic), t(key));
-    const meta = [tr.status === "paused" ? t("trigger.paused") : tr.last_fired ? t("trigger.last", { when: relTime(tr.last_fired) }) : t("trigger.never")];
+    const meta = [tr.status === "paused" ? t("trigger.paused") : tr.last_fired ? t("trigger.last", { when: U.whenAt(tr.last_fired) }) : t("trigger.never")];
     if (polled && tr.every_minutes) meta.push(everyText(tr.every_minutes));
     if (tr.only_changes) meta.push(t("trigger.only_changes.short"));
     if (tr.skipped) meta.push(t("trigger.skipped", { n: tr.skipped }));

@@ -89,6 +89,18 @@
     if (s < 172800) return t("common.yesterday");
     return d.toLocaleDateString(loc(), { month: "short", day: "numeric" });
   }
+  // A past moment said as part of a sentence ("{when}更新しました", "updated {when}"): the language files carry the
+  // particle with each form, so Japanese reads たった今 / 5分前に / 14:30に / 昨日 instead of "今に".
+  function whenAt(iso) {
+    if (!iso) return "";
+    const d = new Date(iso), now = new Date();
+    const s = Math.max(0, (now - d) / 1000);
+    if (s < 45) return t("when.now");
+    if (s < 3600) return t("when.min", { n: Math.max(1, Math.round(s / 60)) });
+    if (s < 86400 && d.getDate() === now.getDate()) return t("when.time", { time: d.toLocaleTimeString(loc(), { hour: "numeric", minute: "2-digit" }) });
+    if (s < 172800) return t("when.yesterday");
+    return t("when.date", { date: d.toLocaleDateString(loc(), { month: "short", day: "numeric" }) });
+  }
   function clockTime(iso) {
     if (!iso) return "";
     return new Date(iso).toLocaleTimeString(loc(), { hour: "numeric", minute: "2-digit" });
@@ -1970,7 +1982,7 @@
         const every = ((S.background || {}).summary || {}).every_messages || 20;
         if (j.text && j.text.trim()) { body.innerHTML = md(j.text); body.classList.remove("muted"); }
         else { body.textContent = t("room.summary.empty", { n: every }); body.classList.add("muted"); }
-        meta.textContent = j.running ? t("room.summary.running") : (j.meta && j.meta.updated ? t("room.summary.meta", { when: relTime(j.meta.updated), count: j.meta.count || 0, pending: j.pending }) : "");
+        meta.textContent = j.running ? t("room.summary.running") : (j.meta && j.meta.updated ? t("room.summary.meta", { when: whenAt(j.meta.updated), count: j.meta.count || 0, pending: j.pending }) : "");
         btn.disabled = !!j.running || !j.pending;
       } catch (e) { fail(e); }
     };
@@ -4036,7 +4048,7 @@
         h("span", { class: "muted" }, (lg.username || t("logins.nouser")) + " · " + (lg.patterns || []).join(", ")),
         h("span", { class: "logins-tags" }, h("span", { class: "tag" }, icon("shield"), t("logins.saved")),
           lg.has_totp ? h("span", { class: "tag good" }, t("logins.totp.short")) : null,
-          lg.used ? h("span", { class: "tag" }, t("logins.used", { when: relTime(lg.used) })) : null)),
+          lg.used ? h("span", { class: "tag" }, t("logins.used", { when: whenAt(lg.used) })) : null)),
       h("div", { class: "qcard-actions" },
         lg.has_totp ? h("button", { class: "btn ghost small", type: "button", onclick: () => loginCodeSheet(lg) }, icon("clock"), t("logins.code")) : null,
         h("button", { class: "btn ghost small", type: "button", onclick: () => loginEditSheet(lg, paint) }, icon("edit"), t("logins.edit")),
@@ -4782,7 +4794,7 @@
 
   // What web/auto.js (loaded after this file) uses to draw its screens and cards (1.3).
   window.SnapLabUI = {
-    S, EXT, h, t, tv, api, icon, toast, fail, go, md, plain, append, upsert, avatar, bot, relTime, relDay, clockTime, loc, field,
+    S, EXT, h, t, tv, api, icon, toast, fail, go, md, plain, append, upsert, avatar, bot, relTime, whenAt, relDay, clockTime, loc, field,
     autosize, fab, whenText, typingIn, $, $$, activeSheets, keptOpen: (...a) => keptOpen(...a),
     screen: (...a) => screen(...a), sheet: (...a) => sheet(...a), confirmSheet: (...a) => confirmSheet(...a),
     render: () => render(), progressRing: (p) => progressRing(p), refreshInside: () => S.insideTasks && S.insideTasks(),
@@ -4802,7 +4814,7 @@
 
   // Spaces (web/spaces.js, loaded before this file) draw with the same helpers.
   if (window.SnapSpaces) window.SnapSpaces.init({
-    S, h, icon, t, api, toast, fail, sheet, confirmSheet, field, avatar, bot, relTime,
+    S, h, icon, t, api, toast, fail, sheet, confirmSheet, field, avatar, bot, relTime, whenAt,
     screen: (...a) => screen(...a), widgetEl: (w) => widgetEl(w), fab: (...a) => fab(...a), go: (x) => go(x),
     render: () => render(), typing: () => typingIn($("#app")),
   });
@@ -4841,7 +4853,7 @@
   // event handlers, and draw with the helpers below (SnapLab 1.3: Skills, People and Team work are in teamwork.js).
   const ext = (name) => (window.snapExt || {})[name];
   window.snapUI = {
-    S, h, append, $, $$, t, tv, icon, api, go, render: () => render(), esc, md, plain, relTime, clockTime, bot, avatar, whenText, relDay,
+    S, h, append, $, $$, t, tv, icon, api, go, render: () => render(), esc, md, plain, relTime, whenAt, clockTime, bot, avatar, whenText, relDay,
     screen: (opts, body, extra) => screen(opts, body, extra), sheet: (title, body, onClose) => sheet(title, body, onClose),
     confirmSheet: (title, body, ok) => confirmSheet(title, body, ok), toast: (text, kind) => toast(text, kind),
     fail: (e) => fail(e), field, autosize, typingIn, statusPill, sessionRow, dashboardFold, fab,

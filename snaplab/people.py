@@ -396,9 +396,24 @@ class People:
                 if any(norm(x) in norm(h.get("text")) for x in names):
                     found[h["id"]] = h
         rows = sorted(found.values(), key=lambda h: str(h.get("ts") or ""), reverse=True)[:limit]
-        return [{"id": h["id"], "ts": h.get("ts"), "where": arc.where(h), "ref": h.get("ref"),
+        return [{"id": h["id"], "ts": h.get("ts"), "where": arc.where(h), "place": self._place(h), "ref": h.get("ref"),
                  "who": (h.get("meta") or {}).get("role"), "snippet": snippet(h.get("text") or "", [norm(names[0])], 200)}
                 for h in rows]
+
+    def _place(self, rec: dict) -> dict:
+        """Where a record is, as a kind and a name, so the People screen says it in the user's language ("where" is the
+        English line for bots)."""
+        st = self.app.store
+        if rec.get("room"):
+            r = st.room(rec["room"]) or {}
+            return {"kind": "group" if r.get("kind") == "group" else "chat", "name": r.get("name") or rec["room"]}
+        if rec.get("session"):
+            return {"kind": "session", "name": ((st.session(rec["session"]) or {}).get("title") or rec["session"])[:40]}
+        if rec.get("project"):
+            return {"kind": "project", "name": (st.project(rec["project"]) or {}).get("name", rec["project"])}
+        if rec.get("bot"):
+            return {"kind": "memory", "name": (st.bot(rec["bot"]) or {}).get("name", "")}
+        return {"kind": "other", "name": ""}
 
     def card(self, ref: str, *, scope=None, hidden: bool = True) -> dict | None:
         p = self.resolve(ref, hidden=hidden)

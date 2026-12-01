@@ -383,7 +383,7 @@
           try { await ui.api("/api/spaces/" + sp.id + "/delete", {}); SP.list = SP.list.filter((x) => x.id !== sp.id); store.set(QUEUE + sp.id, undefined); store.set(CACHE + sp.id, undefined); ui.toast(t("spaces.deleted")); ui.go("#/spaces"); }
           catch (e) { ui.fail(e); }
         }, "bad")),
-      h("p", { class: "hint" }, t("spaces.menu.meta", { version: sp.version, bot: b ? b.name : "", when: ui.relTime(sp.updated) }))]);
+      h("p", { class: "hint" }, t("spaces.menu.meta", { version: sp.version, bot: b ? b.name : "", when: (ui.whenAt || ui.relTime)(sp.updated) }))]);
   }
 
   function renameSheet(sp) {
@@ -408,17 +408,21 @@
       try { const r = await ui.api("/api/spaces/" + sp.id + "/restore", bodyReq); if (r.space) upsert(r.space); ui.toast(t("spaces.restored")); sh.close(); ui.render(); }
       catch (e) { ui.fail(e); }
     };
-    body.replaceChildren(
+    // SnapLab's own notes ("before version 2") come with a key and are said in the user's language; a bot's note as written
+    const known = (key) => { const all = window.SNAPLAB_I18N; return !!key && (!all || key in (all[ui.S.lang] || {}) || key in (all.en || {})); };
+    const noteText = (key, vars, text) => (known(key) ? t(key, vars || {}) : text);
+    // replaceChildren turns a null into the text "null" (review 2026-12-01), so the empty parts are left out first
+    body.replaceChildren(...[
       h("h3", { class: "section" }, t("spaces.versions.app")),
       ...j.versions.map((v, i) => h("div", { class: "spaces-version" },
         h("div", {}, h("b", {}, t("spaces.version", { n: v.version }) + (i === 0 ? " · " + t("spaces.current") : "")),
-          h("span", { class: "muted small" }, [who(v.by), ui.relTime(v.ts), v.note].filter(Boolean).join(" · "))),
+          h("span", { class: "muted small" }, [who(v.by), ui.relTime(v.ts), noteText(v.note_key, v.note_vars, v.note)].filter(Boolean).join(" · "))),
         i === 0 ? null : h("button", { class: "btn ghost small", type: "button", onclick: restore({ version: v.version }, t("spaces.restore.version", { n: v.version })) }, icon("refresh"), t("spaces.restore")))),
       h("h3", { class: "section" }, t("spaces.versions.data")),
       j.data_history.length ? null : h("p", { class: "muted small" }, t("spaces.versions.nodata")),
       ...j.data_history.map((d) => h("div", { class: "spaces-version" },
-        h("div", {}, h("b", {}, t("spaces.datarev", { n: d.rev })), h("span", { class: "muted small" }, [who(d.by), ui.relTime(d.ts), d.reason].filter(Boolean).join(" · "))),
-        h("button", { class: "btn ghost small", type: "button", onclick: restore({ data_rev: d.rev }, t("spaces.restore.data", { n: d.rev })) }, icon("refresh"), t("spaces.restore")))));
+        h("div", {}, h("b", {}, t("spaces.datarev", { n: d.rev })), h("span", { class: "muted small" }, [who(d.by), ui.relTime(d.ts), noteText(d.reason_key, d.reason_vars, d.reason)].filter(Boolean).join(" · "))),
+        h("button", { class: "btn ghost small", type: "button", onclick: restore({ data_rev: d.rev }, t("spaces.restore.data", { n: d.rev })) }, icon("refresh"), t("spaces.restore"))))].filter(Boolean));
   }
 
   // ---------------------------------------------------------------- phone home-screen widgets
@@ -473,7 +477,7 @@
   function widgetRow(w, after) {
     return h("div", { class: "spaces-version" },
       h("div", {}, h("b", {}, w.label || w.target), h("span", { class: "muted small" },
-        [w.platform ? t("spaces.widget." + w.platform) : "", t("spaces.widget.made", { when: ui.relTime(w.created) }), w.last_used ? t("spaces.widget.used", { when: ui.relTime(w.last_used) }) : t("spaces.widget.unused")].filter(Boolean).join(" · "))),
+        [w.platform ? t("spaces.widget." + w.platform) : "", t("spaces.widget.made", { when: (ui.whenAt || ui.relTime)(w.created) }), w.last_used ? t("spaces.widget.used", { when: (ui.whenAt || ui.relTime)(w.last_used) }) : t("spaces.widget.unused")].filter(Boolean).join(" · "))),
       h("button", { class: "btn ghost small", type: "button", onclick: async () => {
         if (!(await ui.confirmSheet(t("spaces.widget.revoke.title"), h("p", {}, t("spaces.widget.revoke.body")), t("spaces.widget.revoke")))) return;
         try { await ui.api("/api/widgets/" + w.id + "/revoke", {}); ui.toast(t("spaces.widget.revoked")); if (after) after(); } catch (e) { ui.fail(e); }

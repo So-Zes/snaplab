@@ -313,7 +313,8 @@
           p.known_facts.map((f) => h("p", { class: "people-known" }, h("b", {}, f.field || ""), " ", f.text || "", f.bot ? h("span", { class: "muted" }, " · " + botName(f.bot)) : null))) : null,
         h("div", { class: "card" }, h("div", { class: "card-h row" }, icon("chat"), h("span", {}, t("people.recent"))),
           (p.interactions || []).length ? p.interactions.map((r) => h("a", { class: "people-recent", href: r.ref || "#/chats" },
-            h("span", { class: "muted" }, U.relTime(r.ts) + " · " + (r.where || "")), h("span", {}, r.snippet))) : h("p", { class: "hint" }, t("people.recent.none"))));
+            h("span", { class: "muted" }, [U.relTime(r.ts), r.place && has("people.where." + r.place.kind) ? t("people.where." + r.place.kind, { name: r.place.name || "" }) : r.where].filter(Boolean).join(" · ")),
+            h("span", {}, r.snippet))) : h("p", { class: "hint" }, t("people.recent.none"))));
     }).catch((e) => put(host, h("p", { class: "hint" }, e.message), h("a", { class: "btn ghost", href: "#/people" }, t("people.title"))));
   }
 

@@ -1808,6 +1808,7 @@ button.ubar:focus-visible { outline: 2px solid var(--chart); outline-offset: 1px
 .spaces-bar { display: block; height: 6px; border-radius: 99px; background: var(--surface-2); overflow: hidden; }
 .spaces-bar > span { display: block; height: 100%; border-radius: 99px; background: var(--space-c, var(--brand)); }
 .spaces-empty { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+.spaces-empty .invite-art { width: 64px; height: auto; flex: none; }
 .spaces-empty > div { flex: 1 1 200px; }
 .spaces-empty p { margin: 4px 0 0; }
 .spaces-templates { display: flex; flex-direction: column; gap: 10px; }
@@ -1840,7 +1841,8 @@ button.ubar:focus-visible { outline: 2px solid var(--chart); outline-offset: 1px
 .spaces-safe-probe { position: fixed; visibility: hidden; pointer-events: none; padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }
 .spaces-menu { display: flex; flex-direction: column; }
 .spaces-menu-row { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 0 4px; border: 0; border-bottom: 1px solid var(--line); background: none; text-align: left; font-size: 16px; color: var(--ink); }
-.spaces-menu-row > span { flex: 1; }
+.spaces-menu-row > span:not(.ic) { flex: 1; }
+.spaces-menu-row > .ic { flex: none; width: 22px; height: 22px; }
 .spaces-menu-row.bad { color: var(--bad); }
 .spaces-menu-row input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--brand); }
 .spaces-rename { display: grid; grid-template-columns: 90px 1fr; gap: 10px; }
@@ -2049,7 +2051,8 @@ h2.goal-title { font-size: 22px; line-height: 1.25; }
 .teamwork-tools { font-size: 13px; }
 .teamwork-links { display: flex; flex-direction: column; gap: 4px; }
 .teamwork-link { color: var(--ink); border-radius: 12px; }
-.teamwork-link > span { flex: 1; font-weight: 650; }
+.teamwork-link > span:not(.ic) { flex: 1; font-weight: 650; text-align: left; }
+.teamwork-link > .ic { flex: none; }
 .teamwork-link + .teamwork-link::before { left: 14px; }
 /* Connectors (Settings > Connectors and the Connect card in chats; app.js connectorsCard, connectorsMsgCard). */
 .connectors-h { margin: 14px 0 6px; font-size: 15px; }

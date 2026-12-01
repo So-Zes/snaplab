@@ -118,6 +118,22 @@ class SpacesStoreTest(unittest.TestCase):
             s.write_data(sid, by="you", set_={"n": 9}, base_rev=1)
         s.write_data(sid, by="you", set_={"n": 9}, base_rev=s.data(sid)[1])
         self.assertEqual(s.data(sid)[0], {"n": 9})
+        # SnapLab's own notes come with a language key for the Versions sheet; a bot's note does not (review 2026-12-01)
+        versions = {v["version"]: v for v in s.versions(sid)}
+        self.assertEqual((versions[3]["note_key"], versions[3]["note_vars"]), ("spaces.note.restored", {"n": "1"}))
+        self.assertNotIn("note_key", versions[2])                            # "second", written by the bot
+        self.assertEqual(versions[1]["note_key"], "spaces.note.created")
+        reasons = {h.get("reason_key") for h in s.data_history(sid)}
+        self.assertIn("spaces.reason.restore", reasons)
+        self.assertEqual(sp.Spaces.note_key("before version 2"), ("spaces.reason.version", {"n": "2"}))
+        self.assertEqual(sp.Spaces.note_key("before Marlin changed it"), ("spaces.reason.bot", {"name": "Marlin"}))
+        self.assertEqual(sp.Spaces.note_key("created from the tracker template"), ("spaces.note.template", {"template": "tracker"}))
+        from snaplab import i18n
+        i18n.languages()
+        for lang in ("en", "ja", "ru"):
+            for key in ("spaces.note.created", "spaces.note.template", "spaces.note.restored", "spaces.reason.version",
+                        "spaces.reason.change", "spaces.reason.restore", "spaces.reason.bot"):
+                self.assertIn(key, i18n._cache["strings"][lang], f"{lang} {key}")
 
     def test_pins_delete_and_context(self):
         s = self.app.spaces

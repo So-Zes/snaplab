@@ -40,6 +40,11 @@ CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 ASSETS = Path(__file__).resolve().parent / "spaces_assets"
 TEMPLATES = ASSETS / "templates"
+NOTE_KEYS = [(re.compile(p), k) for p, k in (
+    (r"created", "spaces.note.created"), (r"created from the (?P<template>[\w-]+) template", "spaces.note.template"),
+    (r"restored version (?P<n>\d+)", "spaces.note.restored"), (r"before version (?P<n>\d+)", "spaces.reason.version"),
+    (r"before a change", "spaces.reason.change"), (r"before restoring rev (?P<n>\d+)", "spaces.reason.restore"),
+    (r"before (?P<name>.+) changed it", "spaces.reason.bot"))]
 DEFAULT_COLOR = "#2F6FED"
 CONTEXT_LIST = 30            # spaces named in a bot's context (list_spaces shows every one)
 MISSING = object()
@@ -608,6 +613,17 @@ class Spaces:
         rec = self.store.read_json(self._dir(sid) / "versions" / f"{int(version or meta.get('version') or 1):04d}.json", {})
         return dict(rec.get("files") or {})
 
+    @staticmethod
+    def note_key(text: str) -> tuple[str | None, dict]:
+        """SnapLab's own version notes and data reasons (written in English for the bots) as a language key and values,
+        so the Versions sheet says them in the user's language. A bot's own note has none and is shown as written."""
+        text = str(text or "")
+        for pattern, key in NOTE_KEYS:
+            m = pattern.fullmatch(text)
+            if m:
+                return key, m.groupdict()
+        return None, {}
+
     def version_record(self, sid: str, version: int) -> dict:
         rec = self.store.read_json(self._dir(sid) / "versions" / f"{int(version):04d}.json", {})
         if not rec:
@@ -620,7 +636,9 @@ class Spaces:
         for p in sorted((self._dir(sid) / "versions").glob("*.json")):
             rec = self.store.read_json(p, {})
             if rec:
+                key, values = self.note_key(rec.get("note"))
                 out.append({"version": rec.get("version"), "ts": rec.get("ts"), "by": rec.get("by"), "note": rec.get("note") or "",
+                            **({"note_key": key, "note_vars": values} if key else {}),
                             "files": sorted((rec.get("files") or {}).keys()),
                             "bytes": sum(len(v.encode("utf-8")) for v in (rec.get("files") or {}).values())})
         return list(reversed(out))
@@ -637,7 +655,9 @@ class Spaces:
         for p in sorted((self._dir(sid) / "data-history").glob("*.json")):
             rec = self.store.read_json(p, {})
             if rec:
+                key, values = self.note_key(rec.get("reason"))
                 out.append({"rev": rec.get("rev"), "ts": rec.get("ts"), "by": rec.get("by"), "reason": rec.get("reason") or "",
+                            **({"reason_key": key, "reason_vars": values} if key else {}),
                             "bytes": len(json.dumps(rec.get("data"), ensure_ascii=False).encode("utf-8"))})
         return list(reversed(out))
 

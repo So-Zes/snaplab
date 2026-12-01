@@ -22,6 +22,16 @@ and layout faults where the seven workstreams meet.
   to the receiving bot at once; the turn the handoff woke answered both and was labelled a bot conversation. A turn
   whose newest input is the user's message now answers the user (streamed, no [SILENT]); a handoff's own wake-up is
   not labelled either.
+- Times inside a sentence (`whenAt` in app.js, strings `when.*`): Japanese read "今に更新しました", "今に作りました",
+  "今に読み込まれました". The language files now carry the particle with each form (たった今 / 5分前に / 14:30に / 昨日
+  / 12月1日に), used by the space menu, widget links, room summaries, saved logins and triggers ("{when}動きました").
+- Spaces: the Versions sheet showed the word "null" under "Earlier data" (`replaceChildren` with a null part).
+  SnapLab's own notes ("created from the tracker template", "before version 2", "before X changed it") come with a
+  key (`Spaces.note_key`, `note_key` / `reason_key` in the version lists, also for old records) and are said in the
+  user's language; a bot's own note is shown as written. Menu rows and the Dashboard's links are aligned to the left
+  (the icon took half the row), and the empty Spaces card has a small illustration.
+- People: a card's recent conversations say where in the user's language (`place`: 「ミナト」とのチャット) instead of
+  `chat "ミナト"`.
 
 ### Putting the 1.3 workstreams together (2026-12-01)
 
