@@ -4,6 +4,18 @@ Newest first. Each entry: the date, what changed, and why.
 
 ## Unreleased
 
+### Putting the 1.3 workstreams together (2026-12-01)
+
+Why: seven workstreams were built side by side; where they meet, each should see the others.
+
+- Goals and triggers are work items (`snaplab/teamwork_auto.py`): the lead's `team_overview` and the Team work screen
+  list them, and `hand_off` gives a goal or a trigger (moved to a chat the new owner is in) to another bot.
+- The tool dispatch runs the outbound check first, then a Toolbox method, a trigger or goal tool, or a plugin;
+  `schedule_task` takes both `only_changes` and `skill`; the latest message carries recall, people, skill and the
+  Telegram note together.
+- `tests/test_outbound_policy.py` waits for the bot's reply to finish before its data folder is removed (on Windows the
+  reply's draft file was still open).
+
 ### Telegram channel (2026-12-01)
 
 Why: the owner and the people he works with live in Telegram. After comparing SnapLab with other bot products the

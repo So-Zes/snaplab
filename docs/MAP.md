@@ -244,6 +244,8 @@ flowchart LR
   `team_overview`, `hand_off` (a session's follow-up owner and room, a task's bot and chat, a project's owner; the
   receiver is woken in its chat; the handoff is written into the rooms involved and `data/handoffs.jsonl`) and
   `my_status` / the Now card (`status`: what a bot is doing, its tools, MCP servers and permissions).
+- `teamwork_auto.py`: goals and triggers as work items, so `team_overview` lists them and `hand_off` gives a goal or a
+  trigger (with its chat) to another bot.
 - `teamwork_api.py`: the web API of the Skills, People and Team work screens (`/api/skills`, `/api/people`,
   `/api/teamwork`). `web/teamwork.js` draws those screens and the Now and skills cards on a bot's screen through
   `window.snapUI` and `window.snapExt`, which `web/app.js` offers to added scripts.

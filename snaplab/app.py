@@ -173,6 +173,8 @@ class App:
         self.triggers = Triggers(self)
         self.goals = Goals(self)
         self.suggestions = Suggestions(self)
+        from . import teamwork_auto                         # goals and triggers as work items (team_overview, hand_off)
+        teamwork_auto.install(self)
         from .ledger import StateLedger
         from .facts import MemoryFacts
         self.ledger = StateLedger(self)

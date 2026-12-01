@@ -214,6 +214,12 @@ class ToolHookTest(Base):
         self.assertTrue(wait_until(lambda: self.app.searcher.queries, 10))
         self.assertEqual(self.app.searcher.queries, ["vegetarian restaurants near Shibuya for Taro Yamada"])
         self.assertEqual(self.judged, [])
+        # Let the reply finish before the data folder goes: its draft file is still being written otherwise.
+        self.assertTrue(wait_until(lambda: any(m.get("role") == "bot" and m.get("status") == "done"
+                                               and "Found some." in (m.get("text") or "")
+                                               for m in self.app.store.messages(room)), 10))
+        drafts = self.app.store.dir / "messages" / "drafts"
+        self.assertTrue(wait_until(lambda: not drafts.is_dir() or not any(drafts.iterdir()), 10))
 
 
 class CommandHookTest(Base):
