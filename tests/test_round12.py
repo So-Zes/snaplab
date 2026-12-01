@@ -132,9 +132,10 @@ class RemoteTest(unittest.TestCase):
         self.assertFalse((self.folder / "screenshot.png").exists())
 
     def test_proxy_token_is_not_saved_in_outputs(self):
+        # Since 2026-12-02 only the file holding the token stays on the worker; the finished turn is not failed.
         result = self.run_job("fixture:secret")
-        self.assertFalse(result.ok)
         self.assertFalse((self.folder / "leak.txt").exists())
+        self.assertEqual(result.extra.get("dropped_files"), ["leak.txt"])
 
     def test_failed_codex_still_returns_screenshot(self):
         result = self.run_job("fixture:codex-failed", session_turn=True)

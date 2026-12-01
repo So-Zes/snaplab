@@ -16,6 +16,7 @@ The conversion functions below come from an earlier research translator.
 """
 from __future__ import annotations
 
+from contextlib import nullcontext
 import hashlib
 import hmac
 import json
@@ -565,6 +566,20 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
+    def _permanent(self, status: int, reason: str) -> None:
+        """A problem that waiting does not fix (no key, a refused key, a model that is gone). Answered with a 4xx
+        that neither Codex nor Pi retries, and kept as the turn's reason (Translator.fatal): the SnapCode turn ends
+        with it at once (harnesses/remote.py). Temporary problems (a busy or failing server, the network) are still
+        answered so that the agents retry without a limit."""
+        reason = " ".join(str(reason).split())[:400]
+        if hasattr(self.owner, "fatal"):
+            self.owner.fatal = reason
+        try:
+            self.owner.log({"status": status, "permanent": reason, "session_id": getattr(self.owner, "session_id", "")})
+        except Exception:  # noqa: BLE001
+            pass
+        return self._json(status, {"error": {"message": reason, "type": "invalid_request_error", "code": "snaplab_permanent"}})
+
     def _json(self, status: int, obj: dict) -> None:
         data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
@@ -618,7 +633,8 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             tg = t.target(body_peek.get("model"))
         except ValueError:
-            return self._json(400, {"error": {"message": "The selected model is no longer configured."}})
+            return self._permanent(400, "The selected model is no longer configured in SnapLab. Choose a model in "
+                                        "Settings > Models.")
         key = tg["key"]
         from .guard import Guard
         guard = t.redactor.guard if t.redactor else Guard()
@@ -627,7 +643,14 @@ class _Handler(BaseHTTPRequestHandler):
             guard.extra_env.append(env)
         guard.add(key)
         if not key:
-            return self._json(500, {"error": {"message": "API key not set on the SnapLab PC", "type": "server_error"}})
+            from .models import CLI_KINDS
+            if tg.get("kind") in CLI_KINDS:
+                return self._permanent(400, "The selected model is an app on this PC, which cannot serve SnapCode. "
+                                            "Choose a model with an API key in Settings > Models.")
+            # A problem that waiting does not fix: answered as final (it was a 500, which Pi and Codex retry, so a
+            # turn retried it every minute for good; 2026-12-02).
+            return self._permanent(401, "No API key is set on the SnapLab PC for this model. Add it in Settings > "
+                                        "Models.")
         rec: dict = {"model": tg["name"]}
         try:
             body = json.loads(raw)
@@ -686,19 +709,20 @@ class _Handler(BaseHTTPRequestHandler):
             slot.__enter__()
         except SlotsBusy:
             return self._json(503, {"error": {"message": "translator stopped"}})
+        opened = _opened(t)
         try:
             if t.cancelled.is_set():
                 return self._json(503, {"error": {"message": "translator stopped"}})
             rec["slot_wait_s"] = round(time.perf_counter() - t0, 2)
-            if getattr(t, "max_calls", 0):
-                with t._request_lock:
-                    fingerprint = hashlib.sha256(req.data).hexdigest()
-                    if t.max_calls and (t.calls >= t.max_calls or fingerprint in t._requests or t.uncertain):
-                        t.call_limit_reached = t.calls >= t.max_calls
-                        t.log({'kind': 'request.refused', 'session_id': t.session_id, 'reason': 'call_limit' if t.call_limit_reached else 'duplicate_or_uncertain', 'calls': t.calls})
-                        return self._json(409, {'error': {'message': 'Job request limit, duplicate request, or uncertain previous request.'}})
-                    t._requests.add(fingerprint)
-                    t.calls += 1
+            with getattr(t, "_request_lock", None) or nullcontext():
+                # Only the user's own call limit refuses a request (sessions.max_api_calls; none by default). A retry
+                # of the same request, or a request after a failed one, was refused too until 2026-12-02: with a
+                # limit set, one server error then ended the whole turn, as no retry could get through.
+                if getattr(t, "max_calls", 0) and getattr(t, "calls", 0) >= t.max_calls:
+                    t.call_limit_reached = True
+                    t.log({'kind': 'request.refused', 'session_id': t.session_id, 'reason': 'call_limit', 'calls': t.calls})
+                    return self._json(409, {'error': {'message': 'Job request limit reached.'}})
+                t.calls = getattr(t, "calls", 0) + 1
             t_send = time.perf_counter()
             try:
                 from .config import wait_s
@@ -710,8 +734,6 @@ class _Handler(BaseHTTPRequestHandler):
                         return self._json(503, {"error": {"message": "translator stopped"}})
                     t._active.add(upstream)
             except urllib.error.HTTPError as e:
-                if e.code >= 500:
-                    t.uncertain = True
                 try:
                     text = guard.clean(e.read().decode("utf-8", "replace"))
                 except Exception:  # noqa: BLE001
@@ -722,15 +744,21 @@ class _Handler(BaseHTTPRequestHandler):
                 err = {"message": translated(tg.get("error_language", "en"), "err.code." + error_code(ApiError(e.code, text))), "type": "invalid_request_error" if e.code < 500 else "server_error"}
                 if e.code == 400 and "context" in text.lower():
                     err["code"] = "context_length_exceeded"
-                t.last_error = f"model server answered {e.code}" + (": " + _short_error(text) if _short_error(text) else "")
+                _settle(t, error=f"model server answered {e.code}" + (": " + _short_error(text) if _short_error(text) else ""),
+                        uncertain=e.code >= 500)
                 t.log({**rec, "status": e.code, "error_body": text, "session_id": getattr(t, 'session_id', '')})
                 t.usage(0, 0, False, tg['name'])
+                if e.code in PERMANENT:
+                    # The key was refused, payment is needed or the model does not exist there: waiting does not
+                    # help, so the turn ends with this reason instead of retrying for good (2026-12-02).
+                    return self._permanent(e.code, f"The model server refused the work ({e.code}: {PERMANENT[e.code]})"
+                                           + (": " + _short_error(text) if _short_error(text) else "")
+                                           + ". Check the model and its key in Settings > Models.")
                 return self._json(e.code, {"error": err})
             except RequestCancelled:
                 return self._json(503, {"error": {"message": "translator stopped"}})
             except (urllib.error.URLError, TimeoutError, OSError) as e:
-                t.uncertain = True
-                t.last_error = "model server unreachable: " + guard.clean(str(getattr(e, "reason", e)))[:120]
+                _settle(t, error="model server unreachable: " + guard.clean(str(getattr(e, "reason", e)))[:120], uncertain=True)
                 t.log({**rec, "status": 502, "error": guard.clean(str(getattr(e, "reason", e)))[:200]})
                 t.usage(0, 0, False, tg['name'])
                 return self._json(502, {"error": {"message": "upstream unreachable", "type": "server_error"}})
@@ -748,8 +776,9 @@ class _Handler(BaseHTTPRequestHandler):
             wire = WireResponse(upstream)
             try:
                 with upstream:
-                    stats = stream_back(em, wire, body.get("model") or tg["model"], tool_map, t_send, capture)
-                t.incomplete = getattr(t, 'incomplete', False) or stats['status'] != 'completed'
+                    stats = stream_back(em, _Touching(wire, t), body.get("model") or tg["model"], tool_map,
+                                        t_send, capture)
+                _settle(t, incomplete=stats['status'] != 'completed')
                 if stats.get('finish_reason') == 'length':
                     t.length_count = getattr(t, 'length_count', 0) + 1
                 if not streaming:
@@ -760,12 +789,12 @@ class _Handler(BaseHTTPRequestHandler):
                 t.usage(stats.get("input_tokens") or 0, stats.get("output_tokens") or 0,
                         stats["status"] == "completed", tg['name'])
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
-                t.uncertain = True
+                _settle(t, uncertain=True)
                 t.log({**rec, "status": 499, "error": "client closed the connection"})
                 t.usage(0, 0, False, tg['name'])
             except Exception as e:  # noqa: BLE001
-                t.uncertain = True
                 msg = guard.clean(str(e))[:200]
+                _settle(t, error="a model reply failed: " + msg[:120], uncertain=True)
                 t.log({**rec, "status": 502, "error": msg})
                 t.usage(0, 0, False, tg['name'])
                 try:
@@ -784,7 +813,56 @@ class _Handler(BaseHTTPRequestHandler):
                 with t._active_lock:
                     t._active.discard(upstream)
         finally:
+            _closed(t, opened)
             slot.__exit__(None, None, None)
+
+
+# Answers of a model server that waiting does not change. 429 (busy), 408 and 5xx stay temporary.
+PERMANENT = {401: "the API key was not accepted", 402: "payment or credit is needed", 403: "access was refused",
+             404: "the model or address was not found"}
+
+
+def _settle(t, *, error: str = "", incomplete: bool = False, uncertain: bool = False) -> None:
+    """Record how the latest model request ended. Each request replaces the outcome of the one before, so a failure
+    that the agent's retry overcame no longer marks a finished turn as failed (2026-12-02: one 502, or one reply cut
+    at the output limit, made every later result of the turn "failed")."""
+    t.last_error, t.incomplete, t.uncertain = error, incomplete, uncertain
+
+
+def _opened(t):
+    """Note a model request in progress (Translator.activity); returns its key for _closed."""
+    requests = getattr(t, "_open", None)
+    if requests is None:
+        return None
+    key = object()
+    with getattr(t, "_request_lock", None) or nullcontext():
+        requests[key] = time.time()
+    return key
+
+
+def _closed(t, key) -> None:
+    if key is not None:
+        with getattr(t, "_request_lock", None) or nullcontext():
+            getattr(t, "_open", {}).pop(key, None)
+
+
+class _Touching:
+    """The upstream lines as they arrive, noting the time of each (Translator.activity)."""
+
+    def __init__(self, lines, owner):
+        self.lines, self.owner = lines, owner
+
+    def __iter__(self):
+        for raw in self.lines:
+            self.owner.last_activity = time.time()
+            yield raw
+
+
+# Simultaneous connections: model requests, the MCP tools and, on WSL, every Internet connection of the job (its
+# browser, npm, pip) share this listener. It was 16: a page or an install opening more connections had the rest
+# closed at once, which looked like network errors and could cut the agent's own model request (2026-12-02; the
+# worker's egress broker dropped its own cap of 32 for the same reason on 2026-11-17). Only a runaway is bounded now.
+MAX_CONNECTIONS = 1024
 
 
 class _BoundedHTTPServer(ThreadingHTTPServer):
@@ -792,7 +870,7 @@ class _BoundedHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(self, *args, **kwargs):
-        self.capacity = threading.BoundedSemaphore(16)
+        self.capacity = threading.BoundedSemaphore(MAX_CONNECTIONS)
         super().__init__(*args, **kwargs)
 
     def process_request(self, request, client_address):
@@ -825,10 +903,14 @@ class Translator:
         self.length_count = 0
         self.call_limit_reached = False
         self.checkpoint_required = False
+        # The outcome of the latest model request (settle): its error, whether its reply was cut off, and whether
+        # it failed in a way that may have reached the model.
         self.uncertain = False
-        self.last_error = ""            # the latest model-server failure, for the session's result
-        self._requests = set()
+        self.last_error = ""
+        self.fatal = ""                 # a problem waiting does not fix (_Handler._permanent): the turn ends with it
         self._request_lock = threading.Lock()
+        self.last_activity = None       # time.time() of the latest model output (activity)
+        self._open = {}                 # requests in progress -> when each began
         self.port = int(port)
         self.base_url = api_cfg["base_url"].rstrip("/")
         self.model = api_cfg["model"]
@@ -874,6 +956,16 @@ class Translator:
                     f.write(json.dumps(rec, ensure_ascii=False) + "\n")
             except OSError:
                 pass
+
+    def settle(self, **outcome) -> None:
+        _settle(self, **outcome)
+
+    def activity(self) -> dict:
+        """Model work in progress, for the decision watch: the time of the latest output and how long the oldest
+        open request has waited. A model that streams is working, however long its events take."""
+        with self._request_lock:
+            oldest = min(self._open.values()) if self._open else None
+            return {"last": self.last_activity, "open": len(self._open), "open_since": oldest}
 
     def usage(self, tin: int, tout: int, ok: bool, model: str | None = None) -> None:
         if self.on_usage:

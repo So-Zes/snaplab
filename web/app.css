@@ -1665,3 +1665,10 @@ button.ubar:focus-visible { outline: 2px solid var(--chart); outline-offset: 1px
 /* Soft 3D icons: a chat that is not pinned and a card's close button are quiet, not red. */
 [data-icon-style="soft3d"] .pin-chat:not(.pinned) .icon-3d, [data-icon-style="soft3d"] .card-close .icon-3d { filter: grayscale(1) opacity(.55); }
 .setup-card .setup-jump { align-self: flex-start; margin-top: 0; }
+
+/* Japanese: break lines between phrases, not inside a word ("スマ/ホ", "キ/ー"). Chrome and Edge 119+; others keep the default. */
+:lang(ja) body, :lang(ja) .gate-card { word-break: auto-phrase; }
+.attachment-hint { font-weight: 400; color: var(--muted); }
+.card-h .tag { margin-left: auto; }
+.limited-note { display: flex; align-items: center; gap: 6px; margin: 2px 0 0; color: var(--warn); }
+.limited-note .ic { width: 16px; height: 16px; }

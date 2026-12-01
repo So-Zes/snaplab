@@ -417,6 +417,27 @@ class ChatManager:
                 self.retry(room_id, message_id)
             except (LookupError, ValueError) as e:     # e.g. the bot left the room, or another reply there came first
                 self.app.log(f"could not write reply {message_id} again after the restart: {e}")
+        self.answer_waiting()
+
+    def answer_waiting(self) -> list[str]:
+        """After a restart: the newest message of a room is the user's and no bot answered it. Messages sent while a
+        bot was busy wait in a queue that lives in memory only, so a restart lost them and the room stayed silent
+        until the user wrote again (2026-12-02, measured with a restart during a reply). Their turn is queued again;
+        a reply that comes first (a resumed one) answers them, and the queued turn then sees that and skips."""
+        started = []
+        for room in self.store.rooms():
+            if room.get("bots_paused") or not room.get("bots"):
+                continue
+            msgs = self.store.messages(room["id"], 5)
+            last = msgs[-1] if msgs else None
+            if not last or last.get("role") != "user" or stop_requested(last.get("text") or ""):
+                continue
+            for bot_id in self.responders(room, last.get("text") or ""):
+                self._enqueue(room["id"], bot_id, last["id"], 1)
+            started.append(room["id"])
+        if started:
+            self.app.log(f"answering {len(started)} message(s) the restart left waiting")
+        return started
 
     def stop_bot(self, room_id: str, bot_id: str) -> None:
         # Queued turns are rejected by _worker; interrupt only this bot's active turn.
@@ -488,16 +509,22 @@ class ChatManager:
         st.add_message(room_id, {k: v for k, v in self._public(msg).items() if k != "room"}, touch_room=False)
         app.bus.publish("message.start", {"room": room_id, "message": self._public(msg)})
 
-        msg["_saved"] = time.perf_counter()
+        msg["_saved"] = None
 
-        def publish(text, thinking):
-            app.bus.publish("message.delta", {"room": room_id, "id": msg["id"], "text": text, "thinking": thinking})
-            if time.perf_counter() - msg["_saved"] >= DRAFT_EVERY_S:      # keep what arrived if SnapLab restarts (L-1)
-                msg["_saved"] = time.perf_counter()
+        def keep_draft():
+            # Keep what arrived if SnapLab restarts (L-1): the first piece at once, then every few seconds. Until
+            # 2026-12-02 the first draft came only after DRAFT_EVERY_S, so the first seconds (already on the phone)
+            # were lost, and a group room (whose text is not streamed) saved drafts only with thinking.
+            now = time.perf_counter()
+            if msg["_saved"] is None or now - msg["_saved"] >= DRAFT_EVERY_S:
+                msg["_saved"] = now
                 try:
                     st.save_draft(msg["id"], msg["text"], msg["thinking"])
                 except OSError:
                     pass
+
+        def publish(text, thinking):
+            app.bus.publish("message.delta", {"room": room_id, "id": msg["id"], "text": text, "thinking": thinking})
         batch = _Batcher(publish)
 
         def on_content(piece):
@@ -510,12 +537,14 @@ class ChatManager:
             msg["text"] += piece
             if room.get("kind") != "group" and not msg["bot_conversation"]:
                 batch.add(text=piece)
+            keep_draft()
 
         def on_reasoning(piece):
             if "thinking_started" not in msg:
                 msg["thinking_started"] = now_iso()
             msg["thinking"] += piece
             batch.add(thinking=piece)
+            keep_draft()
 
         def on_step(i):
             if i > 0:
@@ -592,7 +621,7 @@ class ChatManager:
                 schemas = tools_mod.compact_schemas(schemas)
             res = run_loop(app.models.get(bot.get("model"), "chat"), messages, schemas, box, effort=bot.get("first_effort", cfg["api"]["chat_effort"]),
                            max_steps=step_cap(cfg["chat"].get("max_steps")), max_tokens=reply_tokens(cfg),
-                           source="chat", caller_id=room_id, cancel=cancel.is_set, on_reasoning=on_reasoning, on_content=on_content,
+                           source="chat", caller_id=room_id, bot_id=bot_id, cancel=cancel.is_set, on_reasoning=on_reasoning, on_content=on_content,
                            on_step=on_step, kind="session" if scheduled else
                            ("followup" if msg["bot_conversation"] else "chat"),
                            on_wait=on_wait,
@@ -614,6 +643,10 @@ class ChatManager:
                     msg["thinking"] = (msg["thinking"] + "\n\n" + "\n\n".join(between)).strip()
                     msg["text"] = steps[-1]
             msg["usage"] = {"input_tokens": res.input_tokens, "output_tokens": res.output_tokens, "calls": res.calls}
+            if getattr(res, "limited", ""):
+                # finished, but the model was stopped by its output limit ("length") or the provider's filter
+                # ("content_filter"): the text stays and the phone adds a short note (2026-12-02, was a cut-off error)
+                msg["limited"] = res.limited
         except Cancelled:
             batch.flush()
             msg["status"] = "stopped"
@@ -639,7 +672,8 @@ class ChatManager:
         final.pop("room", None)
         if cancel.is_set() or not self.dialogue.active(origin, room_id):
             final["status"] = "stopped"
-        if (room.get("kind") == "group" or msg["bot_conversation"]) and final["status"] == "done":
+        # A scheduled run or a wake-up may also end in [SILENT] (its note says so), also in a one-to-one chat.
+        if (room.get("kind") == "group" or msg["bot_conversation"] or scheduled) and final["status"] == "done":
             text = final.get("text") or ""
             if text.strip() == SILENT or (text.strip().startswith(SILENT) and len(text.strip()) < len(SILENT) + 3):
                 final["status"] = "silent"          # the bot chose to stay quiet; the phone hides it

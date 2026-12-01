@@ -370,7 +370,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(200, {"version": web_version()})
             return
         if path == "/api/phone":
-            self.send_json(200, {"ok": True, **app.phone.summary(), "via_phone": self.via_phone})
+            self.send_json(200, {"ok": True, **app.phone.summary(via_phone=self.via_phone), "via_phone": self.via_phone})
             return
         if path == "/api/mcp":
             from . import mcp_admin
@@ -544,7 +544,7 @@ class Handler(BaseHTTPRequestHandler):
         if state != "ok":
             self.page(410 if state != "unknown" else 404, title,
                       f"<h1>{t('pair.failed')}</h1><p>{t('pair.' + state)}</p>"
-                      f"<p>{t('pair.new')} <code>python snaplab.py pair</code></p>")
+                      f"<p>{t('pair.new.app')}</p>")
             return
         self.page(200, title, f"<h1>{t('pair.confirm')}</h1><p>{_esc(rec.get('label'))}</p>"
                   f"<p>{t('pair.until', expires=rec.get('expires', '')[:16].replace('T', ' '))}</p>"
@@ -749,9 +749,11 @@ class Handler(BaseHTTPRequestHandler):
             from . import mcp_admin
             action = str(b.get("action") or "")
             if action == "add":
+                marked = b.get("secret_env")          # names of environment values the user marked as secret
                 return mcp_admin.add(app, s("name"), command=b.get("command") or None, url=b.get("url") or None,
                                      env=b.get("env") or "", token=b.get("token") or None, label=b.get("label") or None,
-                                     chat=b.get("chat") is not False)
+                                     chat=b.get("chat") is not False,
+                                     secret_env=[str(k) for k in marked] if isinstance(marked, list) else None)
             if action == "import":
                 return mcp_admin.add_json(app, str(b.get("json") or ""), chat=b.get("chat") is not False)
             if action == "remove":
@@ -890,12 +892,15 @@ class Handler(BaseHTTPRequestHandler):
                 raise LookupError("no such room")
             if not app.summaries.pending(m.group(1)):
                 raise ValueError("there is nothing new to summarize")
-            return {"started": app.summaries.maybe_schedule(m.group(1), force=True)}
+            # asked by the user: it runs even while a failed summary waits before its next try
+            return {"started": app.summaries.maybe_schedule(m.group(1), force=True, asked=True)}
         if m := re.fullmatch(rf"/api/bots/({ID})/memory/tidy", path):
             b = app.store.bot(m.group(1))
             if not b:
                 raise LookupError("no such bot")
-            threading.Thread(target=lambda: app.tidy.tidy(b["id"], force=True), daemon=True).start()
+            # tidy_safe: a failure is logged and announced ("memory.tidy" with result "failed"), not lost in a thread
+            threading.Thread(target=lambda: app.tidy.tidy_safe(b["id"], force=True), daemon=True,
+                             name=f"tidy-{b['id']}").start()
             return {"started": True}
         if path == "/api/profile":
             text = s("text")

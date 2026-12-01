@@ -25,13 +25,47 @@ LIVE = {"running", "queued", "waiting", "review", "open", "active", "paused", "p
 
 
 class StateLedger:
+    """context/state.json holds one row per project, session, approval and task. It is read once per sync and kept
+    in memory while the file is unchanged (2026-12-02: every record() read and rewrote the whole file, so a sync
+    with 1,000 sessions took 5 s, before every model call of every bot)."""
+
+    STATE = "context/state.json"
+
     def __init__(self, app):
         self.app = app
+        self._cache = None          # ((mtime_ns, size), rows) as last read from the file
 
-    def record(self, kind, value):
+    def _load(self):
+        """The rows (under the store lock). Callers that change them write them with _save."""
+        st = self.app.store
+        try:
+            info = st.path(self.STATE).stat()
+            stamp = (info.st_mtime_ns, info.st_size)
+        except OSError:
+            stamp = None
+        if stamp is not None and self._cache is not None and self._cache[0] == stamp:
+            return self._cache[1]
+        rows = st.read_json(self.STATE, {})
+        rows = rows if isinstance(rows, dict) else {}
+        self._cache = (stamp, rows) if stamp is not None else None
+        return rows
+
+    def _save(self, rows):
+        self._cache = None          # read back once: the file has the guard's cleaning, the rows may not
+        self.app.store.write_json(self.STATE, rows)
+
+    def rows(self) -> dict:
+        """A copy of the current rows (readers outside the store lock must not see later changes)."""
+        with self.app.store.lock:
+            return dict(self._load())
+
+    def record(self, kind, value, rows=None):
+        """Update the row of one value. rows: the rows of a sync in progress; it writes them once at its end."""
         st = self.app.store
         with st.lock:
-            rows = st.read_json("context/state.json", {})
+            batch = rows is not None
+            if not batch:
+                rows = self._load()
             key = f"{kind}:{value['id']}"
             fields = {
                 "project": ("id", "name", "slug", "description", "test_command", "bot", "aliases", "brief_version", "shared_with"),
@@ -67,31 +101,38 @@ class StateLedger:
             row = {"id": value["id"], "kind": kind, "version": version, "source": rec["id"],
                    "sequence": int(prev.get("sequence", 0)) + 1, "observed_at": now, "value": body,
                    "permissions": tags}
-            rows[key] = row
-            st.write_json("context/state.json", rows)
+            if batch:
+                rows[key] = row
+            else:
+                rows = {**rows, key: row}       # the cached rows stay as read until the file is written
+                self._save(rows)
             return row
 
     def sync(self):
+        """Bring every row up to date: one read and at most one write of state.json for the whole sync."""
         st = self.app.store
         with st.lock:
             groups = {"project": st.projects(), "work": st.sessions(),
                       "approval": [q for q in st.questions() if q.get("kind") == "approval"],
                       "task": st.read_json("tasks.json", [])}
+            rows = dict(self._load())
+            before = dict(rows)
             for kind, values in groups.items():
                 for value in values:
-                    self.record(kind, value)
+                    self.record(kind, value, rows)
             # Retain tombstones when a recurring task is deleted.
             tids = {t["id"] for t in groups["task"]}
-            for row in st.read_json("context/state.json", {}).values():
+            for row in list(rows.values()):
                 if row["kind"] == "task" and row["id"] not in tids:
-                    self.record("task", {**row["value"], "status": "deleted"})
+                    self.record("task", {**row["value"], "status": "deleted"}, rows)
+            if rows != before:
+                self._save(rows)
 
     def concise(self, bot=None, limit=12, token_budget=1500):
         """P3 entry point: bounded, scoped facts and evidence; never invokes a model."""
         self.sync()
         scope = Scope.for_bot(self.app, bot)
-        rows = [r for r in self.app.store.read_json("context/state.json", {}).values()
-                if scope.allows(r["permissions"])]
+        rows = [r for r in self.rows().values() if scope.allows(r["permissions"])]
         since = (bot or {}).get("context_since")
         if since:                     # the bot was started afresh: what was already over by then is left out
             since = instant(since)

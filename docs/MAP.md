@@ -39,8 +39,8 @@ flowchart LR
 
 ### Bots and chat
 - `chat.py`: who answers and in what order, streaming replies, question cards. In groups, `@Name` answers first and
-  every member may choose `[SILENT]`. Cards can be closed without an answer (`chat.dismiss`, `POST /api/questions/dismiss`;
-  the bot is not told).
+  every member may choose `[SILENT]`; a scheduled run or a wake-up may answer `[SILENT]` in any chat (hidden, since
+  1.2.1). Cards can be closed without an answer (`chat.dismiss`, `POST /api/questions/dismiss`; the bot is not told).
 - `uploads.py`: photos and files the user sends to a chat: upload checks, what the model receives,
   `read_attachment`, and copies into a SnapCode workspace (`from_chat/`).
 - Memory lane 1 (`context.auto_recall`): before each reply the latest message is looked up in the archive, and at
@@ -69,7 +69,8 @@ flowchart LR
   `rustxng.py` installs RustXNG on the first start when it is missing (pinned release, SHA-256 checked) and starts it
   on every start; its profile (full by default, standard, clean) is chosen in Settings > Web search.
 - `mcp_admin.py`: MCP servers added in Settings (`data/mcp_servers.json`, secrets in the OS credential store);
-  each is tested before it is saved, and `app.reload_mcp()` applies changes without a restart.
+  each is tested before it is saved, and `app.reload_mcp(only=name)` applies a change without a restart, restarting
+  only that server.
 
 ### SnapCode (background work)
 - `sessions.py`: creating a session, running a turn, result cards, merging. A session works in its own git worktree
@@ -80,8 +81,26 @@ flowchart LR
 - `harnesses/remote.py`: sends a turn to the Linux workspace over SSH and brings back records, plan changes and
   files. Only changed files move: SnapLab sends a manifest of SHA-256 digests, the worker asks for what it lacks,
   and returns only changed and deleted files. The worker keeps job folders between turns and copies identical
-  files from earlier jobs of the same project.
-- `harnesses/remote_worker.py`: the worker side (sent with each turn).
+  files from earlier jobs of the same project. How a turn ends (since 1.2.1):
+  - The agent's own "done" (Codex `turn.completed`, Pi's final message) decides; a model request that failed on
+    the way and was retried, an exit code after "done", a report in another language or a missing summary no
+    longer fail it. A file that holds a secret value stays on the worker alone (named on the result card).
+  - Stop: the first press sends one byte on the worker's stdin; the worker ends the agent and still returns the
+    files made so far (`complete` with `stopped`). A second press, or a Stop before the agent started, ends SSH at
+    once.
+  - Work that never reached this PC (a restart or update during the turn, a broken connection, a second Stop, a
+    failed file return) stays in the job folder: the session's next turn keeps it where this PC's copy has not
+    changed since that turn began (`remote_worker.adoptable`, the manifest of the turn's start in
+    `~/.local/state/snaplab-manifest/<sid>.base.json`) and returns it. Only a file this PC changed as well is kept
+    aside in a recovery folder, which the result card names.
+  - A model problem that waiting does not fix (no key, a refused key 401/403, payment 402, an unknown model 404, a
+    model that is gone or is an app on this PC) is answered by the translator as final (`proxy._Handler._permanent`,
+    `Translator.fatal`); the turn ends at once with that reason and its files. Busy servers, 5xx and network
+    errors are retried by the agents without a limit. A session does not start with a model that cannot serve it
+    (`remote.model_ready`, also the harnesses' `available()`).
+- `harnesses/remote_worker.py`: the worker side (sent with each turn). It waits without a time limit for an earlier
+  worker of the same session (until SnapLab disconnects), and ends a Codex that stays after `turn.completed` after
+  60 s, as finished.
 - `harnesses/adapters.py`: turns Pi and Codex records into one format.
 - `harnesses/desktop.py`, `browser.mjs`, `capture.*`, `keep.py`: the private desktop, the Chrome the agent drives,
   screenshots, and processes kept until the end of a turn. `desktop.py marks` numbers clickable things so the
@@ -96,15 +115,18 @@ flowchart LR
   the debugging port never leaves the job. Frames (Page.startScreencast, JPEG, only while someone watches) and the
   state go to the page as server-sent events (`/api/browser/<id>/live`); input is `POST /api/browser/<id>`. While
   the user holds control, `browser.mjs` and `desktop.py` input wait, and a phone viewer gets pages laid out for its
-  screen (device-metrics emulation, cleared on hand back). A turn that starts while the panel's own browser runs
-  closes it first (Chrome exits cleanly, so cookies are written); the turn's worker waits up to 90 s for the job
-  lock. Typed text is never logged or archived.
+  screen (device-metrics emulation, cleared on hand back; also for a phone that joins a browser already shown).
+  Between turns a restored tab on a local address (the last turn's own server) shows a blank page. A turn that
+  starts while the panel's own browser runs closes it first (Chrome exits cleanly, so cookies are written); the
+  turn's worker waits for the job lock. Typed text is never logged or archived.
 - `harnesses/base.py`, `contract.py`: the harness interface and its check.
 - `harnesses/codex.py`, `pi.py`, `bot.py`, `tests.py`: the harnesses (Codex, Pi, bot only, tests only).
 - `harnesses/wsl.py`, `wsl_network.py`, `wsl_runtime.py`: starting and sharing the WSL workspace, its network relay
   and its sandbox.
 - `proxy.py`: the translator. Codex and Pi call it as their model; it converts Responses API requests to Chat
-  Completions and keeps the API key out of the workspace.
+  Completions and keeps the API key out of the workspace. On WSL it also carries the job's Internet connections
+  (CONNECT). Its error and cut-off flags describe the latest request; only the user's own `sessions.max_api_calls`
+  refuses requests.
 - `plan.py`: reads the `.snaplab/PLAN.md` checklist, also while a turn runs.
 - `attachments.py`: delivers SnapCode results (images, files) to the chat.
 - `gitops.py`, `evidence.py`, `testparse.py`: git operations, file digests and test results.
@@ -116,7 +138,8 @@ flowchart LR
 - `get_session(events=N)` and `list_sessions(status="active")` let a bot look at progress when it wants to.
 - Experiment (2026-11-22, on by default since 1.1.6): `decision_watch.py`. While on (Settings > Experiments) and
   `OPENROUTER_API_KEY` is set, every 2 minutes it looks at running SnapCode sessions and bot replies being written.
-  Work without progress for 10 minutes is described to a decision model (OpenRouter's `liquid/d1.2-ultra`, key `OPENROUTER_API_KEY`) with one yes/no
+  Work without progress for 10 minutes (a model writing its reply counts as progress, `Translator.activity`) is
+  described to a decision model (OpenRouter's `liquid/d1.2-ultra`, key `OPENROUTER_API_KEY`) with one yes/no
   question; at 0.6 or more a bot is woken (the session's bot, or the lead bot for a stuck reply, or the owner's
   phone when the lead itself is stuck). Nothing is stopped. Values are in config `decision_watch`; decisions are
   logged to `data/decision-watch.jsonl`.
@@ -134,8 +157,11 @@ flowchart LR
   by words only. "recall": {"semantic": false} turns it off.
 - `memory.py`, `facts.py`, `ledger.py`, `temporal.py`, `summary_schema.py`: notes, facts with sources, approval and
   state records, time handling and room summaries.
-- `background.py`: room summaries and the nightly memory tidy (always behind chats).
-- `qwen_log.py`: a local log of model calls for troubleshooting.
+- `background.py`: room summaries and the nightly memory tidy (always behind chats). A failed summary waits for
+  more messages or a growing delay before it is tried again.
+- `qwen_log.py`: a local log of model calls for troubleshooting (days older than config `qwen_log.keep_days`, 30,
+  are removed). Its context variables `caller_id` and `caller_bot` say which room or session and which bot a model
+  call belongs to, for the usage records.
 
 ### Server and screens
 - `server.py`: HTTP and server-sent events (standard library only). `auth.py`: device pairing, and the Tailscale
@@ -162,7 +188,8 @@ flowchart LR
 - First run: the setup page (a key, or "Use an AI app on this PC": `POST /api/setup/cli` adds a signed-in Claude Code
   or Codex CLI and makes it the default; only before onboarding), onboarding (first bot), then a four-card tour (`showTour` in app.js) that ends
   with Set up / Not now for phone access (`renderPhone`, also under Settings).
-- `deploy.py`: restarts by an updater: cut-off replies and sessions are resumed after the new version starts.
+- `deploy.py`: restarts by an updater: cut-off replies and sessions are resumed after the new version starts. After
+  any restart, a room whose newest message is the user's unanswered one gets its turn (`chat.answer_waiting`).
 - `migrate.py`: data migrations between versions.
 - `web/app.js`: the whole UI (no framework, no build). `web/i18n/{en,ja,ru}.js` hold the text, `web/app.css` the
   look, `web/sw.js` and `web/update.js` updates and draft protection.

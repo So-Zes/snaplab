@@ -22,9 +22,15 @@ class StdioClientTest(unittest.TestCase):
         self.assertEqual(client.instructions, "A test server with an echo tool.")
         self.assertEqual(client.call_tool("echo", {"text": "hi"}), ("echo: hi", False))
         self.assertEqual(client.call_tool("env_set", {})[0], "set")
-        client.close()
-        # Started again on the next use.
+        # A program that exited by itself is started again on the next use.
+        client.proc.kill()
+        client.proc.wait(10)
         self.assertEqual(client.call_tool("echo", {"text": "again"})[0], "echo: again")
+        # A closed client is not (2026-12-02: it started a copy nobody stopped).
+        client.close()
+        with self.assertRaises(MCPError):
+            client.call_tool("echo", {"text": "after close"})
+        self.assertIsNone(client.proc)
 
     def test_a_server_that_exits_reports_its_last_words(self):
         client = StdioMCPClient("broken", sys.executable, ["-c", "import sys; print('no such package', file=sys.stderr)"], timeout_s=10)

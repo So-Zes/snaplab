@@ -380,6 +380,14 @@
       case "dashboard.updated": S.dashboard = ev.dashboard; if (r.name === "dashboard") render(); break;
       case "room.summary": if (S.summarySheet && S.summarySheet.room === ev.room && document.body.contains(S.summarySheet.sh.panel)) S.summarySheet.fill(); break;
       case "memory.updated": if (r.name === "bot" && S.memoryCard && S.memoryCard.bot === ev.bot) S.memoryCard.load(); break;
+      // "Tidy now" runs in the background; its outcome comes back here (tidied / kept / skipped / failed).
+      case "memory.tidy": {
+        const who = (bot(ev.bot) || {}).name || "";
+        if (ev.result === "failed") toast(t("bot.memory.tidy.failed", { name: who, why: t("err.code." + (ev.error_code || "internal")) }), "bad");
+        else toast(t("bot.memory.tidy." + (ev.result || "tidied"), { name: who }));
+        if (r.name === "bot" && S.memoryCard && S.memoryCard.bot === ev.bot) S.memoryCard.load();
+        break;
+      }
       case "usage.updated": S.usage = ev.usage; if (r.name === "dashboard") renderUsageCard(); else if (r.name === "home") renderHomeUsage(); else if (r.name === "usage") refreshUsageSoon(); break;
       case "settings.updated": S.settings = ev.settings; applyTheme(); break;
       case "tasks.updated": S.tasks = ev.tasks; if (["home", "dashboard"].includes(r.name)) render(); else if (r.name === "bot" && S.insideTasks) S.insideTasks(); break;
@@ -1555,7 +1563,7 @@
       if (c.name === "ask_user" && m.question) return;          // the question card below says it already
       const st = c.status === "running" ? h("span", { class: "spinner sm" }) : c.status === "error" ? icon("x", "bad") : c.status === "waiting" ? icon("clock", "warn") : icon("check", "good");
       const waiting = c.status === "waiting" && c.name !== "ask_user";
-      const verb = waiting ? t("tool.waiting") : toolVerb(c.name);
+      const verb = waiting ? t("tool.waiting") : c.status === "error" ? toolFailed(c.name) : toolVerb(c.name);
       const inner = [icon(waiting ? "shield" : ic, "tool-ic"), h("span", { class: "tool-verb" }, verb), c.label ? h("span", { class: "tool-label" }, c.label) : null, st];
       w.appendChild(c.ref ? h("a", { class: "tool st-" + c.status, href: c.ref }, inner) : h("div", { class: "tool st-" + c.status, title: c.detail || "" }, inner));
     });
@@ -1567,6 +1575,10 @@
     bubble.classList.add("folded");
     const more = h("button", { class: "fold-btn", type: "button", onclick: () => { bubble.classList.toggle("folded"); more.textContent = t(bubble.classList.contains("folded") ? "msg.more" : "msg.less"); } }, t("msg.more"));
     return h("div", { class: "fold-wrap" }, bubble, more);
+  }
+  function toolFailed(name) {
+    const key = "tool.fail." + name, v = t(key);
+    return v !== key ? v : t("tool.failed", { verb: toolVerb(name) });
   }
   function toolVerb(name) {
     const key = "tool." + name, v = t(key);
@@ -1620,7 +1632,7 @@
       return h("div", { class: "attachment-card" },
         image ? h("button", { type: "button", class: "attachment-image", "aria-label": t("attachment.enlarge", { name: a.name }), onclick: () => attachmentViewer(a) }, image) : null,
         h("div", { class: "attachment-info" },
-          a.kind === "html" ? h("div", { class: "attachment-type" }, t("attachment.html_file")) : null,
+          a.kind === "html" ? h("div", { class: "attachment-type" }, t("attachment.html_file"), h("span", { class: "attachment-hint" }, " · " + t("attachment.html.open"))) : null,
           h("div", { class: "attachment-name" }, a.name),
           a.caption ? h("p", { class: "attachment-caption" }, a.caption) : null,
           h("span", { class: "attachment-size" }, num(Math.max(1, Math.ceil((a.size || 0) / 1024))) + " KB")),
@@ -1682,6 +1694,8 @@
         toolsEl(m),
         h("div", { class: "bubble" + (m.text ? "" : " empty-bubble") + (m.needs_you ? " needs" : "") }, body),
         attachmentsEl(m),
+        // A reply that reached the model's output limit (or its content filter) is complete but shortened.
+        m.limited ? h("p", { class: "hint limited-note" }, icon("alert"), " ", t("msg.limited." + (m.limited === "content_filter" ? "filter" : "length"))) : null,
         m.needs_you ? h("div", { class: "needs-flag" }, icon("inbox"), t("msg.needs_you")) : null,
         m.pending_ok && m.question && (!m.question.status || m.question.status === "open") ? h("div", { class: "pending-ok" }, icon("shield"), t("msg.pending_ok")) : null,
         status, q,
@@ -2287,7 +2301,9 @@
           h("div", { class: "hero-sub" }, h("span", { class: "harness-chip" }, s.harness !== "bot" ? icon("shield") : null, harnessLabel(s.harness)), h("span", {}, starter), s.turns ? h("span", {}, t(s.turns === 1 ? "session.turn1" : "session.turns", { n: s.turns })) : null))),
       s.doing ? h("div", { class: "hero-now doing" }, h("span", { class: "spinner sm" }), h("span", { class: "now-kind" }, t("work.now")), h("span", { class: "now-step" }, s.doing))
         : nowEv ? h("div", { class: "hero-now" }, h("span", { class: "spinner sm" }), h("span", { class: "now-kind" }, t("ev." + nowEv.kind)), h("span", { class: "now-text" }, (nowEv.text || "").split("\n")[0].slice(0, 160))) : null,
-      running ? h("button", { class: "btn danger small", type: "button", onclick: stopSession }, icon("stop"), t("session.stop")) : null,
+      // The first Stop asks the workspace to end the agent and send the files back ("stopping"); a second one cuts at once.
+      running && s.stopping ? h("div", { class: "hero-now stopping" }, h("span", { class: "spinner sm" }), h("span", {}, t("session.stopping"))) : null,
+      running ? h("button", { class: "btn danger small", type: "button", onclick: stopSession }, icon("stop"), t(s.stopping ? "session.stop.now" : "session.stop")) : null,
       ["codex", "pi"].includes(s.harness) ? h("a", { class: "btn small", href: "#/browser/" + s.id }, icon("globe"), t(running ? "browser.watch" : "browser.open")) : null,
       s.branch ? h("div", { class: "hero-branch" }, icon("branch"), h("code", {}, s.branch), s.merged ? h("span", { class: "chip tiny good" }, t("session.merged")) : null) : null,
       st === "review" ? h("button", { class: "btn good", type: "button", onclick: markReviewed }, icon("review"), t("session.reviewed")) : null,
@@ -2307,10 +2323,19 @@
         h("div", { class: "ex-text md", html: md(s.last_prompt || "") })),
       h("div", { class: "ex reply" }, h("span", { class: "ex-who" }, t("session.reply")), s.last_message ? h("div", { class: "ex-text md", html: md(s.last_message) }) : h("div", { class: "ex-text muted" }, running || !S.sessionDetail[s.id] ? h("span", { class: "dots" }, h("i"), h("i"), h("i")) : t("session.noreply"))));
     const delivered = attachmentsEl(s.result || {});
+    // Files of an earlier cut-off turn kept aside on the workspace, and files not brought back because they hold a secret.
+    const res = s.result || {};
+    const kept = res.recovery && (res.recovery.paths || []).length ? h("p", { class: "hint warn-text" }, icon("alert"), " ",
+      t("session.recovery", { folder: res.recovery.folder || "", files: (res.recovery.paths || []).slice(0, 5).join(", ") })) : null;
+    const dropped = (res.dropped_files || []).length ? h("p", { class: "hint warn-text" }, icon("shield"), " ",
+      t("session.dropped", { files: res.dropped_files.slice(0, 5).join(", ") })) : null;
     const desktop = running && s.screen_seq ? h('div', {class:'card desktop-live'},
       h('h3', {class:'card-h'}, t('session.desktop')),
-      h('img', {src:'/api/sessions/' + s.id + '/screen?v=' + s.screen_seq, alt:t('session.desktop'), style:{width:'100%',height:'auto'}})) : null;
+      h('img', {src:'/api/sessions/' + s.id + '/screen?v=' + s.screen_seq, alt:t('session.desktop'), style:{width:'100%',height:'auto'}}),
+      h('p', {class:'hint'}, t('session.desktop.hint'))) : null;
     if (delivered) last.appendChild(delivered);
+    if (kept) last.appendChild(kept);
+    if (dropped) last.appendChild(dropped);
     const files = (s.changed_files || []);
     const filesCard = files.length ? h("div", { class: "card" }, h("h3", { class: "card-h" }, t("session.changed"), h("span", { class: "count" }, String(files.length))),
       h("div", { class: "files" }, files.slice(0, 60).map((f) => h("div", { class: "file-row" }, h("span", { class: "fchg " + f.change }, f.change[0].toUpperCase()), h("code", {}, f.path))))) : null;
@@ -2682,7 +2707,9 @@
     const meter = h("div", { class: "slots" }, Array.from({ length: slots.count || 3 }, (_, i) => h("span", { class: "slot" + (i < slots.in_use ? " on" : "") + (i < (slots.mine || 0) ? " mine" : "") })));
     const key = u.key || {};
     let keyText = t("dash.key.none"), keyCls = "";
-    if (!key.set) { keyText = t("dash.key.missing"); keyCls = "bad"; }
+    const chatModel = (S.models || []).find((m) => m.name === ((S.routing || {}).chat || (S.routing || {}).default));
+    if (chatModel && chatModel.cli) keyText = t("home.key.app");          // same words as Home: talking through an app on this PC
+    else if (!key.set) { keyText = t("dash.key.missing"); keyCls = "bad"; }
     else if (key.days_left != null) { keyText = key.days_left < 0 ? t("dash.key.expired") : key.days_left === 0 ? t("dash.key.today") : t("dash.key.days", { n: key.days_left }); keyCls = key.days_left < 7 ? "warn" : ""; }
     const today = u.today || {};
     const week = u.week || [];
@@ -2899,7 +2926,12 @@
     const model = (id) => { const x = (S.models || []).find((mm) => mm.name === id); return x ? x.label || id : id; };
     const srcName = (id) => { const s = t("usage.src." + id); return s === "usage.src." + id ? id : s; };
     const bots = {};
-    d.callers.forEach((c) => {
+    // Since 1.2.1 each call records its bot (groups too): d.bots. Older days only know the room, so fall back.
+    if (Array.isArray(d.bots)) d.bots.forEach((r) => {
+      const b0 = r.id && bot(r.id);
+      bots[r.id || ""] = { ...r, name: b0 ? b0.name : r.id ? (r.name || r.id) : t("usage.bot.none"), lead: b0 ? avatar(b0, "xs") : icon("grid") };
+    });
+    else d.callers.forEach((c) => {
       const b0 = c.bot && bot(c.bot);
       const k = b0 ? b0.id : "";
       const row = bots[k] = bots[k] || { id: k, name: b0 ? b0.name : t("usage.bot.none"), lead: b0 ? avatar(b0, "xs") : icon("grid"), calls: 0, input_tokens: 0, output_tokens: 0, errors: 0 };
@@ -3256,8 +3288,8 @@
         out.innerHTML = "";
         if (!j.results.length) { out.appendChild(h("p", { class: "lead-text" }, t("archive.none"))); return; }
         j.results.forEach((r) => out.appendChild(h("button", { class: "arc-row", type: "button", onclick: () => recordSheet(r.id) },
-          h("div", { class: "arc-top" }, h("span", { class: "arc-kind k-" + r.kind }, t("archive.kind." + r.kind)), h("span", { class: "arc-where" }, r.title || r.where), h("span", { class: "arc-time" }, relTime(r.ts))),
-          h("div", { class: "arc-snip" }, r.snippet))));
+          h("div", { class: "arc-top" }, h("span", { class: "arc-kind k-" + r.kind }, t("archive.kind." + r.kind)), h("span", { class: "arc-where" }, arcTitle(r)), h("span", { class: "arc-time" }, relTime(r.ts))),
+          h("div", { class: "arc-snip" }, arcSnippet(r)))));
       } catch (e) { out.innerHTML = ""; fail(e); }
     };
     btn.addEventListener("click", run);
@@ -3268,6 +3300,16 @@
     return { el, count: (n, ix) => { countEl.textContent = t("archive.count", { n: S.lang === "ru" ? n : num(n) }); semEl.textContent = semantic(ix); semEl.hidden = !semEl.textContent; } };
   }
 
+  // The shared notes about the user are stored with an English title; tool records are JSON. Show both in words.
+  function arcTitle(r) { return r.title === "about the user" ? t("settings.you") : (r.title || r.where); }
+  function arcSnippet(r) {
+    const s = String(r.snippet || "");
+    if (r.kind === "tool" && /^\s*[{\[]/.test(s)) {
+      try { const o = JSON.parse(s); return Object.entries(o).map(([k, v]) => k + ": " + (typeof v === "string" ? v : JSON.stringify(v))).join(" · "); }
+      catch (e) { return s.replace(/[{}"\[\]]/g, " ").replace(/\s+/g, " ").trim(); }
+    }
+    return plain(s);
+  }
   async function recordSheet(id) {
     const body = h("div", { class: "record" }, h("div", { class: "saw-loading" }, h("span", { class: "spinner" })));
     const sh = sheet(t("archive.record"), body);
@@ -3486,41 +3528,52 @@
     const command = h("input", { class: "input mono", autocomplete: "off", spellcheck: "false",
       placeholder: "npx -y @modelcontextprotocol/server-filesystem C:\\Users\\you\\Documents" });
     const env = h("textarea", { class: "input mono", rows: "3", spellcheck: "false", placeholder: "API_KEY=..." });
+    // Values whose names say KEY, TOKEN, SECRET or PASSWORD are hidden anyway; other names can be marked here.
+    const secretNames = h("input", { class: "input mono", autocomplete: "off", spellcheck: "false", placeholder: "VAULT_PASS, LOGIN" });
     const url = h("input", { class: "input mono", type: "url", placeholder: "https://example.com/mcp", autocomplete: "off" });
     const token = h("input", { class: "input", type: "password", autocomplete: "off", placeholder: t("mcp.token.ph") });
     const chat = h("input", { type: "checkbox", checked: true });
     const status = h("p", { class: "hint mcp-status", role: "status" });
     const fields = {
       json: [field(t("mcp.json"), json), h("p", { class: "hint" }, t("mcp.json.hint"))],
-      command: [field(t("mcp.name"), name), field(t("mcp.command"), command), field(t("mcp.env"), env), h("p", { class: "hint" }, t("mcp.env.hint"))],
+      command: [field(t("mcp.name"), name), field(t("mcp.command"), command), field(t("mcp.env"), env), h("p", { class: "hint" }, t("mcp.env.hint")),
+        field(t("mcp.secret"), secretNames), h("p", { class: "hint" }, t("mcp.secret.hint"))],
       url: [null, field(t("mcp.url"), url), field(t("mcp.token"), token)],
     };
     // One name input moves between the "command" and "url" lists (a DOM node can only be in one place).
     const nameRow = fields.command[0];
     fields.url[0] = nameRow;
     const box = h("div", { class: "mcp-fields" });
-    const show = () => { box.replaceChildren(...fields[mode]); status.textContent = ""; };
+    const where = h("p", { class: "hint" });
+    // The note fits the way the server is added: a command runs on this PC; a URL is a server somewhere else.
+    const show = () => { box.replaceChildren(...fields[mode]); status.textContent = ""; status.classList.remove("bad-text"); where.textContent = t(mode === "url" ? "mcp.where.url" : "mcp.where"); };
     const go = h("button", { class: "btn primary", type: "button" }, icon("check"), t("mcp.addgo"));
     go.addEventListener("click", async () => {
+      // The same rule as the server (mcp_admin.normalize_name), said in the user's language before anything is sent.
+      const cleaned = name.value.trim().toLowerCase().replace(/[^a-z0-9]/g, "").replace(/^[0-9]+/, "");
+      if (mode !== "json" && !/^[a-z][a-z0-9]{1,15}$/.test(cleaned)) {
+        status.textContent = t("mcp.name.bad"); status.classList.add("bad-text"); name.focus(); return;
+      }
+      status.classList.remove("bad-text");
       go.disabled = true;
       status.replaceChildren(h("span", { class: "spinner" }), " " + t("mcp.testing"));
       try {
         const body = mode === "json" ? { action: "import", json: json.value, chat: chat.checked }
           : { action: "add", name: name.value, chat: chat.checked,
-              ...(mode === "command" ? { command: command.value, env: env.value } : { url: url.value, token: token.value }) };
+              ...(mode === "command" ? { command: command.value, env: env.value, secret_env: secretNames.value.split(/[\s,、]+/).filter(Boolean) } : { url: url.value, token: token.value }) };
         const j = await api("/api/mcp", body);
         env.value = ""; token.value = "";
         paint(j.servers);
         const bad = (j.results || []).filter((r) => !r.ok);
-        if (bad.length) { status.textContent = bad.map((r) => r.name + ": " + r.error).join("\n"); go.disabled = false; return; }
+        if (bad.length) { status.textContent = bad.map((r) => r.name + ": " + r.error).join("\n"); status.classList.add("bad-text"); go.disabled = false; return; }
         toast(t("mcp.added"));
         sh.close();
-      } catch (e) { status.textContent = e.message || t("err.generic"); go.disabled = false; }
+      } catch (e) { status.textContent = e.message || t("err.generic"); status.classList.add("bad-text"); go.disabled = false; }
     });
     show();
     sh = sheet(t("mcp.add"), [seg, box,
       h("label", { class: "toggle-row" }, h("span", {}, t("mcp.chat.long")), h("span", { class: "switch" }, chat, h("span", { class: "knob" }))),
-      h("p", { class: "hint" }, t("mcp.where")), status, h("div", { class: "qcard-actions" }, go)]);
+      where, status, h("div", { class: "qcard-actions" }, go)]);
   }
 
   function backgroundCard() {
@@ -3680,11 +3733,13 @@
     } });
     const facts = [t("settings.watch.model", { model: w.model, minutes: w.quiet_minutes })];
     if (w.enabled && w.key_set) facts.push(t("settings.watch.stats", { checks: w.checks, asked: w.asked, woke: w.woke, cost: Number(w.cost_usd || 0).toFixed(4) }));
-    return h("div", { class: "card form" }, h("h3", { class: "card-h" }, icon("spark"), t("settings.watch")),
+    // Without its key the watch sends nothing: say so at the top, next to the switch, not only in the small print.
+    const state = !w.enabled ? null : w.key_set ? h("span", { class: "tag good" }, t("settings.watch.running")) : h("span", { class: "tag" }, t("settings.watch.idle"));
+    return h("div", { class: "card form" }, h("h3", { class: "card-h" }, icon("spark"), t("settings.watch"), state),
       h("label", { class: "toggle-row" }, h("span", {}, t("settings.watch.on")), h("span", { class: "switch" }, cb, h("span", { class: "knob" }))),
+      !w.key_set ? h("p", { class: "hint warn-text" }, icon("alert"), " ", t("settings.watch.nokey", { env: w.key_env })) : null,
       h("p", { class: "hint" }, t("settings.watch.about")),
       facts.map((x) => h("p", { class: "hint" }, x)),
-      !w.key_set ? h("p", { class: "hint bad-text" }, t("settings.watch.nokey", { env: w.key_env })) : null,
       w.last_error ? h("p", { class: "hint bad-text" }, t("settings.watch.error", { why: w.last_error })) : null);
   }
 
@@ -3802,7 +3857,7 @@
     const lang = window.snapPickLang(navigator.language);
     S.lang = lang;
     app.appendChild(h("main", { class: "gate" }, h("div", { class: "gate-card" }, h("img", { class: "gate-logo", src: "/logo.png", alt: "SnapLab" }),
-      h("h1", {}, t("err.notpaired")), h("p", {}, t("err.notpaired.body")), h("pre", {}, "python snaplab.py pair --label phone"))));
+      h("h1", {}, t("err.notpaired")), h("p", {}, t("err.notpaired.body")))));
   }
 
   async function start() {

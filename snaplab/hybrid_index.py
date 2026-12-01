@@ -132,13 +132,17 @@ def match_terms(q: str) -> list[str]:
 def query_terms(q: str) -> tuple[list[str], bool]:
     """match_terms, and whether the query is such a sentence."""
     qn, out = norm(q), []
+    # Punctuation and search syntax around a word go too (2026-12-02: "deploy." "deploy*" "-deploy" found nothing,
+    # because the whole-word check compared the raw piece). "+" stays: C++.
+    edge = "\"'()[]{}?!？！「」『』" + TRAIL + "*-#、。・‘“"
     for t in SPACES.split(qn):
-        t = t.strip("\"'()[]{}?!？！「」『』")
+        t = t.strip(edge)
         if t and t not in out:
             out.append(t)
     sentence = False
     if len(out) <= 1:
         for p in PIECE_SPLIT.split(qn):
+            p = p.strip(edge)
             if p and len(p) >= 2 and p not in out:
                 out.append(p)
                 sentence = True

@@ -210,7 +210,7 @@ class ContextBuilder:
             parts.append(f"## {p['name']} (id {p['id']}) - BRIEF.md\n" + clip_tokens(text, each))
         if not parts:
             return ""
-        return "# Briefs of projects you may read (shared projects are read-only)\n\n" + "\n\n".join(parts)
+        return "# Briefs of the projects you look after (owned by you or shared with you)\n\n" + "\n\n".join(parts)
 
     def learn(self, room_id: str, estimate: int, real: int) -> None:
         """Correct the token estimate with what the server counted (usage.prompt_tokens of the first call).
@@ -248,9 +248,11 @@ class ContextBuilder:
                                               mcp_client.chat_note(getattr(self.app, "plugin_tools", None) or {})) if x),
             "room": prompts.room_block(lang=lang, call_user=bot.get("call_user") or settings.get("user_name", ""),
                                        bot=bot, room=room, members=members, model=model),
-            "memory": ("# Your memory (" + f"{len(memory)}/{mem_limit} characters used" + ")\n"
+            "memory": ("# Your memory (" + (f"{len(memory)}/{mem_limit} characters used" if mem_cap != float("inf")
+                                            else f"{len(memory)} characters, no size limit") + ")\n"
                        + clip_newest(memory.strip(), int(cfg["memory_tokens"]))) if memory.strip() else "",
-            "user": ("# About the user (shared by all bots; the lead bot keeps it, the user can edit it)\n"
+            "user": ("# About the user (shared by all bots; any bot adds to it with write_memory about=\"user\", "
+                     "the user can edit it in Settings)\n"
                      + clip_newest(st.user_note().strip(), int(cfg["user_tokens"]), keep_head=1)) if st.user_note().strip() else "",
             "briefs": self.briefs(bot, int(cfg["brief_tokens"])),
             "fresh": ("# This chat was started afresh on " + str(fresh.get("at"))[:16].replace("T", " ") + "\n"

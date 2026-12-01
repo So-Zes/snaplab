@@ -31,6 +31,8 @@ HELPERS = ("capture.py", "capture.mjs", "browser.mjs", "keep.py", "desktop.py")
 MOUSE = {"down": "mousePressed", "up": "mouseReleased", "move": "mouseMoved"}
 BUTTONS = ("none", "left", "middle", "right")
 SCHEMES = ("http", "https", "about")
+# An address on the job itself: served only by a turn's own programs, which end with the turn.
+LOCAL_URL = re.compile(r"^https?://(?:localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[::1?\])(?::\d+)?(?:[/?#]|$)", re.I)
 
 
 class BrowserError(ValueError):
@@ -125,6 +127,24 @@ class LiveBrowser:
                 self.thread.start()
         if first and self.status == "ready":
             threading.Thread(target=self._cast, args=(True,), daemon=True).start()
+        elif self.status == "ready":
+            threading.Thread(target=self._refresh, daemon=True).start()
+
+    def _refresh(self) -> None:
+        """Another device joined a browser that is already shown: read the tabs again, lay the page out for a phone
+        and send a fresh picture (2026-12-02: a phone that joined saw the page at the PC's size, with no address
+        and no tabs)."""
+        try:
+            infos = self.cmd("Target.getTargets").get("targetInfos") or []
+        except BrowserError:
+            return
+        with self.lock:
+            for info in infos:
+                if info.get("type") == "page" and not str(info.get("url", "")).startswith(("devtools:", "chrome-extension:")):
+                    self.targets[info["targetId"]] = {"url": info.get("url", ""), "title": info.get("title", "")}
+        self._fit()
+        self._still_frame()
+        self._changed()
 
     def remove_viewer(self, phone: tuple[int, int] | None = None) -> None:
         with self.lock:
@@ -172,6 +192,7 @@ class LiveBrowser:
                 self.thread = None
                 self.status, self.mode, self.session, self.casting = "idle", None, None, False
                 self.targets, self.active, self.dialog = {}, None, None
+                self.frame = None        # no old picture next to an empty address and tab list (2026-12-02)
                 again = self.viewers > 0 and not self.m.stopping     # someone opened the panel as this loop ended
                 if again:
                     self.thread = threading.Thread(target=self._run, name="browser-" + self.sid, daemon=True)
@@ -401,6 +422,8 @@ class LiveBrowser:
                 for info in infos:
                     if info.get("type") == "page" and not str(info.get("url", "")).startswith(("devtools:", "chrome-extension:")):
                         self.targets[info["targetId"]] = {"url": info.get("url", ""), "title": info.get("title", "")}
+            if self.mode == "host":
+                self._blank_local_pages()
             self._pick(True)
             with self.lock:
                 self.status = "ready"
@@ -409,6 +432,28 @@ class LiveBrowser:
                 self._cast(True)
         except BrowserError as e:
             self.app.log(f"browser {self.sid}: not ready ({e})")
+
+    def _blank_local_pages(self) -> None:
+        """Between turns nothing of the job runs but this browser, so a restored tab on a local address (the last
+        turn's own server) can only show Chrome's "This site can't be reached" (2026-12-02: a finished session
+        reopened http://127.0.0.1:33477/index.html). Such a tab shows a blank page instead."""
+        with self.lock:
+            dead = [tid for tid, t in self.targets.items() if LOCAL_URL.match(str(t.get("url") or ""))]
+        for tid in dead:
+            try:
+                session = self.cmd("Target.attachToTarget", {"targetId": tid, "flatten": True}).get("sessionId")
+                try:
+                    self.cmd("Page.navigate", {"url": "about:blank"}, session, 10)
+                finally:
+                    try:
+                        self.cmd("Target.detachFromTarget", {"sessionId": session}, timeout=5)
+                    except BrowserError:
+                        pass
+            except BrowserError:
+                continue
+            with self.lock:
+                if tid in self.targets:
+                    self.targets[tid] = {"url": "about:blank", "title": ""}
 
     def _visible(self, tid: str) -> bool:
         session = self.cmd("Target.attachToTarget", {"targetId": tid, "flatten": True}).get("sessionId")

@@ -36,7 +36,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from .agent import LoopResult
+from .agent import LoopResult, fit_bridge_result
 from .llm import ApiError, Cancelled, Reply
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -269,7 +269,7 @@ class ToolBridge:
                 if res.stop:
                     turn.stopped = True
                 failed = res.content.startswith("Error")
-                out = _text(res.content, failed)
+                out = _text(fit_bridge_result(res), failed)      # whole, or cut between items with a pointer to the rest
                 for image in res.images or []:          # read_attachment shows an image (MCP image content)
                     out["content"].append({"type": "image", "data": image["data"], "mimeType": image["mime"]})
                 return out

@@ -120,14 +120,16 @@ class Phone:
         port = self.https_port()
         return host == dns.lower() + f":{port}" or (port == 443 and host == dns.lower())
 
-    def summary(self) -> dict:
+    def summary(self, via_phone: bool = False) -> dict:
+        """via_phone: asked by a phone through `tailscale serve`. A phone cannot change the phone setup, and it does
+        not get the pairing link either (2026-12-02: a paired phone could read it and add another device)."""
         ts = self.tailscale()
         with self.lock:
             st = dict(self.state)
         out = {"enabled": self.enabled, "os": sys.platform, "installed": ts["installed"], "backend": ts["backend"],
                "dns_name": ts["dns_name"], "url": self.url() if self.enabled else None, **st,
                "devices": len(self.app.auth.devices())}
-        if st["step"] == "pair" and self._pair:
+        if st["step"] == "pair" and self._pair and not via_phone:
             # The token goes on its own: JSON responses hide every "/pair/<token>" (redact_log), and the PC's page
             # puts the link back together for the user to read.
             out.update(pair_token=self._pair["token"], qr=self._pair["qr"], pair_expires=self._pair["expires"])

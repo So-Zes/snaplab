@@ -35,8 +35,9 @@ Deliver a screenshot so the user can inspect the app's appearance in chat.
 If an older file has no recorded production hash, prepare a new self-contained delivery copy
 inside this workspace. Never ask SnapLab to read a file outside the workspace.
 Never claim a file was delivered unless SnapLab confirms it. Do not include secrets.
-In Bot-only sessions, use deliver_file(path, caption) to select the files instead of writing
-the manifest. This queues delivery at the end of the turn; it does not run code or take screenshots.
+In a Bot-only session there is no shell, so the capture command above cannot run and no
+screenshot is possible: call deliver_file(path, caption) for each file instead of writing the
+manifest. The files are attached when the turn ends.
 """
 
 
@@ -55,10 +56,11 @@ def relative_path(value):
 
 
 def _check_parts(root, path):
-    """Reject links, Windows junctions/reparse points and hard links, including parents."""
+    """Reject links, Windows junctions/reparse points and hard links below `root` (a resolved folder, see
+    open_local), including parents."""
     if not path.is_relative_to(root):
         raise ValueError("file is outside the workspace")
-    for p in [root, *reversed(path.parents[:len(path.parents) - len(root.parents) - 1]), path]:
+    for p in [*reversed(path.parents[:len(path.parents) - len(root.parents) - 1]), path]:
         info = p.lstat()
         if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
             raise ValueError("linked files cannot be attached")
@@ -69,7 +71,10 @@ def _check_parts(root, path):
 def open_local(root, rel, limit=MAX_BYTES, *, internal=False):
     """Open a file inside `root` after the link and path checks: (stream, path, stat before, root). The caller
     reads it and then calls check_unchanged."""
-    root = Path(os.path.abspath(root))
+    # The folder itself may be reached through a link: a data folder moved to another drive behind a junction, a
+    # subst drive, a short 8.3 name. It is resolved first; only what lies below it must not be a link (2026-12-02:
+    # every delivery and every file sent to SnapCode was refused on such an installation).
+    root = Path(os.path.realpath(root))
     path = root / (rel if internal else relative_path(rel))
     _check_parts(root, path)
     stream = path.open("rb")
@@ -87,7 +92,9 @@ def open_local(root, rel, limit=MAX_BYTES, *, internal=False):
             fn.restype = wintypes.DWORD
             buf = ctypes.create_unicode_buffer(32768)
             n = fn(msvcrt.get_osfhandle(stream.fileno()), buf, len(buf), 0)
-            if not n or n >= len(buf) or Path(buf.value.removeprefix("\\\\?\\")) != path:
+            final = buf.value
+            final = "\\\\" + final[8:] if final.startswith("\\\\?\\UNC\\") else final.removeprefix("\\\\?\\")
+            if not n or n >= len(buf) or Path(final) != path:
                 raise ValueError("attachment path changed")
         elif Path("/proc/self/fd").exists():
             if Path(os.readlink(f"/proc/self/fd/{stream.fileno()}")) != path:

@@ -36,7 +36,9 @@ HTML is download-only in chat. Never claim delivery before SnapLab confirms it.
 SnapLab returns regular workspace files, excluding dependencies, credentials,
 Git internals and private runtime metadata. Do not put deliverables in excluded folders or links.
 """
-GENERAL = """You are working as an unprivileged user on a disposable Linux PC.
+GENERAL = """You are working as an unprivileged user in an isolated Linux workspace (the current job folder). The job
+folder is kept between turns; the desktop, the browser window and kept processes last for one turn. Web search and
+page reading are the web_search and read_page tools of the snaplab_web MCP server.
 Connected services (MCP servers the user added in SnapLab) are tools of the same snaplab_web MCP server (names like
 mcp__snaplab_web__<server>_<tool>); its instructions list them. Call them directly; never claim a result you did not get from a tool.
 Work in the current job folder. Internet, Chromium (Chrome), npm and pip --user are available; install whatever
@@ -140,8 +142,25 @@ def instructions(desktop=True, screen=""):
 INSTRUCTIONS = instructions()
 
 
+# A turn the agent finished without a closing text: it is done, not failed ("The final explanation is missing" failed
+# such turns until 2026-12-02, and the bot then had the work done again).
+NO_SUMMARY = ("(The coding agent said it had finished but wrote no summary. Its changes are in the session's files "
+              "and steps.)")
+
+
+def permanent_problem(proxy) -> str:
+    """A model problem that waiting does not fix (no key, a refused key, a model that is gone), or ""."""
+    fatal = getattr(proxy, "fatal", "")
+    return fatal if isinstance(fatal, str) else ""
+
+
 def failure_reason(worker_exit, done, proxy, timeout) -> str:
-    """Why a remote turn did not finish, in words a bot can act on. The files it made are kept either way."""
+    """Why a remote turn did not finish, in words a bot can act on. The files it made are kept either way.
+    The translator's error and cut-off flags describe its latest model request only (proxy.Translator.settle)."""
+    if permanent_problem(proxy):
+        return ("The work stopped because the model cannot be used: " + permanent_problem(proxy) + " This does not "
+                "pass by waiting or retrying; once it is fixed, a follow-up instruction continues from the files "
+                "made so far.")
     reasons = []
     if worker_exit == 124:
         reasons.append(f"the turn reached its time limit ({timeout / 60:.0f} min) and was stopped while working")
@@ -191,6 +210,23 @@ def settings(app):
             "ssh_exe": cfg.get("ssh_exe") or "ssh"}
 
 
+def model_ready(app, model=None):
+    """(True, "") when the translator can serve SnapCode with this model (None: the SnapCode route): a model with an
+    API key. An app on this PC (Claude Code, the Codex CLI) cannot serve it, and without a key every model call is
+    refused. Until 2026-12-02 the check was "some model has a key" (or a signed-in app), so Pi was started anyway
+    and retried the refused call for good."""
+    models = app.models
+    try:
+        if getattr(models, "override", None) is None and models.is_cli(model, "codex"):
+            return False, ("SnapCode needs a model with an API key; an app on this PC (Claude Code, Codex CLI) "
+                           "cannot run it. Add one in Settings > Models")
+        if not models.has_key(model, "codex"):
+            return False, "API key not set"
+    except (ValueError, KeyError) as error:            # models.ConfigError: the model is gone
+        return False, str(error)[:200] or "the SnapCode model is not configured"
+    return True, ""
+
+
 def available(app):
     try:
         cfg = settings(app)
@@ -198,8 +234,9 @@ def available(app):
         return False, "configure codex.remote with a host and the snaplab user"
     if not shutil.which(cfg["ssh_exe"]):
         return False, "SSH client not found"
-    if not app.models.has_any_key():
-        return False, "API key not set"
+    ok, why = model_ready(app)
+    if not ok:
+        return False, why
     return True, ""  # Connectivity is checked by the job; never probe here.
 
 
@@ -208,10 +245,13 @@ def brief_prompt(prompt, session):
             + ("Original task: " + session.get("goal", "") + "\n" if session.get("turns") else "")
             + "This is a Linux job with internet access. Read the workspace and .snaplab/PLAN.md. "
               "Write a short checklist in .snaplab/PLAN.md and tick completed steps. "
-              "The workspace files carry progress between turns; earlier chat and Codex transcripts are not provided.\n")
+              "The workspace files carry progress between turns; a later turn gets the earlier instructions and final "
+              "reports as \"Earlier conversation\" below, never the full transcripts or the user's chat.\n")
 
 
 def config_text(app, model, remote_port, effort=None, sid=''):
+    # stream_idle_timeout_ms: no idle cut (2026-12-02). It was 10 minutes: a slow model that thought longer before
+    # its next byte was cut, Codex retried the whole request, and the turn was then judged failed.
     sp = app.models.spec(model, "codex")
     effort = effort or app.cfg["api"].get("work_effort", "medium")
     if effort not in ("low", "medium", "xhigh"):
@@ -232,7 +272,7 @@ env_key = "SNAPLAB_PROXY_TOKEN"
 wire_api = "responses"
 request_max_retries = 100
 stream_max_retries = 100
-stream_idle_timeout_ms = 600000
+stream_idle_timeout_ms = {adapters.NO_TIMEOUT_S * 1000}
 [mcp_servers.snaplab_web]
 url = "http://127.0.0.1:{remote_port}/mcp/{sid}"
 bearer_token_env_var = "SNAPLAB_WEB_TOKEN"
@@ -245,6 +285,17 @@ plugins = false
 '''
 
 
+def option_path(path):
+    """A path as the value of an ssh -o option. OpenSSH splits these values like a config line: a space separates
+    several files, a quote opens a quoted part and " #" starts a comment, so C:\\Users\\Taro Yamada\\... became two
+    files and every connection to the WSL workspace failed its host key check (2026-12-02). Such a path is quoted,
+    with backslashes and quotes escaped (OpenSSH's argv_split rules); a plain path stays as it is."""
+    path = str(path)
+    if re.fullmatch(r"[A-Za-z0-9._/:\\-]+", path):
+        return path
+    return '"' + path.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
 def ssh_command(cfg, local_port, remote_port):
     source = Path(files.__file__).read_bytes()
     code = base64.b64encode(zlib.compress(source)).decode("ascii")
@@ -253,7 +304,7 @@ def ssh_command(cfg, local_port, remote_port):
         bootstrap = "import os;os.environ['SNAPLAB_WSL']='1';" + bootstrap
     # The WSL worker and a worker on this Linux PC have their own key and pinned host key (setup wrote both).
     identity = (["-i", cfg['identity'], "-o", "IdentitiesOnly=yes", "-o",
-                 "UserKnownHostsFile=" + cfg['known_hosts'], "-o",
+                 "UserKnownHostsFile=" + option_path(cfg['known_hosts']), "-o",
                  "GlobalKnownHostsFile=" + ("NUL" if os.name == "nt" else "/dev/null")]
                 if cfg.get('identity') and cfg.get('known_hosts') else [])
     return [cfg["ssh_exe"], "-F", "NUL" if os.name == "nt" else "/dev/null", "-T",
@@ -294,9 +345,11 @@ def local_manifest(app, sid, folder):
     for name in files.inventory(folder):
         if name == ".snaplab/attachments.json":
             continue
-        # The names travel in the manifest before any file is asked for, so every name is checked here.
+        # The names travel in the manifest before any file is asked for, so every name is checked here. The message
+        # names the file (with the private words replaced), so it can be renamed (2026-12-02).
         if app.redactor.contains_private(name, texts) or any(s in name for s in texts):
-            raise ValueError("a workspace file name contains private information; upload refused")
+            raise ValueError("a workspace file name contains private information; upload refused: "
+                             + shown_name(app, name))
         info = folder.joinpath(*name.split("/")).lstat()
         if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
                 or getattr(info, "st_file_attributes", 0) & 0x400):
@@ -385,10 +438,15 @@ def checked_upload(app, folder, name, secret_forms, secret_texts=None):
     texts = app.guard.secrets() if secret_texts is None else secret_texts
     if app.redactor.contains_private(name, texts) or any(app.redactor.contains_private(raw.decode(enc, "ignore"), texts)
                                                         for enc in ("utf-8", "utf-16-le", "utf-16-be")):
-        raise ValueError("a workspace file contains private information; upload refused")
+        raise ValueError("a workspace file contains private information; upload refused: " + shown_name(app, name))
     if any(s in name for s in texts) or any(b in raw for b in secret_forms):
-        raise ValueError("a workspace file contains a secret; upload refused")
+        raise ValueError("a workspace file contains a secret; upload refused: " + shown_name(app, name))
     return raw
+
+
+def shown_name(app, name):
+    """A workspace file name for a message: private words and secret values replaced."""
+    return app.guard.clean(app.redactor.clean(str(name)))[:300]
 
 
 def seed_sessions(app, session):
@@ -405,6 +463,7 @@ def seed_sessions(app, session):
 def apply_download(folder, downloaded, deleted, sent=None):
     """Write the files the worker changed and remove the ones it deleted. `sent` is the manifest the worker
     started from: it may only delete files that SnapLab gave it."""
+    folder = Path(os.path.realpath(folder))    # the data folder may be behind a junction (files.safe_path)
     # Validate the entire batch before the first write, including case aliases on Windows.
     folded = set()
     for name in downloaded:
@@ -502,52 +561,60 @@ def _run_turn(app, session, folder, prompt, ctl, cfg, sid):
     from ..proxy import Translator
     from ..testparse import parse_tests
     from ..evidence import record_tests
-    manifest = local_manifest(app, sid, folder)
-    if ctl.cancelled():
-        return TurnResult(ok=False, error="stopped")
     from ..dialogue import session_origin
-    app.chat.dialogue.mark_web_read(session_origin(sid), session["room"],
-                                   {"id": "ssh-" + sid, "source_type": "remote_runtime",
-                                    "tool": "ssh", "source": "Internet-capable SSH job",
-                                    "session": sid, "session_title": session.get("title") or sid,
-                                    "session_turn": int(session.get("turns") or 0) + 1})
-    token = secrets.token_urlsafe(32)
-    app.guard.add(token)  # Covers proxy requests/logs as well as stored events; memory only.
-    guard = Guard(values=[token])
-    clean = lambda value: app.guard.clean(guard.clean(value))
-    harness = session.get('harness', 'codex')
-    work_kind = session.get('task_kind') or task_kind(session.get('goal', prompt))
-    effort = app.cfg['api'].get('desktop_effort', 'low') if work_kind == 'desktop' else app.cfg['api'].get('work_effort', 'medium')
-    web = WebMCP(app)
-    web_token = web.activate({**session, '_image_remote': cfg}, ctl)
-    model = app.models.spec(session.get("model"), "codex")["name"]
-    # Dedicated listener exposes only Responses, not the home web-MCP routes or path restoration.
-    # Resolve on the home PC for each request, using exactly the existing provider slot manager.
-    proxy = Translator(port=0, api_cfg=app.cfg["api"], slots=app.slots, key_fn=lambda: None,
-                       token=token, log_path=app.store.path("logs", "proxy.log"), redactor=app.redactor,
-                       resolve=lambda _requested: app._translator_target(model), on_usage=app._on_usage,
-                       restore_paths=False, image_history_limit=2, web_mcp=web,
-                       qwen_log=app.qwen_log, session_id=session["id"],
-                       max_calls=call_cap(app, session),
-                       output_limit=int(app.cfg['api'].get('work_max_tokens') or 0), effort=effort)
-    if harness == "pi":
-        proxy.ready = threading.Event()
-    if cfg.get('wsl'):
-        from .wsl import host_addresses
-        from .wsl_network import connect_public
-        proxy.egress = lambda host, port: connect_public(host, port, host_addresses, reject_self=True)
-    proc = None
+    # Every step that can fail runs inside the try below, so the web token and the translator are always closed and
+    # a failure is reported as this turn's result (2026-12-02: a file name with private words was reported as "WSL
+    # worker failed its startup", and a failing model lookup left the turn's web token active).
+    web = proxy = proc = writer = None
     finished = threading.Event()
     expired = threading.Event()
-    writer = None
+    killed = threading.Event()
+    clean = app.guard.clean
     try:
+        try:
+            manifest = local_manifest(app, sid, folder)
+        except (OSError, ValueError) as error:
+            return TurnResult(ok=False, error="Upload refused: " + clean(str(error))[:400])
+        if ctl.cancelled():
+            return TurnResult(ok=False, error="stopped")
+        app.chat.dialogue.mark_web_read(session_origin(sid), session["room"],
+                                       {"id": "ssh-" + sid, "source_type": "remote_runtime",
+                                        "tool": "ssh", "source": "Internet-capable SSH job",
+                                        "session": sid, "session_title": session.get("title") or sid,
+                                        "session_turn": int(session.get("turns") or 0) + 1})
+        token = secrets.token_urlsafe(32)
+        app.guard.add(token)  # Covers proxy requests/logs as well as stored events; memory only.
+        guard = Guard(values=[token])
+        clean = lambda value: app.guard.clean(guard.clean(value))
+        harness = session.get('harness', 'codex')
+        work_kind = session.get('task_kind') or task_kind(session.get('goal', prompt))
+        effort = app.cfg['api'].get('desktop_effort', 'low') if work_kind == 'desktop' else app.cfg['api'].get('work_effort', 'medium')
+        web = WebMCP(app)
+        web_token = web.activate({**session, '_image_remote': cfg}, ctl)
+        model = app.models.spec(session.get("model"), "codex")["name"]
+        # Dedicated listener exposes only Responses, not the home web-MCP routes or path restoration.
+        # Resolve on the home PC for each request, using exactly the existing provider slot manager.
+        proxy = Translator(port=0, api_cfg=app.cfg["api"], slots=app.slots, key_fn=lambda: None,
+                           token=token, log_path=app.store.path("logs", "proxy.log"), redactor=app.redactor,
+                           resolve=lambda _requested: app._translator_target(model), on_usage=app._on_usage,
+                           restore_paths=False, image_history_limit=2, web_mcp=web,
+                           qwen_log=app.qwen_log, session_id=session["id"],
+                           max_calls=call_cap(app, session),
+                           output_limit=int(app.cfg['api'].get('work_max_tokens') or 0), effort=effort)
+        if harness == "pi":
+            proxy.ready = threading.Event()
+        if cfg.get('wsl'):
+            from .wsl import host_addresses
+            from .wsl_network import connect_public
+            proxy.egress = lambda host, port: connect_public(host, port, host_addresses, reject_self=True)
         if not proxy.start():
             return TurnResult(ok=False, error="could not start the job translator")
+        ctl.activity = getattr(proxy, "activity", None)    # model output counts as progress (decision_watch)
         remote_port = 30000 + secrets.randbelow(30000)
         web.forward_port = remote_port
+        # Only the user's own setting limits a turn's time (0, the default, is no limit). A "_turn_deadline" from the
+        # session record also applied until 2026-12-02; nothing sets it, and a stale one could end a turn at once.
         timeout = limit(app.cfg["sessions"].get("codex_timeout_min")) * 60
-        if session.get("_turn_deadline"):
-            timeout = min(timeout, max(1, session["_turn_deadline"] - time.monotonic()))
         test_timeout = limit(app.cfg["sessions"].get("test_timeout_s"))        # 0 (the default) = no limit
         project = app.store.project(session["project"]) or {}
         # Both agents get the private desktop (a real Chrome window).
@@ -595,6 +662,9 @@ def _run_turn(app, session, folder, prompt, ctl, cfg, sid):
         write_error = threading.Event()
         need = {"paths": None, "ready": threading.Event()}
         upload_refused = []
+        started = threading.Event()             # every file is on the worker and the agent runs
+        stop_asked = threading.Event()
+        stop_lock = threading.Lock()
 
         def upload():
             try:
@@ -616,6 +686,7 @@ def _run_turn(app, session, folder, prompt, ctl, cfg, sid):
                     proc.stdin.write((json.dumps(item) + "\n").encode("utf-8"))
                 proc.stdin.write(b'{"kind":"start"}\n')
                 proc.stdin.flush()  # keep open: EOF cancels the remote process group
+                started.set()
             except (OSError, ValueError):
                 write_error.set()
                 if proc.poll() is None:
@@ -623,19 +694,57 @@ def _run_turn(app, session, folder, prompt, ctl, cfg, sid):
         writer = threading.Thread(target=upload, daemon=True)
         writer.start()
 
+        def soft_stop():
+            """Stop, kindly: one byte on the worker's stdin makes it end the agent and still send back the files made
+            so far (remote_worker.run). Until 2026-12-02 Stop ended SSH at once and those files stayed on the worker.
+            Before the agent has started there is nothing to save, and SSH is simply ended (False)."""
+            if not started.is_set() or proc.poll() is not None:
+                return False
+            try:
+                with stop_lock:
+                    proc.stdin.write(b"S")
+                    proc.stdin.flush()
+            except (OSError, ValueError):
+                return False
+            stop_asked.set()
+            return True
+        ctl.on_stop = soft_stop
+
         def watch():
             deadline = time.monotonic() + timeout + test_timeout + 120
+            resent = time.monotonic()
+            told = False
             while not finished.wait(0.2):
-                if ctl.cancelled() or time.monotonic() > deadline:
-                    expired.set()
+                now = time.monotonic()
+                if permanent_problem(proxy) and not told:
+                    # A model problem that waiting does not fix: the agent would retry it for good (2026-12-02: a
+                    # turn without an API key retried every minute for ten minutes and more). End the turn now and
+                    # bring back what was made; the result names the problem.
+                    told = True
+                    ctl.emit({'kind': 'error', 'text': 'The model cannot be used: ' + permanent_problem(proxy)})
+                    if not soft_stop():
+                        killed.set()
+                        if proc.poll() is None:
+                            proc.kill()
+                        return
+                # Ended at once: the user's own time limit, a Stop before the agent started, or a second Stop.
+                if now > deadline or (ctl.cancelled() and (getattr(ctl, "forced", False) or not stop_asked.is_set())):
+                    if now > deadline:
+                        expired.set()
+                    killed.set()
                     if proc.poll() is None:
                         proc.kill()  # SSH has no local command children; EOF stops the remote group.
                     return
+                if stop_asked.is_set() and now - resent > 2:
+                    # A byte that arrived together with the start line waits in the worker's input buffer, where its
+                    # watcher cannot see it: it is repeated until the worker has finished.
+                    soft_stop()
+                    resent = now
         threading.Thread(target=watch, daemon=True).start()
-        downloaded, deleted, total = {}, [], 0
+        downloaded, deleted, total, dropped = {}, [], 0, []
         download_forms = None
         agent_failed = False
-        complete, failed, done = False, False, False
+        complete, failed, done, stopped = False, False, False, False
         worker_exit = None
         res = TurnResult(ok=False)
         tests = None
@@ -680,23 +789,42 @@ def _run_turn(app, session, folder, prompt, ctl, cfg, sid):
             elif kind == 'recovery':
                 name = item.get('name', '')
                 if re.fullmatch(re.escape(sid) + r'-recovery-[A-Za-z0-9_-]+', name):
+                    # Shown, not hidden in the session record only (2026-12-02): files of an earlier turn that never
+                    # reached this PC, kept aside on the worker because this PC's copy had changed as well.
+                    names = [clean(str(p))[:200] for p in (item.get('paths') or [])[:20] if isinstance(p, str)]
                     ctl.update(remote_recovery=name)
+                    res.extra['recovery'] = {'folder': name, 'paths': names}
+                    ctl.emit({'kind': 'note', 'text': "Files of an earlier turn that did not reach this PC were kept on "
+                              f"the worker in jobs/{name}, because this PC's copy had changed too"
+                              + (': ' + ', '.join(names) if names else '') + '.'})
+            elif kind == 'adopted':
+                names = [clean(str(p))[:200] for p in (item.get('paths') or [])[:20] if isinstance(p, str)]
+                ctl.emit({'kind': 'note', 'text': f"The files of the turn that was cut off ({int(item.get('count') or 0)}) "
+                          "are kept in the workspace and come back with this turn"
+                          + (': ' + ', '.join(names) if names else '') + '.'})
+            elif kind == 'job_busy':
+                ctl.emit({'kind': 'note', 'text': 'Waiting for the earlier turn of this session to end on the worker.'})
             elif kind == "file":
                 name = files.file_name(item["path"])
-                if guard.contains(name) or app.guard.contains(name):
-                    raise ValueError("download filename contains a secret")
                 raw = base64.b64decode(item["data"], validate=True)
                 total += len(raw)
                 if name in downloaded or len(downloaded) >= files.MAX_FILES or len(raw) > files.MAX_FILE or total > files.MAX_TOTAL:
                     raise ValueError("download exceeds file limits")
                 if download_forms is None:
                     download_forms = secret_bytes(guard, app.guard)
+                # A file that holds a secret value (or is named after one) stays on the worker; the rest of the turn's
+                # files come back (until 2026-12-02 one such file failed the whole turn and none came back).
+                if guard.contains(name) or app.guard.contains(name):
+                    dropped.append("a file whose name contains a secret")
+                    continue
                 if any(b in raw for b in download_forms):
-                    raise ValueError("download contains a secret")
+                    dropped.append(shown_name(app, clean(name)))
+                    continue
                 downloaded[name] = raw
             elif kind == "complete":
                 complete = True
                 worker_exit = item.get("exit_code")
+                stopped = bool(item.get("stopped"))
                 failed |= worker_exit != 0
             elif kind == "failed":
                 failed = True
@@ -723,34 +851,62 @@ def _run_turn(app, session, folder, prompt, ctl, cfg, sid):
                         res.output_tokens += max(0, int(event.get('output') or 0))
                         res.calls += 1
                     elif typ == 'message':
-                        res.last_message = clean(str(event.get('text', '')))[:4000]
-                        ctl.emit({'kind': 'message', 'text': res.last_message})
+                        text = clean(str(event.get('text', '')))[:4000]
+                        if text.strip():          # an empty last message keeps the one before it
+                            res.last_message = text
+                            ctl.emit({'kind': 'message', 'text': text})
                     else:
                         ctl.emit({**event, 'text': clean(str(event.get('text', '')))[:400],
                                   'output': clean(str(event.get('output', '')))[-600:]})
-        proc.wait(timeout=10)
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            # The worker has ended, but SSH can still wait for a forwarded connection to close. Its work is over;
+            # until 2026-12-02 this wait failed a finished turn and dropped the files it had already received.
+            proc.kill()
+            proc.wait()
         stderr_reader.join(timeout=1)
-        app.store.event('remote.exit', actor='runtime', where=sid, data={'stderr': app.redactor.clean(clean(ssh_stderr.decode('utf-8', 'replace')))[-4000:], 'exit_code': proc.returncode, 'complete': complete, 'write_error': write_error.is_set(), 'expired': expired.is_set()})
+        app.store.event('remote.exit', actor='runtime', where=sid, data={'stderr': app.redactor.clean(clean(ssh_stderr.decode('utf-8', 'replace')))[-4000:], 'exit_code': proc.returncode, 'complete': complete, 'write_error': write_error.is_set(), 'expired': expired.is_set(), 'stopped': stopped})
         writer.join(timeout=5)
-        if ctl.cancelled() or expired.is_set():
-            return TurnResult(ok=False, error="stopped" if ctl.cancelled() else "remote job timed out")
-        if upload_refused:
-            return TurnResult(ok=False, error="Upload refused: " + clean(upload_refused[0])[:300])
-        if not complete or proc.returncode != 0 or write_error.is_set():
-            return TurnResult(ok=False, error="SSH job or file return failed; files remain on the worker")
+        usage = {"input_tokens": res.input_tokens, "output_tokens": res.output_tokens, "calls": res.calls}
+        if not complete:
+            # "complete" is the worker's last line, sent after every file: without it nothing is applied here. The
+            # files stay in the job folder, and the session's next turn takes them up (remote_worker.adoptable).
+            if permanent_problem(proxy):
+                return TurnResult(ok=False, error=failure_reason(None, False, proxy, timeout),
+                                  last_message=res.last_message, **usage)
+            if ctl.cancelled() or killed.is_set():
+                return TurnResult(ok=False, error="stopped" if ctl.cancelled() else "remote job timed out",
+                                  last_message=res.last_message, **usage)
+            if upload_refused:
+                return TurnResult(ok=False, error="Upload refused: " + clean(upload_refused[0])[:400], **usage)
+            return TurnResult(ok=False, error="SSH job or file return failed; files remain on the worker and come back "
+                                              "with the session's next turn", last_message=res.last_message, **usage)
         try:
             apply_download(folder, downloaded, deleted, manifest)
-        except (OSError, ValueError):
-            return TurnResult(ok=False, error="file synchronization failed", extra={"sync_failed": True})
-        failed = failed or agent_failed
-        res.ok = done and not failed and not proxy.incomplete and not proxy.uncertain
-        res.error = None if res.ok else failure_reason(worker_exit, done, proxy, timeout)
+        except (OSError, ValueError) as error:
+            return TurnResult(ok=False, error="file synchronization failed: " + shown_name(app, clean(str(error)))[:300]
+                              + ". The files stay on the worker and come back with the session's next turn.",
+                              extra={"sync_failed": True}, last_message=res.last_message, **usage)
+        if dropped:
+            ctl.emit({'kind': 'note', 'text': 'Not brought back because they contain a secret value: '
+                      + ', '.join(dropped[:20]) + '.'})
+            res.extra['dropped_files'] = dropped[:50]
+        if stopped:
+            ctl.emit({'kind': 'note', 'text': ('Stopped. ' if ctl.cancelled() else '')
+                      + 'The files made so far were brought back.'})
+        # The agent's own word decides (2026-12-02). A model request that failed on the way and was retried, or a
+        # reply cut off on the way, no longer turns a turn the agent finished into a failure.
+        if done and not res.last_message.strip():
+            res.last_message = NO_SUMMARY
+        res.ok = done
+        res.error = None if res.ok else ("stopped" if ctl.cancelled() else failure_reason(worker_exit, done, proxy, timeout))
         from ..prompts import wrong_language
         language = (app.store.room(session.get('room')) or {}).get('lang') or app.lang
         if wrong_language(res.last_message, language, session.get('goal', '')):
-            res.last_message = app.t('session.language_report')
-            res.ok = False
-            res.error = res.last_message
+            # Reported, not failed (2026-12-02): the work is done; the bot that reads the result relays it in the
+            # user's language. Until then a finished turn with a report in another script was marked failed.
+            ctl.emit({'kind': 'note', 'text': "The agent's report is not in the conversation's language."})
         res.asks_user = ends_with_question(res.last_message)
         if tests is not None:
             res.extra["tests"] = tests
@@ -758,14 +914,19 @@ def _run_turn(app, session, folder, prompt, ctl, cfg, sid):
         if error:
             res.ok, res.error = False, error
         progress = any(not n.startswith('.snaplab/') for n in [*downloaded, *deleted])
-        res.extra.update(no_progress=not progress, safe_fallback=not proxy.uncertain and not expired.is_set(),
+        res.extra.update(no_progress=not progress, safe_fallback=not proxy.uncertain and not killed.is_set()
+                         and not permanent_problem(proxy),
                          proxy_calls=proxy.calls, length_count=proxy.length_count, call_limit_reached=proxy.call_limit_reached, checkpoint_required=proxy.checkpoint_required)
         return res
     except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as exc:
         app.store.event('remote.exception', actor='runtime', where=sid, data={'type': type(exc).__name__, 'detail': clean(str(exc))[:600]})
-        return TurnResult(ok=False, error="remote execution or file validation failed; files remain on the worker")
+        return TurnResult(ok=False, error="remote execution or file validation failed (" + type(exc).__name__ + ": "
+                          + shown_name(app, clean(str(exc)))[:200] + "); files remain on the worker and come back with "
+                          "the session's next turn")
     finally:
         finished.set()
+        ctl.on_stop = None
+        ctl.activity = None
         try:
             if proc is not None:
                 if proc.poll() is None:
@@ -780,6 +941,8 @@ def _run_turn(app, session, folder, prompt, ctl, cfg, sid):
                         pass
         finally:
             # Closing both the SSH forward and the per-job listener revokes the token.
-            proxy.stop()
-            web.revoke(sid)
+            if proxy is not None:
+                proxy.stop()
+            if web is not None:
+                web.revoke(sid)
             app.sessions.clear_screen(sid)

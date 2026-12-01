@@ -53,7 +53,8 @@ class TestsHarness(Harness):
         record_tests(self.app, session, tests, out)
         ctl.emit({"kind": "tests", "text": f"Tests: {tests['status']}", "passed": tests["passed"], "failed": tests["failed"],
                   "exit_code": code})
-        ok = tests["status"] == "passed"
+        # A project with nothing to run has not failed (as for the coding agents' turns, selection.completion_error).
+        ok = tests["status"] in ("passed", "no tests")
         summary = (f"Tests {tests['status']}: {tests['passed']} passed, {tests['failed']} failed."
                    if tests["passed"] is not None else f"Tests {tests['status']} (exit code {code}).")
         if self.app.lang == 'ru':

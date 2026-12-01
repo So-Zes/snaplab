@@ -57,18 +57,25 @@ def _retry_after(headers: dict) -> float | None:
         return None
 
 
+BLOCK_STATUSES = (202, 403, 429, 503)
+
+
 def looks_like_captcha(status: int, body: str) -> bool:
-    """True when a response is a human check (CAPTCHA / bot wall) instead of the content we asked for."""
+    """True when a response is a human check (CAPTCHA / bot wall) instead of the content we asked for.
+
+    A normal answer (200) counts only with the check pages' own markup. Words in the title ("robot", "access denied",
+    "verify you") count only with a refusing status: until 2026-12-02 the Wikipedia page "Robot", and every DuckDuckGo
+    search for such a word (its title is "<query> at DuckDuckGo"), were taken for a CAPTCHA."""
     low = (body or "")[:300000].lower()
     if any(m in low for m in ("anomaly-modal", "cf-chl-", "challenge-form", "bots use duckduckgo too")):
         return True
+    if status not in BLOCK_STATUSES:
+        return False
     m = re.search(r"<title[^>]*>(.*?)</title>", low, re.S)
     title = m.group(1) if m else ""
     if any(w in title for w in ("captcha", "robot", "verify you", "just a moment", "attention required", "access denied")):
         return True
-    if status in (202, 403, 429, 503) and any(w in low for w in CAPTCHA_MARKERS):
-        return True
-    return False
+    return any(w in low for w in CAPTCHA_MARKERS)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -282,7 +289,7 @@ def parse_duckduckgo(body: str, count: int) -> list[dict]:
         url = _clean_ddg_url(r["url"].strip())
         if not url.startswith(("http://", "https://")) or "duckduckgo.com/y.js" in url:
             continue          # ads
-        out.append({"title": " ".join(r["title"].split())[:200], "url": url[:500],
+        out.append({"title": " ".join(r["title"].split())[:200], "url": url[:2000],
                     "snippet": " ".join(r["snippet"].split())[:400]})
         if len(out) >= count:
             break
@@ -294,11 +301,14 @@ def search_duckduckgo(query: str, count: int) -> list[dict]:
     status, _, body, _ = _http("https://html.duckduckgo.com/html/", data=data,
                                headers={"Content-Type": "application/x-www-form-urlencoded"})
     text = body.decode("utf-8", "replace")
+    results = parse_duckduckgo(text, count) if status == 200 else []
+    if results:
+        return results                    # results are results, whatever words the page holds
     if looks_like_captcha(status, text):
         raise SearchError("captcha", "DuckDuckGo answered with a human check (CAPTCHA) instead of results")
     if status != 200:
         raise SearchError("http", f"DuckDuckGo answered HTTP {status}")
-    return parse_duckduckgo(text, count)
+    return results
 
 
 def search_brave(query: str, count: int, key: str) -> list[dict]:
@@ -311,7 +321,7 @@ def search_brave(query: str, count: int, key: str) -> list[dict]:
     if status != 200:
         raise SearchError("http", f"Brave Search answered HTTP {status}")
     data = json.loads(body.decode("utf-8", "replace"))
-    return [{"title": (r.get("title") or "")[:200], "url": (r.get("url") or "")[:500],
+    return [{"title": (r.get("title") or "")[:200], "url": (r.get("url") or "")[:2000],
              "snippet": re.sub(r"<[^>]+>", "", r.get("description") or "")[:400]}
             for r in ((data.get("web") or {}).get("results") or [])[:count]]
 
@@ -338,7 +348,7 @@ def search_tavily(query: str, count: int, key: str | None) -> list[dict]:
     if status != 200:
         raise SearchError("http", f"Tavily answered HTTP {status}")
     data = json.loads(body.decode("utf-8", "replace"))
-    return [{"title": (r.get("title") or "")[:200], "url": (r.get("url") or "")[:500],
+    return [{"title": (r.get("title") or "")[:200], "url": (r.get("url") or "")[:2000],
              "snippet": (r.get("content") or "")[:400]} for r in (data.get("results") or [])[:count]]
 
 
@@ -372,7 +382,7 @@ def search_rustxng(query: str, count: int, url: str) -> list[dict]:
         link = str(r.get("url") or "")
         if not link.startswith(("http://", "https://")):
             continue
-        out.append({"title": " ".join(str(r.get("title") or "").split())[:200], "url": link[:500],
+        out.append({"title": " ".join(str(r.get("title") or "").split())[:200], "url": link[:2000],
                     "snippet": " ".join(str(r.get("content") or "").split())[:400]})
         if len(out) >= count:
             break

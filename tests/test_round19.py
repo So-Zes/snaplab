@@ -98,7 +98,9 @@ class ProvidersTest(unittest.TestCase):
         self.assertEqual(error_code(caught.exception), "credit")
         self.assertNotIn(KEY, str(caught.exception))
         partial = io.BytesIO(b'data: {"choices":[{"delta":{"tool_calls":[{"function":{"name":"echo","arguments":"{}"}}]},"finish_reason":"length"}]}\n\ndata: [DONE]\n\n')
-        self.assertFalse(read_stream(partial).finished)
+        # 2026-12-02: a reply stopped by the output limit is a finished stream marked "limited" (not a cut connection);
+        # agent.run_loop does not run its tool calls (tests/test_fixes_1202_chat.py)
+        self.assertEqual(read_stream(partial).limited, "length")
 
     def test_redirect_is_never_followed(self):
         other = make_server()

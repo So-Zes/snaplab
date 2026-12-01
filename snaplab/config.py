@@ -59,7 +59,9 @@ DEFAULTS: dict = {
         "session_max": 0,            # 0 = session work may use every slot (set a number to keep some for chats)
         "background_max": 1,         # room summaries and the memory tidy: at most this many (they always wait last)
     },
-    "qwen_log": {"enabled": True},
+    # data/qwen_log: a local record of model replies for troubleshooting (qwen_log.py). Days older than keep_days are
+    # removed (0 = keep every day); enabled false writes nothing.
+    "qwen_log": {"enabled": True, "keep_days": 30},
     "proxy": {"port": 18432},
     "search": {"provider": "auto", "cooldown_minutes": 30, "rustxng": {"enabled": True}},
     # Experimental: a decision model watches quiet work and wakes a bot (decision_watch.py; on by default since
@@ -134,7 +136,8 @@ def load(path: Path | None = None, overrides: dict | None = None) -> dict:
     p = Path(path) if path else config_path()
     data = {}
     if p.exists():
-        data = json.loads(p.read_text(encoding="utf-8"))
+        # utf-8-sig: a file saved with a BOM (PowerShell 5.1 Out-File, some editors) still starts (2026-12-02)
+        data = json.loads(p.read_text(encoding="utf-8-sig"))
     defaults = DEFAULTS
     # Existing pre-installer configurations may omit the old api fields. Preserve their
     # previous effective values; new/no-config and explicit local installs use neutral defaults.
@@ -162,7 +165,7 @@ def load(path: Path | None = None, overrides: dict | None = None) -> dict:
     provider_file = data_dir.resolve() / "provider.json"
     added: set = set()
     if provider_file.exists():
-        overlay = json.loads(provider_file.read_text(encoding="utf-8"))
+        overlay = json.loads(provider_file.read_text(encoding="utf-8-sig"))
         added = set((overlay.get("models") or {}) if isinstance(overlay, dict) else {}) - set(cfg.get("models") or {})
         cfg = _merge(cfg, overlay)
     if cfg.get("local_mode"):

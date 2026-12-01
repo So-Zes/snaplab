@@ -31,9 +31,25 @@ class Redactor:
         self.computer = computer if computer is not None else (os.environ.get("COMPUTERNAME") or "")
         self.extra: list[tuple[str, str]] = []
         self.secrets = [s for s in (secrets or []) if s]
+        self.public_names: frozenset[str] = frozenset()
         for t in extra_terms or []:
             self.add_term(t)
         self._build()
+
+    def set_public_names(self, names) -> None:
+        """The names the user gave SnapLab for themselves (Settings user_name, each bot's call_user). When the Windows
+        account name is one of them, the user chose to share it: it is then replaced only inside a path, not as a word
+        (2026-12-02: "Call the user Mike" reached the model as "Call the user snapuser")."""
+        found = frozenset(" ".join(str(n).split()).lower() for n in names or () if n and str(n).strip())
+        if found != self.public_names:
+            self.public_names = found
+            self._build()
+
+    def _username_is_public(self) -> bool:
+        if not self.username or not self.public_names:
+            return False
+        word = re.compile(r"(?<![A-Za-z0-9])" + re.escape(self.username.lower()) + r"(?![A-Za-z0-9])")
+        return any(word.search(name) for name in self.public_names)
 
     def add_term(self, term: str, placeholder: str | None = None) -> None:
         term = (term or "").strip().rstrip(".")
@@ -65,7 +81,11 @@ class Redactor:
         if self.computer and len(self.computer) >= 3 and self.computer.lower() not in COMMON_WORDS:
             terms.append((self.computer, "my-pc"))
         if self.username and len(self.username) >= 4 and self.username.lower() not in COMMON_WORDS:
-            terms.append((self.username, "snapuser"))
+            if self._username_is_public():
+                # also the user's own name: only a path part (after \ or /) is the account name
+                rules.append((re.compile(r"(?<=[\\/])" + re.escape(self.username) + r"(?![\w])", re.I), "snapuser"))
+            else:
+                terms.append((self.username, "snapuser"))
         for t, ph in sorted(terms, key=lambda x: len(x[0]), reverse=True):
             if re.fullmatch(r"[\w.\-@]+", t):
                 rules.append((re.compile(r"(?<![\w])" + re.escape(t) + r"(?![\w])", re.I), ph))

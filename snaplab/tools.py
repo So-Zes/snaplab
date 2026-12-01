@@ -7,7 +7,8 @@ assign_project and more (every bot has every chat tool; until 2026-11-21 some we
 
 Rules enforced here (not only in the prompt):
 - Web text comes back wrapped as untrusted material.
-- No tool runs code. Code only runs in sessions (the Codex harness: sandboxed, no network).
+- No tool runs code. Code only runs in SnapCode sessions (Codex or Pi in the Linux workspace, or Codex in the local
+  Windows sandbox without network).
 - Actions show an Approve / Decline card only when config "approvals" asks for one (the default is none).
 - File tools resolve paths strictly inside the project folder.
 """
@@ -18,7 +19,7 @@ import re
 from pathlib import Path
 
 from . import dashboard as dashmod
-from .agent import ToolResult, clip
+from .agent import ToolResult, clip, cut_at, shorten
 from .dialogue import session_origin
 from .memory import MemoryFull
 from .store import new_id, now_iso
@@ -57,7 +58,7 @@ CHAT_TOOLS = WEB_TOOLS + [
        ["name", "description"]),
     fn("list_sessions", "List sessions (newest first), optionally for one project or one status. Running ones also show "
                         "how long they have run, seconds since their last activity (idle_s) and their current plan step.",
-       {"project": S, "status": {"type": "string", "description": "active (running or queued), running, queued, done, failed, stopped, review or waiting"},
+       {"project": S, "status": {"type": "string", "description": "active (running or queued), running, queued, done, review, waiting, failed, stopped or idle (reviewed by the user)"},
         "limit": I}, []),
     fn("start_session", "Start a background session in a project. Several sessions can run at the same time, also in the "
                         "same project: each works in its own copy of the files. A new session has no conversation; use "
@@ -82,9 +83,11 @@ CHAT_TOOLS = WEB_TOOLS + [
        {"session_id": S, "prompt": S, "test_command": {"type": "string", "description": "Optional corrected project test command. Changing BRIEF.md does not change the runner configuration. Use python3 on Linux."},
         "files": {"type": "array", "items": S, "description": "Ids of files from the chat (f-...) to copy into the session's workspace under from_chat/ (photos, documents, data the user sent, or delivered files)."}}, ["session_id", "prompt"]),
     fn("stop_session", "Stop a running session.", {"session_id": S}, ["session_id"]),
-    fn("update_dashboard", "Change the dashboard widgets (data only). op upsert = add widgets or replace the ones with the "
-                           "same id (other widgets stay as they are); op set = replace the whole board with these "
-                           "widgets; op remove = delete the widgets with these ids. " + dashmod.SCHEMA_HELP,
+    fn("update_dashboard", "Change the dashboard widgets (data only, never HTML): each widget is {id, type, title, ...} "
+                           "with type stat{value}, progress{value 0-100}, list{items:[{text, done?}]}, note{text}, "
+                           "table{columns, rows} or bars{items:[{label, value}]}. op upsert = add widgets or replace "
+                           "the ones with the same id (other widgets stay as they are); op set = replace the whole board "
+                           "with these widgets; op remove = delete the widgets with these ids. " + dashmod.SCHEMA_HELP,
        {"op": {"type": "string", "enum": ["upsert", "set", "remove"]},
         "widgets": {"type": "array", "items": {"type": "object"}},
         "ids": {"type": "array", "items": {"type": "string"}}}, ["op"]),
@@ -92,13 +95,15 @@ CHAT_TOOLS = WEB_TOOLS + [
                    "arrives as a new message. Use only for real decisions or information only the user has.",
        {"question": S, "options": {"type": "array", "items": {"type": "string"}, "description": "2-5 short choices"}},
        ["question"]),
-    fn("write_memory", "Long-term memory. mode append: save a short durable note (fact or preference). mode forget: "
-                       "remove the notes that contain the given text (when the user says \"forget ...\"). mode replace: "
-                       "rewrite the whole memory. about: \"self\" (your own notes) or \"user\" (facts about the user "
-                       "that every bot reads).",
+    fn("write_memory", "Long-term memory: mode append (the default) saves text as one short durable note (a fact or a "
+                       "preference), mode forget removes the notes that contain text (when the user says \"forget ...\"), "
+                       "and mode replace rewrites the whole memory with text. about: \"self\" (your own notes, the "
+                       "default) or \"user\" (facts about the user, read by every bot). The result says whether it was "
+                       "saved.",
        {"text": S, "mode": {"type": "string", "enum": ["append", "forget", "replace"]},
         "about": {"type": "string", "enum": ["self", "user"]},
-        "entity": S, "field": S, "valid_from": S, "valid_to": S,
+        "entity": {"type": "string", "description": "optional, with field: saves text as a structured fact about this entity (mode append, about self only)"},
+        "field": S, "valid_from": S, "valid_to": S,
         "sources": {"type": "array", "items": S}, "supersedes": {"type": "array", "items": S},
         "aliases": {"type": "array", "items": S}}, ["text"]),
     fn("start_fresh", "Start this chat afresh, when the user asks you to drop old context and keep only what is "
@@ -300,7 +305,7 @@ class Toolbox:
                                  "Omit harness normally: SnapLab picks Pi for code, features, documents and web apps, and Codex for desktop operation (task_type desktop). Set task_type to describe the work; name a harness only when you want a specific one. "
                                  "A session can operate a browser and desktop apps with screenshots, mouse and keyboard; ask for screenshot attachments when the result is visual. "
                                  "Logins and passwords given in the task may be entered; a payment stops the work and is reported. "
-                                 "Use harness 'bot' for notes and research without a workspace. Say it started only after you have its session_id. "
+                                 "Use harness 'bot' for research and notes written as text files in the project, without running code. Say it started only after you have its session_id. "
                                  "The chat receives a result card; to look in on it before that, set schedule_wakeup and use get_session. Configured approvals apply.",
                 "send_to_session": "Continue a session that is not running; it keeps its files and its own task history. Use it to finish or fix that session's work, also on your own when its result card shows the outcome is not complete yet. "
                                    "For a fresh look without that history (review, grading, an independent check) or for parallel work, start another session instead (from_session gives it these files).",
@@ -323,7 +328,7 @@ class Toolbox:
                 lbl = p["name"] if p and p["id"] in self.visible_projects() else lbl
             elif re.fullmatch(r"s-[0-9a-f]{8}", lbl or ""):
                 s = st.session(lbl)
-                lbl = clip(s.get("title") or lbl, 80) if s and s.get("project") in self.visible_projects() else lbl
+                lbl = shorten(s.get("title") or lbl, 80) if s and s.get("project") in self.visible_projects() else lbl
             if name == "read_attachment":
                 from .uploads import get
                 lbl = (get(self.app, args.get("file")) or {}).get("name") or lbl
@@ -361,7 +366,11 @@ class Toolbox:
             res = ToolResult(f"Error: {e}")
             chip["status"] = "error"
         except SearchError as e:
-            res = ToolResult(f"Error ({e.kind}): {e.message}")
+            # Said plainly, so the model does not describe a page it never saw or invent results.
+            what = ("The page was not read, so nothing of its content is known; use other sources or say so."
+                    if name == "read_page" else
+                    "No results came back; say that the search did not work or try other keywords, and invent none.")
+            res = ToolResult(f"Error ({e.kind}): {e.message}. {what}")
             chip["status"] = "error"
         if chip["status"] == "running":
             chip["status"] = res.chip.get("status", "ok")
@@ -501,15 +510,25 @@ class Toolbox:
         self.mark_web_read("read_page", page["url"])
         full = page.get("full_text") or page["text"]
         limit = int((self.app.cfg.get("search") or {}).get("page_chars") or 12000)
-        text, cut = full[:limit], page["truncated"] or len(full) > limit
+        keep = cut_at(full, limit)        # between lines or words, never inside a URL or a word
+        text = full[:keep]
         arc = getattr(self.app, "archive", None)
+        rec = None
         if arc is not None:               # the whole page, for later (round 6)
             s = self.session or {}
             page_key = f"page:{s['id']}:{page['url']}" if s.get("id") else f"page:{page['url']}"
-            arc.add("page", full, key=page_key, bot=self.bot.get("id"), room=(self.room or {}).get("id"),
-                    session=s.get("id"), project=s.get("project"), title=page.get("title") or page["url"], ref=page["url"],
-                    meta={"url": page["url"], "untrusted": True})
-        head = f"Page: {page['title'] or '(no title)'}\nURL: {page['url']}\n" + ("(cut to the size limit)\n" if cut else "")
+            rec = arc.add("page", full, key=page_key, bot=self.bot.get("id"), room=(self.room or {}).get("id"),
+                          session=s.get("id"), project=s.get("project"), title=page.get("title") or page["url"], ref=page["url"],
+                          meta={"url": page["url"], "untrusted": True})
+        if keep < len(full):
+            note = (f"(cut to the size limit: the first {keep} of {len(full)} characters are below"
+                    + (f"; the whole page is record {rec['id']}, and recall(record=\"{rec['id']}\", from_char={keep}) reads on"
+                       if rec else "") + ")\n")
+        elif page["truncated"]:
+            note = "(the page is longer than SnapLab reads; this is its first part)\n"
+        else:
+            note = ""
+        head = f"Page: {page['title'] or '(no title)'}\nURL: {page['url']}\n" + note
         return ToolResult(wrap_untrusted(head + "\n" + text), chip={"detail": page["title"][:80] or page["url"][:80]})
 
     # ------------------------------------------------------------ projects and sessions
@@ -1252,11 +1271,13 @@ def label_for(name: str, args: dict) -> str:
     """A short human label for a tool chip (the phone translates the verb by tool name)."""
     if name == "update_dashboard":
         ws = args.get("widgets") if isinstance(args.get("widgets"), list) else []
-        return clip(", ".join(str(w.get("title") or w.get("id") or "") for w in ws if isinstance(w, dict)), 80)
+        return shorten(", ".join(str(w.get("title") or w.get("id") or "") for w in ws if isinstance(w, dict)), 80)
     for key in ("query", "url", "title", "name", "project", "session_id", "path", "question", "text"):
         v = args.get(key)
         if isinstance(v, str) and v.strip():
-            return clip(" ".join(v.split()), 80)
+            # Cut at the end with "…", never in the middle: the label also reaches the model in a [SnapLab record]
+            # (prompts.turn_record), and a URL with a marker in its middle was copied into read_page (2026-12-02).
+            return shorten(v, 80)
     return ""
 
 

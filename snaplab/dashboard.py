@@ -181,10 +181,12 @@ def apply(current: list[dict], op: str, widgets: list | None = None, ids: list |
 
 
 SCHEMA_HELP = (
-    "Widgets are data, never HTML. Each widget: {id, type, title, size?:'half'|'full', ...}. Types: "
-    "stat{value, unit?, note?, tone?}; progress{value 0-100, note?, tone?}; list{items:[{text, meta?, tone?, done?}] max 12; give items done:false/true for a checklist the user can tick on the board,; the user's ticks are saved in the widget}; "
-    "note{text max 600}; table{columns max 5, rows max 10}; bars{items:[{label, value>=0}] max 10, unit?}. "
-    "tone: neutral|good|warn|bad|accent. At most 16 widgets."
+    "Widgets are data, never HTML. Each widget: {id (1-40 lowercase letters, digits, - or _), type, title (max 60 "
+    "characters), size?:'half'|'full', ...}. Types: stat{value (text or number, max 24 characters), unit?, note?, "
+    "tone?}; progress{value 0-100, note?, tone?}; list{items:[{text (max 120), meta?, tone?, done?}] max 12; "
+    "done:false/true makes the list a checklist the user ticks on the board, and the ticks are kept in the widget}; "
+    "note{text max 600}; table{columns:[text] max 5, rows:[[text]] max 10, every row with one cell per column}; "
+    "bars{items:[{label, value>=0}] max 10, unit?}. tone: neutral|good|warn|bad|accent. At most 16 widgets."
 )
 
 

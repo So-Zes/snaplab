@@ -88,14 +88,18 @@ class App:
         self.store = Store(cfg["data_dir"])
         self.guard = Guard(extra_env=list((cfg.get("guard") or {}).get("secret_env") or []))
         self.store.guard = self.guard
+        # the log is ready first: reading the data below can already set a broken file aside and say so
+        self._log_lock = threading.Lock()
+        self.log_path = self.store.path("logs", "server.log")
         self.store.on_problem = lambda line: self.log(line)
         self.bus = Bus()
         self.slots = Slots(cfg["slots"]["dir"], cfg["slots"]["count"], cfg["slots"].get("session_max"),
                            cfg["slots"].get("background_max") or 1)
         self.redactor = Redactor(extra_terms=list(cfg.get("private_terms") or []), guard=self.guard)
+        self.store.on_people = self._learn_public_names      # settings.json or bots.json was written
         self.usage = Usage(on_record=self._on_usage)
         from .qwen_log import QwenLog
-        self.qwen_log = QwenLog(cfg["data_dir"], self.guard, (cfg.get("qwen_log") or {}).get("enabled", True))
+        self.qwen_log = QwenLog.from_config(cfg, self.guard)
         self.models = ModelRegistry(cfg, self.slots, self.redactor, self.usage, override=llm)
         self.guard.extra_env = sorted(set(self.guard.extra_env) | set(self.models.key_envs()) | {"BRAVE_API_KEY", "TAVILY_API_KEY"})
         self.searcher = searcher or Searcher(cfg.get("search") or {}, self.redactor)
@@ -121,8 +125,7 @@ class App:
         self.translator = None
         self.health: dict = {"model_ok": None, "model_error": None}
         self._status_stop = threading.Event()
-        self._log_lock = threading.Lock()
-        self.log_path = self.store.path("logs", "server.log")
+        self._learn_public_names()
         from . import plugins as plugmod
         from .tools import builtin_tool_names
         self.plugin_tools = plugmod.load(cfg, builtin_tool_names(), log=self.log)
@@ -161,6 +164,17 @@ class App:
         if start_translator:
             self.start_translator()
 
+    def _learn_public_names(self) -> None:
+        """The names the user gave for themselves reach the privacy filter, so a Windows account name that is also
+        the user's name is not replaced in what bots are told (privacy.Redactor.set_public_names)."""
+        try:
+            names = [self.store.settings().get("user_name")] + [b.get("call_user") for b in self.store.bots()
+                                                                if isinstance(b, dict)]
+            self.redactor.set_public_names(names)
+        except Exception as e:  # noqa: BLE001 - the filter keeps its previous names
+            if hasattr(self, "_log_lock"):
+                self.log(f"privacy names not updated: {e!r}")
+
     def recover(self, resume: bool = False) -> None:
         """After a restart: mark the replies and sessions it cut off. resume (a restart by an update): also
         write those replies again and tell those sessions to go on, so a deploy needs nothing stopped first."""
@@ -185,26 +199,40 @@ class App:
         from . import mcp_admin, mcp_client
         from .tools import builtin_tool_names
         servers = mcp_admin.merged(self)
+        if only is not None:
+            servers = {n: c for n, c in servers.items() if n == only}
         if start_timeout_s:
-            servers = {n: ({**c, "start_timeout_s": start_timeout_s} if only in (None, n) else c) for n, c in servers.items()}
-        reserved = builtin_tool_names() | {n for n, t in self.plugin_tools.items() if not getattr(t, "mcp", None)}
+            servers = {n: ({**c, "start_timeout_s": start_timeout_s} if isinstance(c, dict) else c)
+                       for n, c in servers.items()}
+        # tools of the other servers (kept running when only one changes) keep their names
+        reserved = builtin_tool_names() | {n for n, t in self.plugin_tools.items()
+                                           if not getattr(t, "mcp", None) or (only is not None and t.mcp.get("server") != only)}
         errors: dict = {}
         tools = mcp_client.load({**self.cfg, "mcp_servers": servers}, reserved, log=self.log, opened=self.mcp_clients,
-                                secret=mcp_admin.secret, errors=errors)
-        self.mcp_errors = errors
+                                secret=mcp_admin.secret, errors=errors, resolve=lambda name: self.mcp_clients.get(name))
+        self.mcp_errors = errors if only is None else {**{k: v for k, v in self.mcp_errors.items() if k != only}, **errors}
+        for conf in servers.values():                  # tokens and secret values stay protected after a restart too
+            for value in mcp_admin.secret_values(conf):
+                self.guard.add(value)
         return tools
 
     def reload_mcp(self, start_timeout_s: float | None = None, only: str | None = None) -> None:
-        """Apply a change made in Settings without a restart: stop the old servers, connect the new list."""
+        """Apply a change made in Settings without a restart. only: the one server that was added, removed, switched
+        or tested again; it alone is stopped and connected again, the others keep running (2026-12-02: testing one
+        server again stopped all of them, and calls that other turns were making failed). None: all of them."""
         with self._mcp_lock:
-            old = self.mcp_clients
-            self.mcp_clients = {}
+            if only is None:
+                old, self.mcp_clients = self.mcp_clients, {}
+            else:
+                old = {n: c for n, c in self.mcp_clients.items() if n == only}
+                self.mcp_clients = {n: c for n, c in self.mcp_clients.items() if n != only}
             for client in old.values():
                 try:
                     client.close()
                 except Exception:  # noqa: BLE001
                     pass
-            kept = {n: t for n, t in self.plugin_tools.items() if not getattr(t, "mcp", None)}
+            kept = {n: t for n, t in self.plugin_tools.items()
+                    if not getattr(t, "mcp", None) or (only is not None and t.mcp.get("server") != only)}
             kept.update(self._load_mcp(start_timeout_s, only))
             self.plugin_tools = kept          # swapped whole: readers never see a half-changed dict
         self.bus.publish("mcp.updated", {})
@@ -412,7 +440,8 @@ class App:
         name = clean_name(name)
         call_user = " ".join((call_user or "").split())[:32]   # may stay empty: the bot then says "you"
         with self.store.lock:
-            if self.store.settings().get("onboarded"):
+            # A lead bot also means set up: a lost settings.json must not lead to a second lead (2026-12-02)
+            if self.store.settings().get("onboarded") or self.store.orchestrator():
                 raise ValueError("SnapLab is already set up")
             prompt = (system_prompt or "").strip() or self.preview_prompt(lang=lang, name=name, tone=tone,
                                                                           tone_custom=tone_custom, call_user=call_user)

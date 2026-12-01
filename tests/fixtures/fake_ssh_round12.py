@@ -39,7 +39,11 @@ if "fixture:disconnect" in prompt:
     emit(kind="file", path="partial.txt", data=base64.b64encode(b"partial").decode())
     sys.exit(255)
 emit(kind="codex", event={"type": "item.completed", "item": {"type": "agent_message", "text": "Screenshot created."}})
-emit(kind="codex", event={"type": "turn.completed", "usage": {"input_tokens": 10, "output_tokens": 5}})
+if "fixture:codex-failed" in prompt:
+    # Codex reports a failed turn (turn.failed); since 2026-12-02 an exit code alone no longer fails a finished turn.
+    emit(kind="codex", event={"type": "turn.failed", "error": {"message": "synthetic failure"}})
+else:
+    emit(kind="codex", event={"type": "turn.completed", "usage": {"input_tokens": 10, "output_tokens": 5}})
 if "fixture:traversal" in prompt:
     files["../outside.txt"] = b"refuse this"
 elif "fixture:secret" in prompt:

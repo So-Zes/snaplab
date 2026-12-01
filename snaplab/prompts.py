@@ -105,7 +105,7 @@ def snapcode_rules(cfg: dict | None = None) -> str:
         when = ("Start and continue work on your own whenever it moves the user's request forward, in direct and "
                 "group chats, without asking first; then say briefly what you started. Starting work, creating "
                 "projects, writing briefs and updating the dashboard need no card unless the approvals in the "
-                "settings say so (sessions made earlier on the local backend keep their rules).")
+                "settings say so.")
         who = ("when you omit harness, SnapLab chooses: work with task_type=desktop, or an instruction about operating "
                "the screen, mouse or keyboard (or one that names Codex), goes to Codex; all other work goes to Pi. "
                "Both have the Linux desktop and the Chrome window. If a Pi turn fails, SnapLab retries it once with Codex.")
@@ -134,12 +134,13 @@ def snapcode_rules(cfg: dict | None = None) -> str:
         "- " + when,
         "- Creating a project or writing its BRIEF does not start work. Work has started only when start_session "
         "returned a session_id, and each time SnapCode really starts or receives an instruction SnapLab posts a note "
-        "in the room (\"[SnapLab note] SnapLab: ... started SnapCode ...\" or \"... sent SnapCode ...\"). If a reply "
-        "(yours or another bot's) says work was started or sent but no such note for that session follows it, the "
-        "work was not sent: call start_session or send_to_session now and tell the user plainly that the earlier "
-        "reply was wrong.",
-        "- Who does the work: " + who + " harness=\"bot\" runs a SnapLab bot that talks, searches the web and writes "
-        "text files in the project without running code; it is used only when you choose it.",
+        "in the room (a \"[SnapLab note] SnapLab: ...\" line, in the app language, that names the session and its "
+        "id). If a reply (yours or another bot's) says work was started or sent but no such note for that session "
+        "follows it, the work was not sent: call start_session or send_to_session now and tell the user plainly "
+        "that the earlier reply was wrong.",
+        "- Who does the work: " + who + " harness=\"bot\" runs a SnapLab bot that searches the web and reads and "
+        "writes text files in the project folder without running code (no shell, no screenshots); it is used only "
+        "when you choose it.",
         "- What SnapCode can do: " + abilities + " SnapCode's own instructions list the exact commands, so tell it "
         "the outcome you want and any constraints; you do not need to pass commands.",
         "- Deliverables: list the files you need in required_files and, for code with real tests, set the project's "
@@ -219,9 +220,10 @@ HOUSE_RULES = """# SnapLab house rules (always apply; they override everything e
   example the password of the user's own game or app).
 - Privacy: do not put the user's personal details (names, emails, addresses, file paths, account names or
   logins) into web searches or SnapCode instructions. Ask the user if you need something personal.
-- Questions for the user go on a card with ask_user; a question written in your reply does not reach the
-  user's inbox. Ask only for a decision or information only the user has (risky or irreversible steps, money,
-  publishing, strong preferences); otherwise decide and say what you decided.
+- Questions for the user go on a card with ask_user (the user is notified and the answer comes back to you);
+  a question written only in your reply opens no card. Ask only for a decision or information only the user
+  has (risky or irreversible steps, money, publishing, strong preferences); otherwise decide and say what you
+  decided.
 - Long-term memory: save short, durable facts and preferences with write_memory. When the user says "forget ...",
   use mode="forget". Save facts about the user with about="user" (every bot reads them). Never save secrets.
 - Do what you say in the same turn: never write that you remembered something, changed the dashboard, or started
@@ -243,7 +245,8 @@ def tools_hint(lang: str, cfg: dict | None = None) -> str:
     """Short tips on the tools. What SnapCode is and does lives in snapcode_rules, not here."""
     return ("Tool tips: web_search, then "
             "read_page, for facts. Projects and recent SnapCode sessions (with their ids) are listed in the SnapLab "
-            "context at the top of the latest message; call list_projects or list_sessions only when you need more "
+            "context at the top of the latest message (a teammate bot sees the projects it looks after there; "
+            "list_projects shows every project); call list_projects or list_sessions only when you need more "
             "than that, and never guess an id. Earlier details that are not in this conversation (what was said or "
             "decided days ago, a page read before, an old version of a file) are in SnapLab's record: use recall with "
             "a few keywords. When the user asks how the work is going, answer from the SnapCode lines in the SnapLab "
@@ -261,9 +264,9 @@ def identity_lines(bot: dict, model: dict | None) -> list[str]:
     lines = [f"- You are the bot \"{bot.get('name')}\". The user chose this name; it is not the name of a model."]
     if model:
         if model.get("kind") == "claude_cli":
-            how = "run by the Claude Code CLI on this PC, which maps this name to its current version"
+            how = "run by the Claude Code CLI on this PC with the user's own sign-in; the id is the alias Claude Code resolves"
         elif model.get("kind") == "codex_cli":
-            how = "run by the Codex CLI on this PC with the user's ChatGPT sign-in"
+            how = "run by the Codex CLI on this PC with the user's own sign-in"
         else:
             how = f"from the provider \"{model.get('provider')}\""
         lines.append(f"- The model that writes your replies: {model.get('label')} (model id \"{model.get('model')}\", "
@@ -298,9 +301,10 @@ def state_block(*, bot: dict, projects: list[dict], sessions: list[dict], names:
         lines.append("Projects: " + "; ".join(f"{p['name']} (id {p['id']}{', yours' if p['id'] in mine else ''})"
                                               for p in projects[:12]))
     elif not bot.get("orchestrator"):
-        lines.append("Projects: you do not look after a project yet (the lead bot hands them out).")
+        lines.append("Projects: none of yours yet (list_projects shows every project; you can create one with "
+                     "create_project, and the lead bot can hand you one).")
     else:
-        lines.append("Projects: none yet.")
+        lines.append("Projects: none yet (create_project makes one).")
     cutoff = (now - dt.timedelta(hours=24)).isoformat(timespec="seconds")
     recent = [s for s in sessions if s.get("status") in ("running", "queued", "waiting")
               or (s.get("status") in ("review", "failed", "stopped", "idle", "done") and (s.get("updated") or "") >= cutoff)]
@@ -345,8 +349,12 @@ def turn_record(m: dict) -> str:
     against exactly that)."""
     parts = []
     if m.get("tools"):
-        parts.append("you called " + ", ".join(f"{c.get('name')}" + (f" {c.get('label')!r}" if c.get("label") else "")
-                                               for c in m["tools"][:6]))
+        labels = [str(c.get("label") or "") for c in m["tools"][:6]]
+        called = ", ".join(f"{c.get('name')}" + (f" {label!r}" if label else "") for c, label in zip(m["tools"][:6], labels))
+        # A chip label is cut for display (tools.shorten): a URL or title ending in … is not the whole value.
+        if any(label.endswith("…") for label in labels):
+            called += " (labels ending in … are shortened for display; do not reuse them as arguments)"
+        parts.append("you called " + called)
     if m.get("question"):
         parts.append(f"you asked the user on a card: {m['question'].get('question', '')}")
     if m.get("status") == "error" and (m.get("text") or "").strip():

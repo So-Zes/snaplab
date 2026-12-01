@@ -58,5 +58,85 @@ class ToolResultSizeTest(unittest.TestCase):
         self.assertLess(len(shown), 15000)
 
 
+RESULTS = "Search results from tavily for: news\n" + "\n".join(
+    f"{i}. Story number {i}\n   https://example.com/news/{i}/" + "a" * 90 + f"\n   Snippet {i} about the story."
+    for i in range(1, 61))
+
+
+class SafeCutTest(unittest.TestCase):
+    """A result is cut between items, never inside a URL (2026-12-02: a URL with a marker in its middle was copied
+    into read_page), and the note says what is left out and where it continues."""
+
+    def test_search_results_are_cut_between_items(self):
+        res = ToolResult(RESULTS, record="r-00000001", record_offset=0)
+        shown = fit_tool_result(res, [{"role": "user", "content": "news"}], [], SimpleNamespace(api_cfg={"context_limit": 4000}), 512)
+        kept = shown.split("\n\n[SnapLab:")[0]
+        self.assertLess(len(kept), len(RESULTS))
+        self.assertTrue(RESULTS.startswith(kept))
+        for line in kept.splitlines():
+            if "https://" in line:
+                self.assertRegex(line, r"https://example\.com/news/\d+/a{90}$")
+        self.assertRegex(kept.splitlines()[-1], r"^   Snippet \d+ about the story\.$")   # a whole item at the end
+        self.assertIn("left out here", shown)
+        self.assertIn('recall(record="r-00000001", from_char=' + str(len(kept)) + ")", shown)
+
+    def test_clip_keeps_urls_whole(self):
+        from snaplab.agent import clip
+        text = " ".join(f"https://example.org/{i}/" + "b" * 40 for i in range(200))
+        out = clip(text, 1000)
+        self.assertLess(len(out), 1200)
+        self.assertIn("characters cut", out)
+        for piece in re.findall(r"https://\S+", out):
+            self.assertRegex(piece, r"^https://example\.org/\d+/b{40}$")
+
+    def test_labels_are_shortened_at_the_end_and_records_say_so(self):
+        from snaplab import prompts
+        from snaplab.tools import label_for
+        url = "https://reuters.com/business/anthropic-adopt-waiting-period-before-training-next-models-2026-11-30/"
+        label = label_for("read_page", {"url": url})
+        self.assertNotIn("characters cut", label)
+        self.assertTrue(label.endswith("…") and url.startswith(label[:-1]), label)
+        record = prompts.turn_record({"tools": [{"name": "read_page", "label": label}]})
+        self.assertIn("shortened", record)
+        self.assertNotIn("shortened", prompts.turn_record({"tools": [{"name": "web_search", "label": "AI news"}]}))
+
+    def test_bridge_results_are_cut_at_an_item_with_a_pointer(self):
+        from snaplab.agent import BRIDGE_RESULT_CHARS, fit_bridge_result
+        big = POSTS * 2
+        shown = fit_bridge_result(ToolResult(big, record="r-00000002"))
+        kept = shown.split("\n\n[SnapLab:")[0]
+        self.assertLessEqual(len(kept), BRIDGE_RESULT_CHARS)
+        self.assertTrue(big.startswith(kept))
+        self.assertRegex(kept, r"- ID: \d+$")                       # cut before a blank line: a whole post
+        self.assertIn('recall(record="r-00000002", from_char=' + str(len(kept)) + ")", shown)
+        self.assertEqual(fit_bridge_result(ToolResult("short")), "short")
+
+    def test_read_page_texts_say_what_was_and_was_not_read(self):
+        from snaplab.tools import Toolbox
+        from snaplab.websearch import SearchError
+        app, _, _ = make_app()
+        self.addCleanup(app.archive.close)
+        info = onboard(app)
+        box = Toolbox(app, app.store.bot(info["bot"]["id"]), room=info["room"])
+
+        def refused(url):
+            raise SearchError("http", "the page answered HTTP 401")
+        app.read_page = refused
+        res = box("read_page", {"url": "https://example.com/x"}, "c1")
+        self.assertTrue(res.content.startswith("Error (http): the page answered HTTP 401"), res.content)
+        self.assertIn("was not read", res.content)
+        long = " ".join(f"word{i}" for i in range(6000))
+        app.read_page = lambda url: {"url": url, "title": "Long", "text": long[:12000], "truncated": True,
+                                     "full_text": long, "content_type": "text/html"}
+        res = box("read_page", {"url": "https://example.com/long"}, "c2")
+        m = re.search(r"\(cut to the size limit: the first (\d+) of (\d+) characters are below; the whole page is record "
+                      r"([^,]+), and recall\(record=\"\3\", from_char=\1\) reads on\)", res.content)
+        self.assertTrue(m, res.content)
+        keep = int(m.group(1))
+        self.assertEqual(int(m.group(2)), len(long))
+        self.assertTrue(long[:keep].endswith(tuple("0123456789")) and long[keep] == " ")   # between words
+        self.assertIn(long[keep + 1:keep + 40], box.t_recall(record=m.group(3), from_char=keep).content)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -164,8 +164,7 @@ class ModelRegistry:
                        "extra": sp["extra"], "name": name, "context_limit": sp["context_limit"], "capabilities": sp["capabilities"]}
             self._clients[name] = LLM(api_cfg, self._slots[sp["provider"]], self.redactor, self.usage)
             from .qwen_log import QwenLog
-            self._clients[name].qwen_log = QwenLog(self.cfg["data_dir"], self._clients[name].guard,
-                (self.cfg.get("qwen_log") or {}).get("enabled", True))
+            self._clients[name].qwen_log = QwenLog.from_config(self.cfg, self._clients[name].guard)
         return self._clients[name]
 
     def is_cli(self, ref: str | None = None, kind: str = "chat") -> bool:

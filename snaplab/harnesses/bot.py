@@ -7,16 +7,42 @@ is kept per session so follow-up instructions continue it.
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 
 from .. import prompts
 from ..agent import step_cap
 from ..agent import run_loop, _compact
-from ..llm import ApiError, Cancelled
+from ..llm import ApiError, Cancelled, StreamCut
 from ..tools import Toolbox
 from .base import Harness, TurnResult, ends_with_question
 
 CONVO_CHARS = 60000
+
+
+def temporary(error) -> bool:
+    """A model error that passes by itself: a busy or failing server (408, 425, 429, 5xx), an unreachable server, or
+    a reply cut on the way. Anything else (a refused key, a wrong model, the user's own time limit) is final."""
+    status = getattr(error, "status", None)
+    return (isinstance(error, StreamCut) or status in (408, 425, 429) or (isinstance(status, int) and 500 <= status < 600)
+            or (status is None and getattr(error, "hint", "") == "cannot reach the API server"))
+
+
+def close_open_calls(convo) -> None:
+    """After a stop in the middle of a step, give each tool call of the last step that has no result one, so the
+    saved conversation stays valid for the next turn."""
+    for i in range(len(convo) - 1, -1, -1):
+        m = convo[i]
+        if m.get("role") != "assistant" or not m.get("tool_calls"):
+            continue
+        at = i + 1
+        while at < len(convo) and convo[at].get("role") == "tool":
+            at += 1
+        answered = {x.get("tool_call_id") for x in convo[i + 1:at]}
+        missing = [c["id"] for c in m["tool_calls"] if c.get("id") not in answered]
+        convo[at:at] = [{"role": "tool", "tool_call_id": cid, "content": "(not run: the turn was stopped)"}
+                        for cid in missing]
+        return
 
 
 def retain_history(app, session, convo, references, turn_start):
@@ -69,8 +95,13 @@ class BotHarness(Harness):
                 prompts.house_rules(lang, app.cfg),
                 f"# This session\nYou are working in a background session on the project \"{project['name']}\".\n"
                 f"Project description: {project.get('description') or '(none)'}\n"
-                "You can search the web, read pages, and list/read/write text files in the project folder. "
-                "You cannot run code. Start with update_plan (3 to 8 short steps) and call it again as steps get done. "
+                "Your tools here: web_search and read_page; list_files, read_file and write_file (text files inside the "
+                "project folder); recall (SnapLab's record of earlier conversations and work); update_plan; "
+                "deliver_file; and any other tool in your function list (a connected service). You have no shell: "
+                "you cannot run code or take screenshots. "
+                "Start with update_plan (3 to 8 short steps) and call it again as steps get done. "
+                "Files the user should get on the phone: write them, then call deliver_file(path, caption) for each; "
+                "they are attached to the result card when this turn ends. "
                 "When you finish, reply with a short summary of what you did and what you found "
                 "(and the files you wrote). If you need a decision from the user, end with one clear question.",
             ])
@@ -91,17 +122,42 @@ class BotHarness(Harness):
             if prompts.wrong_language(text, lang, prompt):
                 return f"Write the result report again in {prompts.lang_name(lang)}, using the user's language."
             return None
-        try:
-            res = run_loop(app.models.get(session.get("model") or bot.get("model"), "session"), convo, box.schemas(), box,
-                           effort=app.cfg["api"]["work_effort"],
-                           max_steps=step_cap(app.cfg["sessions"].get("max_steps")), max_tokens=None, source="session", caller_id=session["id"],
-                           cancel=ctl.cancelled, kind="session", tool_references=references,
-                           final_check=language_check if lang == "ru" else None,
-                           compact_at=int(int((app.cfg.get("context") or {}).get("session_max_tokens", 64000)) * 0.75))
-        except Cancelled:
-            return TurnResult(ok=False, error="stopped")
-        except ApiError as e:
-            return TurnResult(ok=False, error=e.short())
+        def keep():
+            # The conversation so far is kept whatever happens, so a follow-up goes on from the steps already done
+            # (2026-12-02: after a failed or stopped turn they were lost and the work was done again).
+            close_open_calls(convo)
+            kept = retain_history(app, session, convo, references, turn_start)
+            app.store.write_json(refs_path, kept)
+            app.store.write_json(self._convo_path(session), convo)
+
+        delay = 2.0
+        while True:
+            try:
+                res = run_loop(app.models.get(session.get("model") or bot.get("model"), "session"), convo, box.schemas(), box,
+                               effort=app.cfg["api"]["work_effort"],
+                               max_steps=step_cap(app.cfg["sessions"].get("max_steps")), max_tokens=None, source="session", caller_id=session["id"],
+                               cancel=ctl.cancelled, kind="session", tool_references=references,
+                               final_check=language_check if lang == "ru" else None,
+                               compact_at=int(int((app.cfg.get("context") or {}).get("session_max_tokens", 64000)) * 0.75))
+                break
+            except Cancelled:
+                keep()
+                return TurnResult(ok=False, error="stopped")
+            except ApiError as e:
+                if not temporary(e) or ctl.cancelled():
+                    keep()
+                    return TurnResult(ok=False, error=e.short())
+                # A busy or failing model server or the network: wait and go on from the same step, without a limit
+                # on tries (until 2026-12-02 one such error failed the whole turn). Stop ends the wait.
+                ctl.emit({"kind": "note", "text": f"The model server did not answer ({e.short()[:160]}); "
+                                                  f"trying again in {int(delay)} s."})
+                end = time.monotonic() + delay
+                while time.monotonic() < end and not ctl.cancelled():
+                    time.sleep(0.2)
+                if ctl.cancelled():
+                    keep()
+                    return TurnResult(ok=False, error="stopped")
+                delay = min(60.0, delay * 2)
         references = retain_history(app, session, convo, references, turn_start)
         app.store.write_json(refs_path, references)
         app.store.write_json(self._convo_path(session), convo)

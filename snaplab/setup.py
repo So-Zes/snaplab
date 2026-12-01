@@ -29,8 +29,9 @@ class SetupError(ValueError):
 
 
 def needed(app):
+    # A lead bot means SnapLab is set up, also when settings.json was lost (store.Store._recover_settings)
     return bool(app.cfg.get("local_mode") and not app.store.path("provider.json").exists()
-                and not app.store.settings().get("onboarded"))
+                and not app.store.settings().get("onboarded") and not app.store.orchestrator())
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -63,7 +64,9 @@ def validate_fields(body):
     return url, model, key, style
 
 
-def check_connection(url, model, key, style, slots, spec=None):
+def check_connection(url, model, key, style, slots, spec=None, timeout=None):
+    """One short request with the new key. timeout None (config api.timeout_s 0, the default) waits as long as the
+    model takes: until 2026-12-02 a model slower than 30 s to answer failed the setup ("did not complete")."""
     body = {"model": model, "messages": [{"role": "user", "content": "Reply with OK."}],
             "max_tokens": 16, "stream": False}
     if style == "chat_template_kwargs":
@@ -73,7 +76,7 @@ def check_connection(url, model, key, style, slots, spec=None):
         headers={"Authorization": "Bearer " + key, "Content-Type": "application/json", "User-Agent": "snaplab/0.1"})
     try:
         # No redirects: the Authorization header must never follow a provider to another host.
-        with slots.acquire(kind="chat"), urllib.request.build_opener(NoRedirect()).open(req, timeout=30) as response:
+        with slots.acquire(kind="chat"), urllib.request.build_opener(NoRedirect()).open(req, timeout=timeout) as response:
             result = json.loads(response.read(65537))
         choices = result.get("choices") or []
         if not choices or not isinstance(choices[0].get("message"), dict):
@@ -107,10 +110,12 @@ def configure(app, body, *, add=False):
         suffix = secrets.token_hex(4)
         pname = preset + "-" + suffix
         test_slots = app.slots if preset == "snapscribe" else Slots(Path(app.cfg["data_dir"]) / "locks" / pname, 2)
+        from .config import wait_s
+        wait = wait_s((app.cfg.get("api") or {}).get("timeout_s"))
         if "provider" in body:
-            check_connection(url, model, key, style, test_slots, spec)
+            check_connection(url, model, key, style, test_slots, spec, timeout=wait)
         else:
-            check_connection(url, model, key, style, test_slots)
+            check_connection(url, model, key, style, test_slots, timeout=wait)
         # A per-installation target cannot overwrite a pre-existing provider credential.
         target = "SNAPLAB_" + hashlib.sha256(str(Path(app.cfg["data_dir"]).resolve()).encode()).hexdigest()[:16] + "_" + secrets.token_hex(4)
         credentials.write_credential(target, key)

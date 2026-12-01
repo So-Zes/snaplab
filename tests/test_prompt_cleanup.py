@@ -113,5 +113,82 @@ class PromptCleanupTest(unittest.TestCase):
         self.assertIn("install whatever the work needs", brief_text("p", "goal", "", "en", ssh=True))
 
 
+class ThirdReviewTextsTest(unittest.TestCase):
+    """1.2.1: what a model reads matches what the code does (third review)."""
+
+    def setUp(self):
+        self.app, self.llm, _ = make_app(lambda m, t, e: {"content": "[SILENT]"},
+                                         codex={"backend": "ssh", "remote": {"host": "agent.invalid"}})
+        self.addCleanup(self.app.archive.close)
+        info = onboard(self.app)
+        self.room, self.bot = info["room"], self.app.store.bot(info["bot"]["id"])
+
+    def test_a_silent_wakeup_is_hidden_in_a_one_to_one_chat(self):
+        from test_core import wait_reply
+        t = self.app.tasks.create(bot_id=self.bot["id"], title="look", prompt="look at the session",
+                                  schedule={"kind": "once", "in_minutes": 5}, room_id=self.room["id"])
+        self.app.tasks.run(t["id"])
+        self.assertTrue(wait_reply(self.app, self.room["id"]))
+        reply = [m for m in self.app.store.messages(self.room["id"]) if m["role"] == "bot"][-1]
+        self.assertEqual(reply["status"], "silent")
+
+    def test_claims_about_snapcode_are_checked(self):
+        from snaplab.agent import claim_gaps
+        av = {"start_session", "send_to_session", "write_memory", "update_dashboard"}
+        self.assertEqual(claim_gaps("I started a SnapCode session for it.", set(), av)[0][0], "start_session")
+        self.assertEqual(claim_gaps("SnapCode を開始しました。", set(), av)[0][0], "start_session")
+        self.assertEqual(claim_gaps("I sent a new instruction to the session.", set(), av)[0][0], "send_to_session")
+        self.assertEqual(claim_gaps("I've sent the session a follow-up.", set(), av)[0][0], "send_to_session")
+        self.assertEqual(claim_gaps("SnapCode に修正を指示しました。", set(), av)[0][0], "send_to_session")
+        self.assertEqual(claim_gaps("Shall I send it to the session?", set(), av), [])
+        self.assertEqual(claim_gaps("I sent a new instruction to the session.", {"send_to_session"}, av), [])
+        # "I told SnapCode to ..." right after start_session is true: either call satisfies either claim.
+        self.assertEqual(claim_gaps("SnapCode に修正を指示しました。", {"start_session"}, av), [])
+        self.assertEqual(claim_gaps("I started the session again with the fix.", {"send_to_session"}, av), [])
+
+    def test_context_headers_say_who_writes_what(self):
+        self.app.memory_write(self.bot["id"], "likes short answers")
+        self.app.memory_write(self.bot["id"], "drinks tea", scope="user")
+        system = self.app.chat.context.build(self.room, self.bot, "en")[0][0]["content"]
+        self.assertIn("characters, no size limit", system)
+        self.assertIn('write_memory about="user"', system)
+        for gone in ("the lead bot keeps it", "read-only", "the lead bot hands them out", "without a workspace",
+                     "list_accounts"):
+            self.assertNotIn(gone, system)
+
+    def test_a_teammate_is_told_how_to_get_a_project(self):
+        text = prompts.state_block(bot={"orchestrator": False, "projects": []}, projects=[], sessions=[], names={})
+        self.assertIn("list_projects", text)
+        self.assertIn("create_project", text)
+        self.assertNotIn("hands them out", text)
+
+    def test_a_small_window_keeps_the_essentials_of_each_tool(self):
+        from snaplab.tools import CHAT_TOOLS, compact_schemas
+        short = {t["function"]["name"]: t["function"]["description"] for t in compact_schemas(CHAT_TOOLS)}
+        self.assertIn("mode forget", short["write_memory"])
+        self.assertIn("mode replace", short["write_memory"])
+        self.assertIn("table{columns, rows}", short["update_dashboard"])
+        full = {t["function"]["name"]: t["function"]["description"]
+                for t in Toolbox(self.app, self.bot, room=self.room).schemas()}
+        self.assertIn("without running code", full["start_session"])
+        self.assertNotIn("without a workspace", full["start_session"])
+        status = next(t for t in CHAT_TOOLS if t["function"]["name"] == "list_sessions")["function"]["parameters"]["properties"]["status"]
+        self.assertIn("idle", status["description"])
+
+    def test_worker_and_bot_session_texts_match_what_they_get(self):
+        from snaplab import attachments
+        from snaplab.harnesses import remote
+        later = remote.brief_prompt("Fix it", {"turns": 1, "goal": "Build it"})
+        self.assertIn("Earlier conversation", later)
+        self.assertNotIn("transcripts are not provided", later)
+        self.assertIn("kept between turns", remote.GENERAL)
+        self.assertNotIn("disposable", remote.GENERAL)
+        self.assertIn("snaplab_web", remote.GENERAL)
+        self.assertIn("deliver_file", attachments.INSTRUCTIONS)
+        self.assertNotIn("the lead bot hands them out", prompts.house_rules("en", self.app.cfg))
+        self.assertNotIn("keep their rules", prompts.house_rules("en", self.app.cfg))
+        self.assertIn("names the session and its id", prompts.house_rules("en", self.app.cfg))
+
+
 if __name__ == "__main__":
     unittest.main()

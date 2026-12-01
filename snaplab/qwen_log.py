@@ -1,26 +1,72 @@
-"""Best-effort, secret-filtered records of complete and interrupted model streams."""
+"""Best-effort, secret-filtered records of complete and interrupted model streams.
+
+data/qwen_log/<day>.jsonl (replies) and wire-<day>.jsonl (raw streams of SnapCode calls), one file per local day.
+Days older than config qwen_log.keep_days (30 by default; 0 keeps every day) are removed once a day (2026-12-02:
+until then the files only grew). qwen_log.enabled false writes nothing."""
 from contextvars import ContextVar
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 import json
 from pathlib import Path
+import re
 import threading
 
 caller_id = ContextVar('qwen_caller_id', default='')
+caller_bot = ContextVar('qwen_caller_bot', default='')      # the bot whose turn makes the call (usage "by bot")
 _lock = threading.Lock()
-JST = timezone(timedelta(hours=9))
+_pruned: dict = {}                  # folder -> the day it was last pruned
+DAY_FILE = re.compile(r'^(?:wire-)?(\d{4}-\d{2}-\d{2})\.jsonl$')
 
 
 class QwenLog:
-    def __init__(self, data_dir, guard, enabled=True):
+    def __init__(self, data_dir, guard, enabled=True, keep_days=30):
         self.folder = Path(data_dir) / 'qwen_log'
         self.guard = guard
         self.enabled = enabled
+        try:
+            self.keep_days = max(0, int(keep_days or 0))
+        except (TypeError, ValueError):
+            self.keep_days = 30
+
+    @classmethod
+    def from_config(cls, cfg: dict, guard):
+        conf = cfg.get('qwen_log') or {}
+        return cls(cfg['data_dir'], guard, conf.get('enabled', True), conf.get('keep_days', 30))
+
+    def prune(self, today: date | None = None) -> list[str]:
+        """Remove the day files older than keep_days. Called with the store lock of this module held."""
+        today = today or datetime.now().astimezone().date()
+        if not self.keep_days:
+            return []
+        oldest = today - timedelta(days=self.keep_days)
+        gone = []
+        try:
+            files = list(self.folder.iterdir()) if self.folder.is_dir() else []
+        except OSError:
+            return []
+        for f in files:
+            m = DAY_FILE.match(f.name)
+            try:
+                if m and date.fromisoformat(m.group(1)) < oldest:
+                    f.unlink()
+                    gone.append(f.name)
+            except (OSError, ValueError):
+                pass
+        return gone
+
+    def _file(self, prefix: str, now: datetime) -> Path:
+        """The day's file; the folder is pruned once a day. Call with _lock held."""
+        key = str(self.folder)
+        if _pruned.get(key) != now.date():
+            _pruned[key] = now.date()
+            self.prune(now.date())
+        self.folder.mkdir(parents=True, exist_ok=True)
+        return self.folder / (prefix + now.strftime('%Y-%m-%d') + '.jsonl')
 
     def write(self, kind, ident, model, reply):
         if not self.enabled or 'qwen' not in model.lower():
             return
         try:
-            now = datetime.now(JST)
+            now = datetime.now().astimezone()
             record = dict(timestamp=now.isoformat(), caller_type=kind, caller_id=ident,
                           model=model, reasoning=reply.reasoning, content=reply.content,
                           tool_calls=reply.tool_calls, input_tokens=reply.input_tokens,
@@ -29,8 +75,7 @@ class QwenLog:
             record['finish_reason'] = getattr(reply, 'finish_reason', '')
             line = self.guard.clean(json.dumps(record, ensure_ascii=False)) + '\n'
             with _lock:
-                self.folder.mkdir(parents=True, exist_ok=True)
-                with (self.folder / (now.strftime('%Y-%m-%d') + '.jsonl')).open('a', encoding='utf-8') as f:
+                with self._file('', now).open('a', encoding='utf-8', newline='') as f:
                     f.write(line)
         except Exception:
             pass  # Recording must never prevent a reply or tool call.
@@ -50,12 +95,11 @@ class QwenLog:
             joined = capture.reply.content + capture.reply.reasoning + ''.join(c['arguments'] for c in capture.reply.tool_calls)
             if self.guard.contains(joined):
                 data['raw'] = '[Raw stream withheld because reconstructed content contains a credential.]'
-        now = datetime.now(JST)
+        now = datetime.now().astimezone()
         record = dict(timestamp=now.isoformat(), caller_id=ident, request_id=request_id, phase=phase, **data)
         line = self.guard.clean(json.dumps(record, ensure_ascii=False)) + '\n'
         with _lock:
-            self.folder.mkdir(parents=True, exist_ok=True)
-            with (self.folder / ('wire-' + now.strftime('%Y-%m-%d') + '.jsonl')).open('a', encoding='utf-8') as f:
+            with self._file('wire-', now).open('a', encoding='utf-8', newline='') as f:
                 f.write(line)
 
 

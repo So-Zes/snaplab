@@ -35,15 +35,27 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from snaplab.harnesses.wsl import DISTRO  # noqa: E402
 
+# Installed by every setup and --resume, next to the desktop tools of tools/setup_worker.sh (which already brings
+# fonts-noto-cjk). Kept here, not in that managed script, so existing workspaces stay ready until they run --resume.
+EVERYDAY_PACKAGES = ("fonts-noto-cjk", "fonts-noto-color-emoji", "fontconfig", "python3-pip", "python3-venv",
+                     "python3-numpy", "python3-matplotlib", "python3-pandas", "python3-openpyxl", "python3-requests",
+                     "git", "unzip", "zip")
+
 
 def configure(root, *, packages=True):
     from snaplab.harnesses.wsl import MANAGED, version
     if packages:
         script = ("set -eu\nexport DEBIAN_FRONTEND=noninteractive\napt-get update\n"
                   "apt-get install -y --no-install-recommends python3 python-is-python3 bubblewrap libseccomp2 openssh-server ca-certificates curl nodejs npm iproute2 procps\n"
+                  # What everyday work needs at once (2026-12-02): colour emoji and Japanese text in screenshots and
+                  # charts (they were boxes, and an agent spent minutes and many tokens fetching fonts), charts,
+                  # tables and spreadsheets in Python, pip for anything else, git and zip archives.
+                  "apt-get install -y --no-install-recommends " + " ".join(EVERYDAY_PACKAGES) + "\n"
                   "id snaplab >/dev/null 2>&1 || useradd -m -s /bin/bash snaplab\npasswd -l snaplab\n"
                   "install -d -m 755 /opt/snaplab /run/sshd\n")
-        result = wsl('-d', DISTRO, '-u', 'root', '--cd', '/', '--', 'sh', '-s', input=script.encode(), timeout=900)
+        # No time limit (it was 15 minutes): downloads over a slow line take as long as they take; the installer
+        # that runs this setup has its own overall limit.
+        result = wsl('-d', DISTRO, '-u', 'root', '--cd', '/', '--', 'sh', '-s', input=script.encode())
         if result.returncode:
             raise RuntimeError('Linux package setup failed; SnapCode remains disabled: ' + tail(result))
     helpers = {Path(name).name: (ROOT / name).read_bytes() for name in MANAGED}
@@ -82,7 +94,7 @@ fi
 test -e /usr/local/bin/chromium || ln -s /opt/google/chrome/chrome /usr/local/bin/chromium
 test -e /usr/local/bin/codex || ln -s /opt/snaplab/toolchain/node_modules/.bin/codex /usr/local/bin/codex
 """
-        result = wsl('-d', DISTRO, '-u', 'root', '--cd', '/', '--', 'sh', '-s', input=script.encode(), timeout=1800)
+        result = wsl('-d', DISTRO, '-u', 'root', '--cd', '/', '--', 'sh', '-s', input=script.encode())
         if result.returncode:
             raise RuntimeError('Linux desktop setup failed; SnapCode remains disabled: ' + tail(result))
     identity = root / 'identity'

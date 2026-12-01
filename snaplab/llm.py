@@ -14,6 +14,7 @@ Windows Credential Manager, or the legacy registry environment; it is never writ
 """
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -124,6 +125,15 @@ class Reply:
     elapsed_s: float = 0.0
     finished: bool = True          # False when the stream ended without [DONE] / finish_reason
 
+    @property
+    def limited(self) -> str:
+        """"length" (the output limit) or "content_filter" (the provider's filter) when the model was stopped before
+        it finished what it was writing; "" otherwise. The reply is complete as a stream and is kept."""
+        return self.finish_reason if self.finish_reason in LIMITED else ""
+
+
+LIMITED = ("length", "content_filter")
+
 
 class Usage:
     """Counts calls and tokens. The store persists the totals; this object just forwards."""
@@ -132,14 +142,18 @@ class Usage:
         self.on_record = on_record
 
     def record(self, *, input_tokens: int, output_tokens: int, ok: bool, source: str, model: str | None = None,
-               caller: str | None = None) -> None:
+               caller: str | None = None, bot: str | None = None) -> None:
         if self.on_record:
             try:
                 if caller is None:          # the room or session whose turn made this call (set by the agent loop)
                     from .qwen_log import caller_id
                     caller = caller_id.get()
+                if bot is None:             # the bot whose turn it is: in a group room the room alone does not say
+                    from .qwen_log import caller_bot
+                    bot = caller_bot.get()
+                extra = {"bot": bot} if bot else {}
                 self.on_record(input_tokens=input_tokens, output_tokens=output_tokens, ok=ok, source=source, model=model,
-                               caller=caller)
+                               caller=caller, **extra)
             except Exception:  # noqa: BLE001 - accounting must never break a reply
                 pass
 
@@ -325,23 +339,12 @@ class LLM:
                 text = self._scrub(text, key)[:800]
                 self._record(None, False, source)
                 raise ApiError(e.code, explain(e.code, text), error_code(ApiError(e.code, text))) from None
-            except (urllib.error.URLError, TimeoutError, OSError) as e:
-                msg = self._scrub(str(getattr(e, "reason", e)), key)
+            except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as e:
+                # HTTPException: a reply that is not HTTP (a bad status line, a dropped connection) (2026-12-02)
+                msg = self._scrub(str(getattr(e, "reason", e)) or type(e).__name__, key)
                 self._record(None, False, source)
                 raise ApiError(None, msg, explain(None, msg)) from None
-            # Stop works at once: a watcher closes the connection while we wait for the first token (QA B-6)
-            done = threading.Event()
-
-            def watch():
-                while not done.wait(0.2):
-                    if cancel and cancel():
-                        try:
-                            resp.close()
-                        except Exception:  # noqa: BLE001
-                            pass
-                        return
-            if cancel:
-                threading.Thread(target=watch, daemon=True).start()
+            # Stop works at once, also while the model is silent: open_request cuts the socket (provider_protocol._Line)
             r = Reply(finished=False)
             try:
                 with resp:
@@ -352,15 +355,20 @@ class LLM:
             except ApiError:
                 self._record(None, False, source)
                 raise
-            except (urllib.error.URLError, TimeoutError, OSError, ValueError, AttributeError) as e:
+            except (urllib.error.URLError, TimeoutError, OSError, ValueError, AttributeError,
+                    http.client.HTTPException) as e:
                 if cancel and cancel():
                     self._record(None, False, source)
                     raise Cancelled() from None
-                msg = self._scrub(str(getattr(e, "reason", e)), key)
+                if r.content or r.reasoning or r.tool_calls:
+                    # the connection broke in the middle: what arrived is kept (StreamCut, QA B-4)
+                    r.finished = False
+                    self._record(r, False, source)
+                    raise StreamCut(r) from None
+                msg = self._scrub(str(getattr(e, "reason", e)) or type(e).__name__, key)
                 self._record(None, False, source)
                 raise ApiError(None, msg, explain(None, msg)) from None
             finally:
-                done.set()
                 if getattr(self, "qwen_log", None):
                     from .qwen_log import caller_id
                     self.qwen_log.write("Bot", caller_id.get(), self.model, r)
@@ -392,7 +400,7 @@ def read_stream(resp, on_reasoning=None, on_content=None, cancel=None, reply=Non
             continue
         data = line[5:].strip()
         if data == "[DONE]":
-            r.finished = bool(r.finish_reason)
+            r.finished = True              # the server says the answer is complete, also without a finish_reason
             break
         try:
             ev = json.loads(data)
@@ -431,8 +439,10 @@ def read_stream(resp, on_reasoning=None, on_content=None, cancel=None, reply=Non
         r.reasoning = "\n\n".join(m.strip() for m in THINK_RE.findall(r.content))
         r.content = THINK_RE.sub("", r.content)
     r.content = r.content.strip()
-    if r.finish_reason not in ("stop", "tool_calls", "function_call"):
-        r.finished = False
+    # Until 2026-12-02 a finish_reason other than stop / tool_calls (length: the output limit, content_filter: the
+    # provider's filter) counted as a cut connection, so a reply that reached chat.max_tokens or a provider's small
+    # output limit showed "connection error". Such a reply did finish: it is kept, and Reply.limited says why it ended.
+    # StreamCut stays for a stream that ended without [DONE] and without a finish_reason.
     r.tool_calls = [{"id": c["id"] or f"call_{i}", "name": c["name"], "arguments": c["arguments"] or "{}"}
                     for i, c in sorted(calls.items()) if c["name"]]
     return r
@@ -480,5 +490,6 @@ class FakeLLM:
             raise StreamCut(Reply(content=text, reasoning=think, finished=False))
         if out.get("error_status") is not None:
             raise ApiError(out["error_status"] or None, out.get("error_text", "error"), explain(out["error_status"] or None, out.get("error_text", "")))
-        return Reply(content=text, reasoning=think, tool_calls=calls, finish_reason="tool_calls" if calls else "stop",
+        return Reply(content=text, reasoning=think, tool_calls=calls,
+                     finish_reason=out.get("finish_reason") or ("tool_calls" if calls else "stop"),
                      input_tokens=out.get("input_tokens", 10), output_tokens=out.get("output_tokens", 5))

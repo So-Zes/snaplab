@@ -106,6 +106,9 @@ def read_paths(app, git_dir: Path | None) -> list[str]:
 
 
 def config_text(app, *, workspace: Path, git_dir: Path | None, model: str | None = None, sid: str | None = None) -> str:
+    # No retry limit, stream idle cut or MCP start-up limit of SnapLab's own (2026-12-02). They were 1 retry, 10
+    # minutes and 15 s: two passing server errors, a model thinking for more than ten minutes, or a busy SnapLab
+    # answering its own tool server slowly ended the turn as failed. 100 is the most retries Codex accepts.
     api = app.cfg["api"]
     port = int(app.cfg["proxy"]["port"])
     sp = app.models.spec(model, "codex")
@@ -119,7 +122,7 @@ url = "http://127.0.0.1:{port}/mcp/{sid}"
 bearer_token_env_var = "SNAPLAB_WEB_TOKEN"
 enabled_tools = {json.dumps(["web_search", "read_page"] + sorted(session_tools(app)))}
 required = true
-startup_timeout_sec = 15
+startup_timeout_sec = {NO_TIMEOUT_S}
 tool_timeout_sec = {NO_TIMEOUT_S}
 ''' if sid else "")
     return f"""# Written by SnapLab for one session. Edits here are overwritten.
@@ -162,9 +165,9 @@ base_url = "http://127.0.0.1:{port}/v1"
 env_key = "SNAPLAB_PROXY_TOKEN"
 http_headers = {{ "X-SnapLab-Session" = {_toml_str(sid)} }}
 wire_api = "responses"
-request_max_retries = 1
-stream_max_retries = 1
-stream_idle_timeout_ms = 600000
+request_max_retries = 100
+stream_max_retries = 100
+stream_idle_timeout_ms = {NO_TIMEOUT_S * 1000}
 
 [features]
 # view_image reads image files from the Codex process itself (outside the sandbox), so it is switched off
@@ -411,8 +414,10 @@ class CodexHarness(Harness):
             return False, "needs Windows (mxc sandbox)"
         if not find_codex():
             return False, "Codex CLI not found (npm i -g @openai/codex)"
-        if not self.app.models.has_any_key():
-            return False, "API key not set"
+        from .remote import model_ready
+        ok, why = model_ready(self.app)
+        if not ok:
+            return False, why
         if not self.app.proxy_ready():
             return False, "translator not running"
         return True, ""
@@ -475,9 +480,11 @@ class CodexHarness(Harness):
                 if ctl.cancelled() or time.monotonic() - t0 > timeout_s:
                     kill_tree(proc)
                     return
-                # Codex sometimes stays alive after its final answer; end the turn after a quiet period
-                # (measured in round 6: a PowerShell left waiting for input kept codex exec alive after turn.completed)
-                quiet = 20 if seen["done"] and seen["final"] else (60 if seen["final"] else idle_s)
+                # Codex sometimes stays alive after the end of its turn; end it after a quiet period (measured in
+                # round 6: a PowerShell left waiting for input kept codex exec alive after turn.completed). Only after
+                # turn.completed (2026-12-02): an agent message on the way also counted, and a slow model that took
+                # over 60 s for its next step had its turn cut and reported as finished.
+                quiet = 20 if seen["done"] else idle_s
                 if time.monotonic() - seen["t"] > quiet:
                     seen["idle_end"] = True
                     kill_tree(proc)
@@ -537,7 +544,7 @@ class CodexHarness(Harness):
                     ctl.emit({"kind": "thinking", "text": (it.get("text") or "")[:600]})
         proc.wait()
         if seen["idle_end"] and not ctl.cancelled():
-            if seen["final"] and last:
+            if seen["done"]:
                 ctl.emit({"kind": "note", "text": "Codex went quiet after its final answer; SnapLab ended the turn."})
                 return TurnResult(ok=True, last_message=last, asks_user=ends_with_question(last),
                                   input_tokens=res.input_tokens, output_tokens=res.output_tokens, calls=res.calls)

@@ -70,7 +70,8 @@ def brief_prompt(task: str, project: dict) -> str:
         "## Context",
         "- BRIEF.md: the project's goal, done-when and rules. .snaplab/STATE.md: what happened so far.",
         "- The files are UTF-8; in Windows PowerShell read them with Get-Content -Encoding UTF8.",
-        "- You work in this session's own git worktree. Nothing outside it is readable and there is no network.",
+        "- You work in this session's own copy of the project (its git worktree when the project has git). Nothing "
+        "outside it is readable and there is no network; web_search and read_page come from the snaplab_web MCP server.",
         "", "## Plan",
         "- First write .snaplab/PLAN.md with apply_patch: a checklist of short steps, one per line, like `- [ ] Add the tests`.",
         "- Tick each step (`- [x]`) as soon as it is done, and change the list if the plan changes. SnapLab shows it to the user.",
@@ -99,6 +100,12 @@ def result_card_text(r: dict, lang: str = "en") -> str:
         parts.append(f"Tests: {t.get('status')}" + (f" ({t.get('passed')} passed, {t.get('failed')} failed)" if t.get("passed") is not None else "") + ".")
     if r.get("error"):
         parts.append(f"Error: {r['error'][:160]}.")
+    if isinstance(r.get("recovery"), dict):
+        names = ", ".join((r["recovery"].get("paths") or [])[:5])
+        parts.append(f"Files of an earlier cut-off turn were kept aside on the worker ({r['recovery'].get('folder')})"
+                     + (f": {names}" if names else "") + "; this PC's copy is the one in use.")
+    if r.get("dropped_files"):
+        parts.append("Not brought back (they hold a secret value): " + ", ".join(r["dropped_files"][:5]) + ".")
     if r.get("summary"):
         parts.append(f"Agent summary: {words(r['summary'], 70)}")
     if r.get("attachments"):
@@ -160,6 +167,9 @@ class Control:
         self.sid = sid
         self.cancel = threading.Event()
         self.proc = None
+        self.on_stop = None         # a harness's way to stop and keep the turn's files (remote.py); True = handled
+        self.forced = False         # a second Stop: end at once
+        self.activity = None        # a harness's model activity, for the decision watch (proxy.Translator.activity)
 
     def emit(self, ev: dict) -> None:
         ev = self.mgr.display(self.sid, {k: v for k, v in ev.items() if v is not None})
@@ -277,16 +287,21 @@ class SessionManager:
 
     def recover(self, resume: bool = False) -> None:
         """After a restart, sessions that were running cannot continue: mark them stopped. resume (a restart by
-        an update): then tell each one to go on, as a follow-up would."""
-        cut = []
+        an update): then tell each one to go on, as a follow-up would. A session still "queued" (saved, but its
+        turn had not begun) is treated the same (2026-12-02: it stayed queued for good, and could be neither
+        continued nor stopped); if its first turn never ran, it is given its first instruction again."""
+        cut, first = [], {}
         for s in self.app.store.sessions():
-            if s.get("status") == "running":
+            if s.get("status") in ("running", "queued"):
+                if s.get("status") == "queued" and not int(s.get("turns") or 0):
+                    first[s["id"]] = s.get("last_prompt") or s.get("goal") or ""
                 took = 0.0
                 try:
                     import datetime as _dt
                     took = (_dt.datetime.now().astimezone() - _dt.datetime.fromisoformat(s.get("started"))).total_seconds()
                 except (TypeError, ValueError):
                     pass
+                s.pop("stopping", None)
                 s.update(status="stopped", error="SnapLab restarted while this session was running; send a follow-up to go on",
                          ended=now_iso(), elapsed_s=round(float(s.get("elapsed_s") or 0) + max(0.0, min(took, 86400)), 1),
                          interrupted=True)
@@ -297,7 +312,10 @@ class SessionManager:
                 self.app.log(f"not resuming session {sid} after the restart: its project is gone")
                 continue
             try:
-                self.send(sid, self.RESUME_PROMPT, notice=False)
+                if first.get(sid):
+                    self._start(sid, first[sid], first=True)
+                else:
+                    self.send(sid, self.RESUME_PROMPT, notice=False)
             except Exception as e:  # noqa: BLE001 - e.g. its project or worktree is gone
                 self.app.log(f"could not resume session {sid} after the restart: {e}")
 
@@ -337,8 +355,6 @@ class SessionManager:
         if files:          # checked before anything is created (uploads.prepare)
             from .uploads import prepare
             files = prepare(self.app, files)
-        if str(started_by).startswith("b-"):
-            self.app.chat.dialogue.reserve_session(started_by)
         if harness == "bot" and not bot:
             orch = self.app.store.orchestrator()
             bot = orch["id"] if orch else None
@@ -347,6 +363,18 @@ class SessionManager:
         if harness != "bot" and self.app.models.override is None and self.app.models.is_cli(selected_model):
             # Code harnesses talk Chat Completions through the translator; a CLI bot's sessions use routing.
             selected_model = self.app.models.name_for(None, "codex")
+        if harness in ("codex", "pi"):
+            # The model must be able to serve the work before anything starts (2026-12-02: a model without a key
+            # was started anyway, and the agent retried the refused calls for good). A bot's own model that cannot
+            # serve it gives way to the SnapCode model.
+            from .harnesses.remote import model_ready
+            ok, why = model_ready(self.app, selected_model)
+            if not ok and not model and model_ready(self.app, None)[0]:
+                selected_model, ok = self.app.models.name_for(None, "codex"), True
+            if not ok:
+                raise ValueError(f"SnapCode cannot use the model {selected_model}: {why}.")
+        if str(started_by).startswith("b-"):
+            self.app.chat.dialogue.reserve_session(started_by)
         # Work started from the Work tab also delivers to the responsible bot's chat.
         if not room:
             owner = bot or project.get("bot") or (self.app.store.orchestrator() or {}).get("id")
@@ -451,10 +479,29 @@ class SessionManager:
         return s
 
     def stop(self, sid: str) -> bool:
+        """Stop a running turn. On the Linux workspace the first Stop asks the worker to end the agent and send back
+        the files made so far (2026-12-02: SSH was ended at once and they stayed behind); a second Stop ends the
+        turn at once. A turn that has not started its agent yet, or runs on this PC, ends at once."""
         ctl = self.controls.get(sid)
         if not ctl:
             return False
+        again = ctl.cancel.is_set()
+        if again:
+            ctl.forced = True
+        handled = False
+        if not again and callable(ctl.on_stop):
+            try:
+                handled = bool(ctl.on_stop())
+            except Exception:  # noqa: BLE001 - then it ends at once, as before
+                handled = False
         ctl.cancel.set()
+        if handled:
+            # Shown while the worker ends the agent and sends the files back ("stopping"; cleared when the turn ends).
+            ctl.update(stopping=True)
+            s = self.app.store.session(sid)
+            if s:
+                self.app.bus.publish("session.updated", {"session": self.summary(s)})
+            return True
         if ctl.proc is not None:
             from .harnesses.codex import kill_tree
             try:
@@ -489,6 +536,7 @@ class SessionManager:
                 if s.get("last_message"):
                     s["previous_message"] = s["last_message"]
                 s.pop("remaining_api_calls", None)
+                s.pop("stopping", None)
                 s.update(status="running", started=now_iso(), last_prompt=prompt[:2000], error=None, last_message="")
                 st.save_session(s)
             app.bus.publish("session.updated", {"session": self.summary(s)})
@@ -635,6 +683,11 @@ class SessionManager:
                           "failed": tests["failed"]})
             if s['harness'] in ('codex', 'pi') and res.ok:
                 from .harnesses.selection import completion_error
+                if not (res.last_message or "").strip():
+                    # Finished without a closing text: done, not failed (it failed as "The final explanation is
+                    # missing" until 2026-12-02, and the bot had the work done again).
+                    from .harnesses.remote import NO_SUMMARY
+                    res.last_message = NO_SUMMARY
                 if tests is not None:
                     res.extra['tests'] = tests
                 error = completion_error(res, folder, s.get('required_files', []),
@@ -649,7 +702,8 @@ class SessionManager:
                 s = st.session(sid)
                 if not sync_failed:
                     app.attachments.register_outputs(s, folder, changes)
-                attachments, attachment_errors = app.attachments.collect(s, folder) if not ctl.cancelled() and not sync_failed else ([], [])
+                deliver = (res.ok or not ctl.cancelled()) and not sync_failed
+                attachments, attachment_errors = app.attachments.collect(s, folder) if deliver else ([], [])
                 merged = {c["path"]: c for c in s.get("changed_files") or []}
                 if dsum is not None:
                     merged = {c["path"]: c for c in dsum["changes"]}
@@ -662,7 +716,9 @@ class SessionManager:
                         merged.pop(c["path"])
                         continue
                     merged[c["path"]] = c
-                if ctl.cancelled():
+                # A turn the agent had finished before Stop took effect keeps its result (2026-12-02: it was shown as
+                # stopped, and the bot had the finished work done again).
+                if ctl.cancelled() and not res.ok:
                     status = "stopped"
                 elif not res.ok:
                     status = "failed"
@@ -670,6 +726,7 @@ class SessionManager:
                     status = "waiting"
                 else:
                     status = "done" if str(s.get("started_by", "")).startswith("b-") else "review"
+                s.pop("stopping", None)
                 s.update(status=status, ended=now_iso(), elapsed_s=round(float(s.get("elapsed_s") or 0) + took, 1),
                          turns=int(s.get("turns") or 0) + 1, calls=int(s.get("calls") or 0) + res.calls,
                          tokens={"input": s["tokens"]["input"] + res.input_tokens,
@@ -688,6 +745,9 @@ class SessionManager:
                 s["result"] = self._result(s, status, res, took)
                 if remote:
                     s["result"].update(web_material=True, untrusted=True)
+                for key in ("recovery", "dropped_files"):        # shown on the result card (result_card_text)
+                    if (res.extra or {}).get(key):
+                        s["result"][key] = res.extra[key]
                 s["result"]["attachments"] = attachments
                 s["result"]["attachment_errors"] = attachment_errors
                 st.save_session(s)
@@ -729,6 +789,7 @@ class SessionManager:
                                  - _dt.datetime.fromisoformat(s.get("started"))).total_seconds())
             except (TypeError, ValueError):
                 pass
+            s.pop("stopping", None)
             s.update(status="stopped" if ctl.cancelled() else "failed", ended=now_iso(), error=message,
                      turns=int(s.get("turns") or 0) + 1,
                      elapsed_s=round(float(s.get("elapsed_s") or 0) + took, 1))
@@ -956,6 +1017,7 @@ class SessionManager:
                 pass
         out = {k: s.get(k) for k in ("id", "project", "harness", "title", "status", "created", "started", "ended",
                                      "updated", "tokens", "calls", "turns", "tests", "error", "started_by", "bot", "room")}
+        out["stopping"] = bool(s.get("stopping")) and s.get("status") == "running"
         out["project_name"] = project.get("name")
         out["elapsed_s"] = round(elapsed, 1)
         out["last_prompt"] = self.display(s["id"], (s.get("last_prompt") or "")[:1500])

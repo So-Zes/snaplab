@@ -117,10 +117,19 @@ class DecisionWatch:
             last = last or _ts(s.get("updated")) or began
             recent = [f"{e.get('kind')} ({_clip(e.get('ts'), 25)[11:19]}): {_clip(e.get('text'), 160)}"
                       + (f" -> exit {e.get('exit_code')}" if e.get("kind") == "command" else "") for e in events[-5:]]
+            detail = f"harness {s.get('harness')}, turn {s.get('turns') or 1}"
+            # A model that is writing its reply is progress, although no event appears until the reply is done
+            # (2026-12-02: a slow model's long reply counted as "no progress", and a woken bot could stop and
+            # restart work that was going on).
+            model = self.model_activity(s["id"])
+            if model.get("last"):
+                last = max(last, float(model["last"]))
+            if model.get("open") and model.get("open_since"):
+                detail += f"; a model request has been open for {round((now - float(model['open_since'])) / 60, 1)} minutes"
             out.append({"key": "s:" + s["id"], "kind": "SnapCode session", "id": s["id"],
                         "title": s.get("title") or s.get("goal") or "", "bot": s.get("bot"), "room": s.get("room"),
                         "running_s": now - began, "quiet_s": now - last, "recent": recent,
-                        "detail": f"harness {s.get('harness')}, turn {s.get('turns') or 1}"})
+                        "detail": detail})
         for m in list(getattr(self.app.chat, "live", {}).values()):
             key = "m:" + m["id"]
             seen.add(key)
@@ -140,6 +149,18 @@ class DecisionWatch:
         for key in [k for k in self.progress if k not in seen]:
             self.progress.pop(key, None)
         return out
+
+    def model_activity(self, sid: str) -> dict:
+        """The running turn's model activity from its translator (proxy.Translator.activity), or {}."""
+        ctl = (getattr(getattr(self.app, "sessions", None), "controls", None) or {}).get(sid)
+        probe = getattr(ctl, "activity", None)
+        if not callable(probe):
+            return {}
+        try:
+            info = probe()
+        except Exception:  # noqa: BLE001 - only a hint
+            return {}
+        return info if isinstance(info, dict) else {}
 
     def describe(self, c: dict) -> str:
         clean = lambda s: self.app.guard.clean(self.app.redactor.clean(s))  # noqa: E731
@@ -227,7 +248,8 @@ class DecisionWatch:
             text = (f"[SnapLab watch] SnapCode session {c['id']} \"{_clip(c['title'], 120)}\" has shown no progress for "
                     f"about {minutes} minutes; a decision model judged it likely stuck (p={p:.2f}). Look at it "
                     "(get_session shows its last steps) and decide: wait, send it a message, stop it or start it again. "
-                    "If nothing needs doing, reply exactly [SILENT].")
+                    "Stopping keeps the files it made, and a message to the same session continues from them, so "
+                    "starting over is rarely needed. If nothing needs doing, reply exactly [SILENT].")
         else:
             stuck = c.get("bot")
             bot = next((b for b in st.bots() if b.get("orchestrator") and b["id"] != stuck), None)

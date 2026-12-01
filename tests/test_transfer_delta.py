@@ -105,14 +105,18 @@ class WorkerSyncTest(unittest.TestCase):
         self.assertEqual(self.need(events), ['a.txt'])
 
     def test_work_that_never_reached_the_pc_is_kept_aside(self):
+        # Since 2026-12-02 work whose copy on the PC did not change stays in the job and goes back with the next turn
+        # (remote_worker.adoptable); only a file the PC changed as well is kept aside.
         folder, _ = self.sync('s-1', {'a.txt': b'a', 'b.txt': b'b'})
         (folder / 'result.txt').write_bytes(b'made by a stopped turn')
-        _, events = self.sync('s-1', {'a.txt': b'a', 'b.txt': b'b'})
+        (folder / 'a.txt').write_bytes(b'edited by a stopped turn')
+        _, events = self.sync('s-1', {'a.txt': b'changed on the PC too', 'b.txt': b'b'})
         recovery = next(e for e in events if e['kind'] == 'recovery')['name']
         saved = sorted(p.relative_to(self.home / 'jobs' / recovery).as_posix()
                        for p in (self.home / 'jobs' / recovery).rglob('*') if p.is_file())
-        self.assertEqual(saved, ['result.txt'])                 # only what differs, not the whole project
-        self.assertFalse((folder / 'result.txt').exists())
+        self.assertEqual(saved, ['a.txt'])                      # only what differs, not the whole project
+        self.assertEqual((folder / 'a.txt').read_bytes(), b'changed on the PC too')
+        self.assertEqual((folder / 'result.txt').read_bytes(), b'made by a stopped turn')
 
     def test_uploads_must_match_the_request_and_the_manifest(self):
         with self.assertRaises(ValueError):

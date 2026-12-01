@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from pathlib import Path
 
@@ -37,6 +38,41 @@ def merged(app) -> dict:
 
 def secret(target: str) -> str | None:
     return credentials.read_credential(target)
+
+
+SECRET_PARTS = {"TOKEN", "TOKENS", "KEY", "KEYS", "APIKEY", "SECRET", "SECRETS", "PASSWORD", "PASSWD", "PASS",
+                "PASSPHRASE", "CREDENTIAL", "CREDENTIALS", "AUTH", "COOKIE", "BEARER", "PAT"}
+
+
+def is_secret_name(key: str) -> bool:
+    """An environment variable whose name says it holds a secret: a part such as TOKEN, KEY, SECRET or PASSWORD
+    (GITHUB_TOKEN, OPENAI_API_KEY, DB_PASSWORD), or a name ending in one (APIKEY, CLIENTSECRET)."""
+    name = str(key or "").upper()
+    parts = [p for p in re.split(r"[^A-Z0-9]+", name) if p]
+    return any(p in SECRET_PARTS for p in parts) or name.endswith(("TOKEN", "APIKEY", "SECRET", "PASSWORD"))
+
+
+def secret_values(conf: dict) -> list[str]:
+    """The values of a server that the exit guard must hide: its token and its secret environment values."""
+    out = []
+    if not isinstance(conf, dict):
+        return out
+    marked = set(conf.get("secret_env") or [])
+    for key, target in (conf.get("env_secrets") or {}).items():
+        if key in marked or is_secret_name(key):
+            value = secret(target)
+            if value:
+                out.append(value)
+    for key, value in (conf.get("env") or {}).items() if isinstance(conf.get("env"), dict) else ():
+        if value and (key in marked or is_secret_name(key)):       # written in config.json
+            out.append(str(value))
+    if conf.get("bearer_secret"):
+        value = secret(conf["bearer_secret"])
+        if value:
+            out.append(value)
+    if conf.get("bearer_env") and os.environ.get(conf["bearer_env"]):
+        out.append(os.environ[conf["bearer_env"]])
+    return out
 
 
 def normalize_name(raw: str) -> str:
@@ -101,10 +137,20 @@ def from_json(text: str) -> list[tuple[str, dict]]:
             raise ValueError(f"{name}: the old SSE transport is not supported. Use the server's streamable HTTP URL "
                              "or its command.")
         token = None
-        auth = (spec.get("headers") or {}).get("Authorization") or ""
+        headers = spec.get("headers")
+        if headers is not None and not isinstance(headers, dict):
+            # 2026-12-02: a list or a string here was a 500 (AttributeError)
+            raise ValueError(f"{name}: \"headers\" must be an object such as {{\"Authorization\": \"Bearer ...\"}}.")
+        auth = next((str(v) for k, v in (headers or {}).items() if str(k).lower() == "authorization"), "")
         if auth.lower().startswith("bearer "):
             token = auth[7:].strip()
-        out.append((name, {"command": spec.get("command"), "args": [str(a) for a in spec.get("args") or []],
+        args = spec.get("args") or []
+        if isinstance(args, str):                 # "args": "-y some-server" (one string instead of a list)
+            first, rest = split_command(args) if args.strip() else ("", [])
+            args = [first, *rest] if first else []
+        elif not isinstance(args, list):
+            raise ValueError(f"{name}: \"args\" must be a list of words.")
+        out.append((name, {"command": spec.get("command"), "args": [str(a) for a in args],
                            "env": parse_env(spec.get("env") or {}), "url": spec.get("url"), "token": token}))
     return out
 
@@ -157,7 +203,9 @@ def check(name: str, conf: dict, env: dict, token: str | None) -> list[dict]:
 
 
 def add(app, name: str, *, command: str | None = None, args=None, url: str | None = None, env=None,
-        token: str | None = None, label: str | None = None, chat: bool = True, replace: bool = False) -> dict:
+        token: str | None = None, label: str | None = None, chat: bool = True, replace: bool = False,
+        secret_env=None) -> dict:
+    """secret_env: names of environment values the user marked as secret (besides names such as *_TOKEN, *_KEY)."""
     name = normalize_name(name)
     if name in merged(app) and not replace:
         raise ValueError(f"A server named {name} already exists. Remove it first or choose another name.")
@@ -174,9 +222,17 @@ def add(app, name: str, *, command: str | None = None, args=None, url: str | Non
     else:
         raise ValueError("Enter a command or a URL.")
     tools = check(name, conf, env, token)
-    for value in list(env.values()) + ([token] if token else []):
-        if value and len(value) >= 8:
-            app.guard.add(value)          # never repeated in replies, logs or tool results
+    # Only secrets go to the exit guard (never repeated in replies, logs or tool results): the token, values whose
+    # name says they are secret, and values the user marked. Until 2026-12-02 every value of 8 characters or more did,
+    # so an ordinary one (VAULT_PATH=C:\Users\me\Notes) was replaced everywhere by "[secret removed by SnapLab]".
+    marked = [k for k in (secret_env or []) if k in env]
+    if marked:
+        conf["secret_env"] = marked
+    for key, value in env.items():
+        if key in marked or is_secret_name(key):
+            app.guard.add(value)
+    if token:
+        app.guard.add(token)
     if env:
         conf["env_secrets"] = {}
         for key, value in env.items():
@@ -189,7 +245,9 @@ def add(app, name: str, *, command: str | None = None, args=None, url: str | Non
     data = read(app)
     data[name] = conf
     app.store.write_json(FILE, data)
-    app.reload_mcp()
+    # Only this server starts (the others keep running), with the test's patience: a second start of a slow
+    # server (npx) within the short start-up wait would leave it without tools until it is tested again.
+    app.reload_mcp(start_timeout_s=TEST_TIMEOUT_S, only=name)
     app.log(f"MCP server {name} added in Settings ({len(tools)} tools)")
     return {"server": name, "tools": [t.get("name") for t in tools], "servers": view(app)}
 
@@ -218,7 +276,7 @@ def remove(app, name: str) -> dict:
         if target:
             credentials.delete_credential(target)
     app.store.write_json(FILE, data)
-    app.reload_mcp()
+    app.reload_mcp(only=name)
     app.log(f"MCP server {name} removed in Settings")
     return {"servers": view(app)}
 
@@ -232,7 +290,7 @@ def update(app, name: str, *, enabled=None, chat=None) -> dict:
     if chat is not None:
         data[name]["chat"] = bool(chat)
     app.store.write_json(FILE, data)
-    app.reload_mcp()
+    app.reload_mcp(only=name)
     return {"servers": view(app)}
 
 

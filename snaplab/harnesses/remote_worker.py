@@ -58,9 +58,12 @@ def file_name(name):
 
 def safe_path(root, name):
     file_name(name)
-    root = Path(os.path.abspath(root))
+    # The folder itself may be reached through a link: a data folder moved to another drive behind a junction, a
+    # subst drive, a short 8.3 name or a symlinked home. Only the parts below it must not be links (2026-12-02: every
+    # file transfer of such an installation failed with "transfer path escaped workspace").
+    root = Path(os.path.realpath(root))
     path = root.joinpath(*name.split("/"))
-    for part in (root, *[root.joinpath(*name.split("/")[:i]) for i in range(1, len(name.split("/")) + 1)]):
+    for part in [root.joinpath(*name.split("/")[:i]) for i in range(1, len(name.split("/")) + 1)]:
         if part.is_symlink():
             raise ValueError("linked transfer path")
         if part.exists():
@@ -220,12 +223,40 @@ def load_cache(home, sid):
     return data if isinstance(data, dict) else {}
 
 
-def save_cache(home, sid, cache):
+def save_cache(home, sid, cache, suffix='json'):
     folder = home / CACHE_DIR
     folder.mkdir(parents=True, exist_ok=True)
     tmp = folder / f'.{sid}.{os.getpid()}.tmp'
     tmp.write_text(json.dumps(cache), encoding='utf-8')
-    os.replace(tmp, folder / f'{sid}.json')
+    os.replace(tmp, folder / f'{sid}.{suffix}')
+
+
+def load_base(home, sid):
+    """The home PC's manifest at the start of this job's latest turn (path -> SHA-256), or None."""
+    try:
+        data = json.loads((home / CACHE_DIR / f'{sid}.base.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or not all(isinstance(k, str) and isinstance(v, str) and DIGEST.fullmatch(v)
+                                             for k, v in data.items()):
+        return None
+    return data
+
+
+# Meant for one turn only: an earlier turn's delivery list is never taken over.
+TURN_ONLY = {'.snaplab/attachments.json'}
+
+
+def adoptable(current, wanted, base):
+    """Files of an earlier turn whose results never reached the home PC: SnapLab restarted (an update) or lost the
+    connection, the turn was stopped at once, or the home PC could not take the files. Where the home PC's copy is
+    still the one that turn started from, the job's version is the newer work, so it is kept and the end of this turn
+    returns it. Until 2026-12-02 it was moved aside into a recovery folder the agent cannot see, and a resumed turn
+    started over from the old files. A file the home PC changed as well still goes to the recovery folder."""
+    if not isinstance(base, dict):
+        return set()
+    return {n for n in set(current) | set(base)
+            if n not in TURN_ONLY and current.get(n) != base.get(n) and wanted.get(n) == base.get(n)}
 
 
 def manifest(root, cache, linked=None):
@@ -290,15 +321,20 @@ def sync(req, folder, home):
             raise ValueError('invalid manifest')
     linked = []
     current, cache = manifest(folder, load_cache(home, sid), linked)
-    # Preserve the files of a disconnected or stopped turn that never reached the home PC before replacing them.
-    # The recovery directory is outside every job mount and never uploaded as context.
-    lost = [n for n in current if wanted.get(n) != current[n]]
+    adopted = adoptable(current, wanted, load_base(home, sid))
+    if adopted:
+        emit({'kind': 'adopted', 'count': len(adopted),
+              'paths': sorted(n for n in adopted if not n.startswith('.snaplab/'))[:20]})
+    # Preserve the files of a disconnected or stopped turn that never reached the home PC before replacing them, when
+    # the home PC's copy changed too. The recovery directory is outside every job mount and never uploaded as context.
+    lost = [n for n in current if wanted.get(n) != current[n] and n not in adopted]
     if any(not n.startswith('.snaplab/') for n in lost):
         recovery = Path(tempfile.mkdtemp(prefix=folder.name + '-recovery-', dir=folder.parent))
         for name in lost:
             write_file(recovery, name, read_file(folder, name))
-        emit({'kind': 'recovery', 'name': recovery.name})
-    missing = {n: h for n, h in wanted.items() if current.get(n) != h}
+        emit({'kind': 'recovery', 'name': recovery.name,
+              'paths': sorted(n for n in lost if not n.startswith('.snaplab/'))[:20]})
+    missing = {n: h for n, h in wanted.items() if current.get(n) != h and n not in adopted}
     sources = {}
     for name, digest in current.items():
         sources.setdefault(digest, (folder, name))
@@ -326,7 +362,7 @@ def sync(req, folder, home):
                     staged[name] = stage / str(len(staged))
                     staged[name].write_bytes(raw)
         for name in current:
-            if name not in wanted:
+            if name not in wanted and name not in adopted:
                 safe_path(folder, name).unlink()
                 remove_empty_parents(folder, name)
         for name, tmp in staged.items():
@@ -355,10 +391,19 @@ def sync(req, folder, home):
         raise ValueError('incomplete upload')
     _, cache = manifest(folder, cache)
     save_cache(home, sid, cache)
+    save_cache(home, sid, wanted, 'base.json')
     return wanted, cache
 
 
 EMIT_LOCK = threading.Lock()
+
+
+def stdin_signal(timeout):
+    """What SnapLab sent on stdin while the agent works: None (nothing within `timeout` seconds), b"" (end of input:
+    SnapLab is gone or ended SSH) or one byte (the user pressed Stop; SnapLab still waits for the files). Raw fd
+    polling avoids leaving a daemon holding Python's stdin lock at shutdown."""
+    readable, _, _ = select.select([sys.stdin.fileno()], [], [], timeout)
+    return os.read(sys.stdin.fileno(), 1) if readable else None
 
 
 def emit(event):
@@ -412,6 +457,10 @@ def stop_group(proc):
 # measured on a Linux worker at about 570 MiB and 233 tasks (threads included).
 JOB_START_MB = 1024
 JOB_START_TASKS = 300
+
+
+class Cancelled(RuntimeError):
+    """The turn was stopped while it waited to start."""
 
 
 def limited_parents():
@@ -470,7 +519,7 @@ def desktop_slot(home, cancel, need_mb=JOB_START_MB, notify=None):
     try:
         while held is None:
             if cancel.is_set():
-                raise RuntimeError('cancelled while waiting for memory on the worker')
+                raise Cancelled('cancelled while waiting for memory on the worker')
             with (locks / 'admission').open('a+') as gate:
                 fcntl.flock(gate, fcntl.LOCK_EX)
                 reserved = reserved_tasks = 0
@@ -558,6 +607,13 @@ def isolated_command(cmd, folder, home, codex_home):
     return result
 
 
+# After Codex has reported the end of its turn (turn.completed) its process normally ends within seconds, and the
+# supervisors close kept programs (keep.py gives a browser 5 s). A process still there after this is held by
+# something left waiting (seen with the local Codex: a shell waiting for input): it is ended and the turn counts as
+# complete, instead of the finished turn waiting forever.
+DONE_GRACE_S = 60
+
+
 def execute(cmd, folder, env, prompt, cancel, timeout, *, events=False, harness="codex"):
     try:
         proc = subprocess.Popen(cmd, cwd=folder, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -567,12 +623,18 @@ def execute(cmd, folder, env, prompt, cancel, timeout, *, events=False, harness=
     record_process(proc)
     ended = threading.Event()
     expired = threading.Event()
+    lingered = threading.Event()
+    finished_at = []
     start = time.monotonic()
 
     def watch():
         while not ended.wait(0.2):
             if cancel.is_set() or time.monotonic() - start > timeout:
                 expired.set()
+                stop_group(proc)
+                return
+            if finished_at and time.monotonic() - finished_at[0] > DONE_GRACE_S:
+                lingered.set()
                 stop_group(proc)
                 return
     threading.Thread(target=watch, daemon=True).start()
@@ -593,10 +655,14 @@ def execute(cmd, folder, env, prompt, cancel, timeout, *, events=False, harness=
                     if ev.get('type') == 'snaplab.screen':
                         emit({'kind': 'screen', 'data': ev.get('data')})
                     else:
+                        if harness == 'codex' and ev.get('type') == 'turn.completed' and not finished_at:
+                            finished_at.append(time.monotonic())
                         emit({"kind": harness, "event": ev})
             else:
                 tail = (tail + text)[-64000:]
         proc.wait()
+        if lingered.is_set() and not expired.is_set():
+            return 0, tail
         return (124 if expired.is_set() and not cancel.is_set() else None if expired.is_set() else proc.returncode), tail
     finally:
         ended.set()
@@ -628,17 +694,21 @@ def main():
     locks = home / ".local" / "state" / "snaplab-locks"
     locks.mkdir(parents=True, exist_ok=True)
     with (locks / sid).open("w") as lock:
-        # SnapLab's browser panel may still be closing its own browser in this job (remote_worker.live, host mode):
-        # wait for it a little instead of failing the turn.
-        waited = time.monotonic()
+        # SnapLab's browser panel may still be closing its own browser in this job (remote_worker.live, host mode), or
+        # an earlier worker of this session is still ending: wait for it, without a time limit (it was 90 s, which
+        # failed the turn), until SnapLab disconnects (Stop, or SnapLab ended). Nothing else arrives on stdin before
+        # the "need" answer, so anything readable there means SnapLab is gone or wants the turn stopped.
+        told = False
         while True:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
             except BlockingIOError:
-                if time.monotonic() - waited > 90:
-                    raise
-                time.sleep(0.5)
+                if not told:
+                    emit({"kind": "job_busy"})
+                    told = True
+                if stdin_signal(0.5) is not None:
+                    raise Cancelled("SnapLab disconnected while the turn waited for the job")
         global OWNER, OWNER_DATA
         OWNER = locks / (sid + '.owner.json')
         OWNER_DATA = {'pid': os.getpid(), 'start': Path('/proc/self/stat').read_text().rsplit(')', 1)[1].split()[19], 'groups': []}
@@ -660,13 +730,14 @@ def run(req, folder, home):
         target.write_text(raw, encoding="utf-8")
     cancel = threading.Event()
     watch_done = threading.Event()
+    stopped = {"by": None}
 
     def disconnected():
-        # Raw fd polling avoids leaving a daemon holding Python's stdin lock at shutdown.
         while not watch_done.is_set():
-            readable, _, _ = select.select([sys.stdin.fileno()], [], [], 0.2)
-            if readable:
-                os.read(sys.stdin.fileno(), 1)  # STOP byte or SSH EOF
+            got = stdin_signal(0.2)
+            if got is not None:
+                # A byte: the user pressed Stop (SnapLab still listens, so the files go back). EOF: SnapLab is gone.
+                stopped["by"] = "stop" if got else "eof"
                 cancel.set()
                 return
     watcher = threading.Thread(target=disconnected, daemon=True)
@@ -708,9 +779,12 @@ def run(req, folder, home):
             # The helper itself is copied into the read-only configuration mount.
             Path(codex_home, 'desktop.py').write_text(req['helpers']['desktop.py'], encoding='utf-8')
             launch = ['/bin/sh', '-c', 'mkdir -p /tmp/codex; cp /codex-config/* /tmp/codex/; exec ' + keep + 'python3 /codex-config/desktop.py --supervise "$@"', 'snaplab', *cmd]
-            with desktop_slot(home, cancel, notify=waiting):
-                code, _ = execute(limited_command(isolated_command(launch, folder, home, codex_home)),
-                                  folder, env, req['prompt'], cancel, req['timeout'], events=True, harness=req.get("harness", "codex"))
+            try:
+                with desktop_slot(home, cancel, notify=waiting):
+                    code, _ = execute(limited_command(isolated_command(launch, folder, home, codex_home)),
+                                      folder, env, req['prompt'], cancel, req['timeout'], events=True, harness=req.get("harness", "codex"))
+            except Cancelled:
+                code = None                     # stopped before the agent started: the files still go back
         else:
             command = isolated_command(launch, folder, home, codex_home)
             if req.get('harness') == 'pi':
@@ -722,14 +796,21 @@ def run(req, folder, home):
             test_env = {k: v for k, v in env.items() if k not in ("SNAPLAB_PROXY_TOKEN", "SNAPLAB_WEB_TOKEN", "CODEX_HOME")}
             command = isolated_command(["/bin/bash", "-c", req["test_command"]],folder,home,codex_home)
             memory = 3072
-            if req.get('desktop', False):
-                with desktop_slot(home, cancel, notify=waiting):
+            test_code, output = None, ""
+            try:
+                if req.get('desktop', False):
+                    with desktop_slot(home, cancel, notify=waiting):
+                        test_code, output = execute(limited_command(command, memory),folder,test_env,'',cancel,req['test_timeout'])
+                else:
                     test_code, output = execute(limited_command(command, memory),folder,test_env,'',cancel,req['test_timeout'])
-            else:
-                test_code, output = execute(limited_command(command, memory),folder,test_env,'',cancel,req['test_timeout'])
-            emit({"kind": "tests", "exit_code": test_code, "output": output})
+            except Cancelled:
+                pass
+            if not cancel.is_set():
+                emit({"kind": "tests", "exit_code": test_code, "output": output})
         env.clear()
-    if cancel.is_set():
+    if cancel.is_set() and stopped["by"] != "stop":
+        # SnapLab is gone (it restarted, or the connection broke): nobody would receive the files. They stay in the
+        # job folder, and the session's next turn takes them up (sync, adoptable).
         watch_done.set()
         watcher.join(timeout=1)
         return 1
@@ -749,7 +830,8 @@ def run(req, folder, home):
             raise ValueError("changed files exceed the transfer limit")
         emit({"kind": "file", "path": name, "data": base64.b64encode(raw).decode("ascii")})
     emit({"kind": "deleted", "paths": sorted(n for n in wanted if n not in final)})
-    emit({"kind": "complete", "exit_code": code})
+    # After Stop the files made so far go back too (2026-12-02: they stayed on the worker and were lost from view).
+    emit({"kind": "complete", "exit_code": code, **({"stopped": True} if stopped["by"] == "stop" else {})})
     watch_done.set()
     watcher.join(timeout=1)
     return 0

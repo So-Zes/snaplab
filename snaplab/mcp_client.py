@@ -34,6 +34,7 @@ tools; calling them while it is down returns an error to the bot instead of brea
 from __future__ import annotations
 
 import collections
+import http.client
 import json
 import os
 import re
@@ -98,7 +99,9 @@ class _Tools:
             parts.append(json.dumps(result["structuredContent"], ensure_ascii=False))
         text = "\n".join(parts).strip()
         if len(text) > MAX_RESULT_CHARS:
-            text = text[:MAX_RESULT_CHARS] + f"\n…[{len(text) - MAX_RESULT_CHARS} characters cut]"
+            from .agent import cut_at
+            keep = cut_at(text, MAX_RESULT_CHARS)          # between items, never inside a URL
+            text = text[:keep] + f"\n[SnapLab: the result had {len(text)} characters; the rest ({len(text) - keep} characters) was left out]"
         return text, bool(result.get("isError"))
 
     def close(self) -> None:
@@ -134,6 +137,8 @@ class MCPClient(_Tools):
                     self.session_id = sid
                 body = resp.read().decode("utf-8", "replace")
                 ctype = resp.headers.get("Content-Type") or ""
+            if cancel and cancel():           # a stop cuts the answer: what was read is not the reply
+                raise RequestCancelled()
         except urllib.error.HTTPError as e:
             if e.code == 404 and self.session_id:
                 # The server forgot our session (it restarted). Start again once.
@@ -142,7 +147,7 @@ class MCPClient(_Tools):
             raise MCPError(f"{self.name} answered HTTP {e.code}") from None
         except RequestCancelled:
             raise MCPError(f"the call to {self.name} was stopped") from None
-        except (urllib.error.URLError, OSError, ValueError) as e:
+        except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as e:
             if cancel and cancel():
                 raise MCPError(f"the call to {self.name} was stopped") from None
             raise MCPError(f"{self.name} is not reachable ({getattr(e, 'reason', e)})") from None
@@ -201,6 +206,7 @@ class StdioMCPClient(_Tools):
         self.name, self.command, self.args = name, str(command), [str(a) for a in args or []]
         self.env, self.cwd, self.timeout_s = dict(env or {}), cwd, wait_s(timeout_s)        # None = no limit
         self.proc: subprocess.Popen | None = None
+        self.closed = False          # set by close(): a closed client never starts its program again
         self.ready = False
         self.instructions = ""
         self.stderr_tail: collections.deque = collections.deque(maxlen=12)
@@ -290,8 +296,16 @@ class StdioMCPClient(_Tools):
 
     def call(self, method: str, params: dict | None = None, cancel=None) -> dict:
         with self._lock:
+            if self.closed:
+                # Until 2026-12-02 a turn that still held this client after a change in Settings started the program
+                # again here, and nobody stopped that copy (it outlived SnapLab).
+                raise MCPError(f"{self.name} was stopped (its settings changed or it was removed); try again")
             if self.proc is None or self.proc.poll() is not None:
                 self._start()
+                if self.closed:                  # closed while it started
+                    proc, self.proc = self.proc, None
+                    self._end(proc)
+                    raise MCPError(f"{self.name} was stopped (its settings changed or it was removed); try again")
             if not self.ready:
                 self._id += 1
                 result = self._send({"jsonrpc": "2.0", "id": self._id, "method": "initialize",
@@ -305,7 +319,12 @@ class StdioMCPClient(_Tools):
                               cancel=cancel)
 
     def close(self) -> None:
+        self.closed = True
         proc, self.proc = self.proc, None
+        self._end(proc)
+
+    @staticmethod
+    def _end(proc) -> None:
         if not proc:
             return
         if proc.poll() is not None:
@@ -358,7 +377,9 @@ def _schema(spec: dict) -> dict:
 
 
 def make_tools(server: str, client: MCPClient, specs: list[dict], conf: dict, reserved: set[str],
-               log=print) -> dict[str, PluginTool]:
+               log=print, resolve=None) -> dict[str, PluginTool]:
+    """resolve(server) -> the server's current client: a turn that took its tools before a change in Settings calls
+    the server that runs now (the old client is closed and refuses)."""
     out: dict[str, PluginTool] = {}
     exclude = set(conf.get("exclude") or [])
     per_tool = conf.get("approvals") or {}
@@ -379,7 +400,8 @@ def make_tools(server: str, client: MCPClient, specs: list[dict], conf: dict, re
         desc = (f"[{title}] " + str(spec.get("description") or spec.get("title") or raw)).strip()[:1000]
 
         def run(ctx, _raw=raw, **args):
-            text, failed = client.call_tool(_raw, args, cancel=getattr(ctx, "cancel", None))
+            live = resolve(server) if resolve else None
+            text, failed = (live or client).call_tool(_raw, args, cancel=getattr(ctx, "cancel", None))
             if failed:
                 raise ValueError(text or f"{server} reported an error")
             return text or "(empty result)"
@@ -441,8 +463,8 @@ def prompt_block(plugin_tools: dict) -> str:
         return ""
     lines = ["# Connected services (MCP)",
              "SnapLab is connected to these services for you right now. Their tools are in your function list; "
-             "call them by these exact names. If you are unsure whether one works, call one of its read tools "
-             "(such as list_accounts or get_status) instead of guessing. Never say you checked, fetched or changed "
+             "call them by these exact names. If you are unsure whether one works, call one of its tools that only "
+             "reads (a list, get or status tool from its list below) instead of guessing. Never say you checked, fetched or changed "
              "something in one of these services unless you called its tool in this turn. SnapCode sessions have "
              "the same tools: when the user asks you to keep this chat light, or a job would pull in a lot of data, "
              "start a session (or continue the related one) to do it and answer from its result."]
@@ -538,8 +560,9 @@ def make_client(server: str, conf: dict, secret=None):
 
 
 def load(cfg: dict, reserved: set[str], log=print, clients: dict | None = None, opened: dict | None = None,
-         secret=None, errors: dict | None = None) -> dict[str, PluginTool]:
-    """Connect each configured server and turn its tools into PluginTools (cached list when it is down)."""
+         secret=None, errors: dict | None = None, resolve=None) -> dict[str, PluginTool]:
+    """Connect each configured server and turn its tools into PluginTools (cached list when it is down). A client goes
+    into `opened` once its tools are listed (until then its wait is the short start-up one)."""
     servers = cfg.get("mcp_servers") or {}
     if not servers:
         return {}
@@ -563,8 +586,6 @@ def load(cfg: dict, reserved: set[str], log=print, clients: dict | None = None, 
             if errors is not None:
                 errors[server] = str(e)
             continue
-        if opened is not None:
-            opened[server] = client
         normal_timeout = client.timeout_s
         # Listing the tools at start-up: a server that does not answer in time keeps its cached tools for now.
         start = float(conf.get("start_timeout_s", 5.0))
@@ -581,7 +602,9 @@ def load(cfg: dict, reserved: set[str], log=print, clients: dict | None = None, 
                 errors[server] = str(e)
         finally:
             client.timeout_s = normal_timeout
-        found.update(make_tools(server, client, specs, conf, reserved | set(found), log=log))
+            if opened is not None:
+                opened[server] = client
+        found.update(make_tools(server, client, specs, conf, reserved | set(found), log=log, resolve=resolve))
     if changed:
         try:
             cache_file.parent.mkdir(parents=True, exist_ok=True)

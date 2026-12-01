@@ -2,6 +2,235 @@
 
 Newest first. Each entry: the date, what changed, and why.
 
+## 2026-12-02 Version 1.2.1: third review fixes
+
+Why: a third round of reviews, each in a fresh session without earlier context — a hands-on user review (Gemini 4
+Neon) that ran SnapLab and real SnapCode work with an OpenAI gpt-6.1-terra model standing in for Snapscribe 1, and a
+backend review (Claude Fable) — found stuck and falsely failed SnapCode turns, a Stop that did not stop, lost work and
+confusing texts. The owner asked for everything to be fixed, with care for timeouts, and for a check of everything a
+model reads (2026-12-01).
+
+### Screens
+- Tool chips say when a call failed ("Could not read the page" instead of "Read a page ×").
+- Archive search: the shared notes are titled "About you"; tool records show their fields instead of raw JSON;
+  snippets lose Markdown marks.
+- MCP "Add a server": the name rule is checked in the user's language before sending; errors are shown in red; the
+  note fits the mode (a command runs on this PC, a URL is a server elsewhere); other values can be marked secret
+  (`secret_env`).
+- The "not paired" pages no longer tell people to run a command; they point to Settings › Phone access.
+- Decision watch: a tag says "On" or "Waiting for a key (nothing is sent)" next to its title.
+- Japanese text breaks between phrases (`word-break: auto-phrase`), not inside words such as スマ/ホ.
+- "Merge into main" is "Apply the result to the project"; HTML files say to save and open them in a browser; the
+  live desktop picture explains that black means nothing is open yet.
+- The board uses the same words as Home when bots talk through an app on this PC.
+- A reply cut by the model's length limit or content filter carries a short note (`limited`).
+- "Tidy now" reports its outcome (`memory.tidy`: tidied, kept, skipped, failed).
+- API usage by bot uses the bot recorded with each call (`d.bots`), so groups are split per bot.
+- SnapCode: while a first Stop brings the files back the page says so and the button becomes "Stop now"; files kept
+  aside from a cut-off turn and files not brought back (secret values) are listed.
+- The welcome text says an example goes into the box (tapping one fills the box, it does not send).
+
+### What models are told
+
+Why: the owner's concern is that unclear or contradictory instructions make a mid-size model claim work it did not
+do, invent facts, or describe the product wrongly. Everything a model reads (house rules, tool descriptions, context
+headers, notes SnapLab writes into rooms, the worker's instructions) was checked against the code and corrected.
+
+- House rules and SnapCode rules (`prompts.py`): the start note was quoted in English ("... started SnapCode ..."),
+  but in a Japanese or Russian app the note is in that language; the rule now describes the "[SnapLab note]" line
+  that names the session and its id. The stale remark that sessions made on the local backend "keep their rules"
+  (approval policy no longer depends on the session) is gone. Harness "bot" is described as it is: a bot that
+  searches the web and reads and writes text files in the project folder, no shell and no screenshots. ask_user is
+  explained by what happens (the user is notified and the answer comes back; a question only in the reply opens no
+  card) instead of "the user's inbox".
+- The teammate's state line said "you do not look after a project yet (the lead bot hands them out)", while the
+  house rules say every bot can create projects and `list_projects` shows them all; the line and the tool tips now
+  say so. Claude Code and Codex CLI bots are described as running "with the user's own sign-in" (Codex may also be
+  signed in with a key).
+- Tool descriptions (`tools.py`): `start_session` on the Linux backend said harness 'bot' works "without a
+  workspace" (it works in the project folder); `list_sessions` lists every status, including `idle`;
+  `write_memory` carries its three modes in its first sentence and explains `entity`/`field` (before, a 16K
+  window got only "Long-term memory." after `compact_schemas`); `update_dashboard` carries the widget types in
+  its first sentence for the same reason. `dashboard.SCHEMA_HELP` lost a typo ("board,;") and now states the id
+  and text limits and that every table row has one cell per column, which were the common validation errors.
+- Context headers (`context.py`): "Briefs of projects you may read (shared projects are read-only)" and "About
+  the user (... the lead bot keeps it)" were from before 2026-11-21; every bot may manage every project and any
+  bot writes the user note with `write_memory about="user"`. "Your memory (N/N characters used)" looked full when
+  there is no size limit (the default); it now says "N characters, no size limit".
+- One-to-one chats: a wake-up, a scheduled task and the decision watch tell the bot to "reply exactly [SILENT]"
+  when there is nothing to say, but a `[SILENT]` reply was hidden only in groups; in a one-to-one chat the user saw
+  the literal text. `chat.run_turn` also hides it for scheduled turns (`scheduled`), so the instruction is true.
+- Claim checks (`agent.CLAIMS`): "I started a SnapCode session", "SnapCode を開始しました" and "I sent the session
+  a new instruction" / "SnapCode に修正を指示しました" without the matching tool call are now sent back once like
+  the other claims (the owner's main worry: a bot saying work was started or sent when it was not). Starting a
+  session and sending one an instruction satisfy each other's claim (`CLAIM_FAMILY`): "I told SnapCode to ..."
+  right after `start_session` is true and is not sent back.
+- Worker instructions (`harnesses/remote.py`): the brief said "earlier chat and Codex transcripts are not
+  provided" while `sessions.py` appends the earlier instructions and final reports as "Earlier conversation"; the
+  brief now says exactly that. `GENERAL` no longer calls the workspace "a disposable Linux PC" (the job folder is
+  kept between turns; the desktop, browser window and kept processes last one turn) and names `web_search` /
+  `read_page` as the `snaplab_web` MCP tools. The local Codex brief (`sessions.brief_prompt`) says the same about
+  its copy of the project and where web tools come from.
+- Bot-only sessions (`harnesses/bot.py`, `attachments.INSTRUCTIONS`): the system prompt lists the tools the bot
+  really has (including `recall`, `update_plan`, `deliver_file`) and that there is no shell; the delivery text says
+  the capture command cannot run there and `deliver_file` is the way.
+- Connected services (`mcp_client.prompt_block`): the example read tools `list_accounts` / `get_status` belong to
+  one particular server; the advice now says "a list, get or status tool from its list below".
+- Tool results are cut between items, never inside a URL (hands-on review, `14_websearch.png`: a chip showed a
+  Reuters URL with "…[40 characters cut]…" in its middle). `agent.cut_at` finds the cut: before the last blank
+  line, else before the last line that starts an item, else at a line end, else at a space. It is used by
+  `fit_tool_result` (a result larger than the context window), `clip` (unknown window, `get_session`, chip
+  details), `_compact` (archived older results), `read_page` (the page-size limit; the note now names the archived
+  page record and the `recall(record=..., from_char=...)` call that reads on), the MCP client's memory cap and the
+  loopback MCP for Claude Code and the Codex CLI (`fit_bridge_result`: whole up to 60,000 characters, else cut
+  with the same pointer; before, those programs cut long results themselves without saying where the rest is).
+  The note under a cut result says how many characters and lines are left out and where they continue. Search
+  result URLs are kept up to 2,000 characters (before 500). Chip labels (`tools.shorten`) are cut at the end with
+  "…" and never in the middle; a `[SnapLab record]` with a shortened label says that such labels are not
+  arguments. A failed `read_page` tells the model that nothing of the page is known; a failed `web_search` that no
+  results came back.
+- Tests: `tests/test_prompt_cleanup.py` gained checks for these texts, the silent wake-up in a one-to-one chat and
+  the new claim patterns; `tests/test_tool_results.py` checks the cuts (URLs whole, items whole, the pointer, the
+  bridge, labels and records, the read_page texts).
+
+### Chat, models and data
+- 2026-12-02 Stop ends a model request at once, also while the model sends nothing (`provider_protocol.open_request`,
+  `_Line`). Why: on Windows a read blocked on the socket is not woken by `shutdown()`, and closing the response waited
+  for the reader, so Stop only worked when the next piece arrived (measured 20 s; forever with a model that stays
+  quiet). Each request's sockets are now known and cut (the handle is closed on Windows), while connecting, while
+  waiting for the headers and while reading; the waiting thread and the connection end with it. `llm.py` no longer
+  runs its own watcher. Measured on a local fake model: Stop during a 30 s silence and before the headers, 0.3 s.
+- 2026-12-02 A reply that ends with `finish_reason` `length` (the output limit) or `content_filter` is a finished reply,
+  kept with a note: the message is `done` with `"limited": "length" | "content_filter"` (`Reply.limited`,
+  `LoopResult.limited`). Before, it was a "cut connection" error (`StreamCut`, `error_code` `cut`) and turned the
+  connection band red. `StreamCut` now means only a stream that ended without `[DONE]` and without a finish reason
+  (`[DONE]` alone counts as finished), and a connection that breaks after text arrived (the text is kept). The tool
+  calls of such a reply are not run (one may be half written) and the turn ends with its text and the note; the claim
+  and language checks are skipped for it. Summaries and the memory tidy do not save a cut result.
+- 2026-12-02 `http.client.HTTPException` (a reply that is not HTTP, a dropped connection) is an `ApiError` and a
+  failed call in the usage records (`llm.py`, `mcp_client.py`); before it escaped as `internal` without a record.
+- 2026-12-02 After a restart, a room whose newest message is the user's unanswered one gets its turn
+  (`chat.answer_waiting`, called by `chat.recover`). Why: messages sent while a bot was busy lived only in the
+  in-memory queue, so after a normal restart (for example a Windows update at night) they were never answered. The
+  first piece of a reply (text or thinking) is now saved as a draft at once, then every 3 s, also in group rooms
+  (before: nothing in the first 3 s, and group rooms only with thinking).
+- 2026-12-02 Usage by bot works in group rooms: each model call carries the bot whose turn made it
+  (`qwen_log.caller_bot`, set by `agent.run_loop(bot_id=...)` also around Claude Code / Codex CLI turns;
+  `usage/<day>.json` `caller_bots`), and `/api/usage/detail` returns `bots` (id, name, counts; `""` = not known).
+  Before, both bots of a group were "bot could not be identified". "By room" is unchanged. Older days are split by
+  what the caller says, as before.
+- 2026-12-02 The Windows account name is kept as a word when it is also the user's own name (Settings user name or a
+  bot's "call the user"), and is then hidden only inside paths (`privacy.Redactor.set_public_names`, updated whenever
+  settings.json or bots.json is written). Before, "Call the user Mike" reached the model as "Call the user snapuser".
+- 2026-12-02 Web search: a normal page (200) counts as a CAPTCHA only with the check pages' own markup; title words
+  such as "robot" or "access denied" count only with 202/403/429/503, and DuckDuckGo results are results. Before, the
+  Wikipedia page "Robot" and every search with such a word were refused as a CAPTCHA.
+- 2026-12-02 A lost settings.json (emptied by a power cut, or unreadable and set aside) no longer sends a set-up
+  SnapLab back to the first-run setup: a lead bot in bots.json means set up, the file is written again with
+  `onboarded`, and what the set-aside copy still holds (language, theme, ...) comes back (`Store._recover_settings`,
+  `salvage_json_object`). `setup.needed` and `App.onboard` also check for a lead, so a second lead can no longer be made.
+- 2026-12-02 JSON of the wrong shape (settings.json holding a list, bots.json a dict) is set aside like unreadable
+  JSON, and a list of records with other things in it keeps its records (a copy of the file is kept). Before, every
+  request failed with a 500.
+- 2026-12-02 Memory tidy: one bot's failure no longer skips the other bots and the notes about the user for the day
+  (`MemoryTidy.tidy_safe`, event `memory.tidy_failed`). "Tidy now" reports its result on the bus (`memory.tidy`:
+  result tidied | kept | skipped | failed, error_code) instead of losing a failure in its thread. The nightly tidy
+  does not use a rewrite with fewer than a third of the notes (a cheap model's "- (nothing important)" replaced the
+  whole memory); "tidy now" still does, as the user asked for it. "Changed since the last tidy" compares times, not
+  text (daylight saving).
+- 2026-12-02 MCP: a closed stdio client no longer starts its program again (a turn holding the old tools started a
+  copy that nobody stopped); tools find the server's current client, so a turn that took them before a change keeps
+  working. Adding, removing, switching or testing a server again restarts only that server (`App.reload_mcp(only=)`);
+  before, all servers were stopped and other turns' calls failed. Only secret values go to the exit guard: the token,
+  values whose name says secret (`*_TOKEN`, `*_KEY`, `*SECRET*`, `*PASSWORD*`...) and values marked in `secret_env`;
+  before, every value of 8 or more characters (`VAULT_PATH=C:\Users\me\Notes`) was replaced everywhere. These secrets
+  are guarded again after a restart. An imported JSON with `headers` that is not an object, or `args` as one string,
+  is a clear error or is split, not a 500.
+- 2026-12-02 A group whose members use different models gets its room summary from a member's model (the lead's
+  first); before it got none, and every turn started a summary thread that gave up again.
+- 2026-12-02 A room summary that fails (an error, no usable JSON, cut by the output limit) waits before the next try:
+  until `summary.every_messages` more messages have come, or a delay that doubles with each failure in a row (10
+  minutes, 20, ... at most a day). The failure is recorded once per run of failures (`summary.failed`; the count is in
+  `rooms/<room>/summary-failed.json`), the first success clears it (`summary.recovered`), and "Summarize now" does not
+  wait (`RoomSummaries.maybe_schedule(asked=True)`). Why: with a model that cannot return the JSON, the summary was
+  called again after every turn and on every call once the room was over its budget (18 calls in a short group chat
+  with a fake model), each one a new failure record. This protects background work; bots have no new limit.
+- 2026-12-02 `data/qwen_log`: day files older than config `qwen_log.keep_days` (30; 0 keeps all) are removed once a
+  day; days and times are local instead of fixed to Japan time. `enabled: false` still writes nothing.
+- 2026-12-02 Small fixes: config.json and provider.json with a BOM are read (`utf-8-sig`); a one-word search with
+  punctuation (`deploy.`, `deploy*`, `-deploy`) finds the word; `GET /api/phone` from a phone no longer includes the
+  pairing token and QR; `/api/usage/detail` reads only days that have records (a range of 0001..9999 took minutes);
+  memory.md, user.md, SUMMARY.md and the trimmed activity file are written with LF on Windows.
+- 2026-12-02 No time limit on the setup check: `setup.check_connection` waited at most 30 s, so a model slower than
+  that failed the first-run setup. It now uses `api.timeout_s` (0, no limit, by default) like every other model call.
+
+### SnapCode
+Why: SnapCode turns were often marked failed and SnapLab then had the work done again. The owner's rule: no time
+limit, cap or retry limit he did not ask for; a slow model or a long task never becomes a failure; a finished task is
+never shown as failed. Limits a user sets in config (`sessions.codex_timeout_min`, `test_timeout_s`, `idle_timeout_s`,
+`max_api_calls`, `auto_continue`) keep working.
+- 2026-12-02 The agent's own "done" decides a remote turn (`remote._run_turn`). Before, the translator's `uncertain`
+  and `incomplete` flags stayed set after one 502, one dropped stream or one reply cut at the output limit, so a turn
+  the agent finished after retrying was "failed". The flags now describe the latest request only
+  (`proxy._settle`); a retry of the same request and a request after a failed one are no longer refused (only the
+  user's `max_api_calls` is, 409). Also no longer failures: an exit code after `turn.completed`, a final report in
+  another script (now a note), a finished turn without a summary (a note replaces it; before "The final explanation
+  is missing"), and SSH that stays after the worker finished (it is ended; before, the 10 s wait failed the turn and
+  dropped the files it had received).
+- 2026-12-02 Stop keeps the work (`sessions.stop`, `Control.on_stop`, `remote.soft_stop`, `remote_worker.run`). The
+  first Stop sends one byte to the worker, which ends the agent and still returns the files; the result card says
+  "stopped" and the files are in the session; meanwhile the session view has `stopping: true`. A second Stop ends
+  SSH at once. Before, Stop ended SSH and the turn's
+  files stayed on the worker, where the next turn moved them into a hidden recovery folder. A turn the agent had
+  finished before Stop took effect keeps its result.
+- 2026-12-02 Work of a turn that never reached the PC (SnapLab restarted or was updated, the connection broke, the
+  file return failed) is taken up by the session's next turn (`remote_worker.adoptable`; the worker records the
+  manifest each turn starts from). The resumed turn after an update used to start from the old files. Only a file
+  the PC changed as well is still kept aside; the folder and the files are now shown as a note and on the result card.
+- 2026-12-02 Permanent model problems end the turn at once with the reason (`proxy._Handler._permanent`,
+  `Translator.fatal`, `remote.permanent_problem`): no key on the PC (was a 500, which Pi retried every minute for
+  good), a model that is an app on this PC or no longer configured, and a model server answering 401, 402, 403 or 404.
+  These are answered with a 4xx that Codex and Pi do not retry; SnapLab also ends the turn itself and brings the files
+  back. 429, 5xx and network errors are still retried without a limit. Pi does not fall back to Codex then.
+- 2026-12-02 A harness whose model cannot work is not chosen or started (`remote.model_ready`, used by the WSL, SSH and
+  local Codex `available()` and by `sessions.create`). Before, "some model has a key" (or a signed-in app such as the
+  Codex CLI, which cannot serve SnapCode) was enough. A bot's own model that cannot serve SnapCode gives way to the
+  SnapCode model.
+- 2026-12-02 Limits nobody asked for, removed: Codex `stream_idle_timeout_ms` 10 minutes (remote and local; a model
+  thinking longer was cut and the request retried); the local Codex's 1 retry for requests and streams (now 100, the
+  most Codex takes) and its 15 s MCP start-up limit; the local Codex ending a turn 60 s after an agent message on the
+  way (a slow model's next step was cut and the turn reported finished; now only 20 s after `turn.completed`); the
+  translator's 16 simultaneous connections (on WSL every Internet connection of the job shares it; now 1024, only a
+  runaway); the worker's 90 s wait for the job lock (now until SnapLab disconnects); the 5 s wait for the private
+  display; `_turn_deadline` in a session record (nothing sets it; a stale one could end a turn at once); the 15 and
+  30 minute limits on the WSL setup's package steps. After `turn.completed` the worker ends a Codex that stays (a
+  shell left waiting) after 60 s, as finished, instead of waiting for good.
+- 2026-12-02 A Windows user folder with a space, an apostrophe or " #" no longer breaks the SSH options to the WSL
+  workspace (`remote.option_path`: quoted and escaped as OpenSSH reads `-o` values; checked with Windows OpenSSH 9.5).
+- 2026-12-02 A data folder behind a junction, symlink, subst drive or 8.3 name works for deliveries and file transfer
+  (`attachments.open_local`, `remote_worker.safe_path`, `remote.apply_download` resolve the folder first; links below
+  it are still refused; `\\?\UNC\` paths compare correctly).
+- 2026-12-02 The ledger reads `context/state.json` once per sync and writes it at most once, and keeps it in memory
+  while the file is unchanged (`ledger.StateLedger`). Measured with 1,000 sessions: `concise` 0.06 s (was 4.95 s
+  before every model call), `save_session` 0.04 s.
+- 2026-12-02 "Bot only" sessions wait for a busy or failing model server (408, 425, 429, 5xx, unreachable, a reply
+  cut on the way) and go on from the same step, without a limit on tries (`harnesses/bot.temporary`); before, one
+  such error failed the turn. After a failure or a Stop the conversation so far is kept (tool calls that did not run
+  get a "not run" result), so a follow-up goes on from the steps already done.
+- 2026-12-02 Smaller: sessions left "queued" by a restart are recovered like running ones (a first turn that never ran
+  gets its instruction again); a failing address lookup at the start of a WSL job no longer keeps the shared worker
+  and its lock (`wsl.worker`); the web token is revoked and the translator closed whatever fails before the job
+  starts; "a workspace file name contains private information" names the file (private words replaced); a file sync
+  error says why; a model writing its reply counts as progress for the decision watch (`Translator.activity`); the
+  "Run tests" harness no longer fails a project whose command finds no tests (as the coding agents' turns already
+  did).
+- 2026-12-02 WSL setup and `--resume` install colour emoji and Japanese fonts, pip, numpy, matplotlib, pandas,
+  openpyxl, requests, git and zip (`setup_wsl.EVERYDAY_PACKAGES`). An agent spent minutes and many tokens fetching
+  fonts, and screenshots showed boxes.
+- 2026-12-02 Browser panel: between turns a restored tab on a local address (the last turn's server, gone) shows a
+  blank page instead of Chrome's "This site can't be reached"; a device that joins a browser already shown gets the
+  tabs, the address, a fresh picture and the phone layout at once; no old picture is shown while it reconnects.
+
 ## 2026-12-01 Version 1.2.0: start without a key, review fixes (Gemini review, Opus code check)
 
 Why: an outside review (Gemini 4 Neon used 1.1.7 for real, PC and phone widths, light and dark) and two code checks

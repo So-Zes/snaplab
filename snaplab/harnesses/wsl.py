@@ -94,9 +94,8 @@ def ready():
 def available(app):
     if not ready():
         return False, 'wsl_not_ready'
-    if not app.models.has_key(None, 'codex'):
-        return False, 'API key not set'
-    return True, ''
+    from .remote import model_ready
+    return model_ready(app)       # an API model with its key (a signed-in app on this PC cannot serve SnapCode)
 
 
 def command(*args):
@@ -216,8 +215,11 @@ def worker(*, _record=None, _locked=False, cancelled=None):
                 raise
             _shared.update(stop=boot, lock=lock)
         _shared['jobs'] += 1
-        cfg = {**_shared['cfg'], 'host_addresses': host_addresses()}
+        base = _shared['cfg']
+    # The count is given back in the finally below even when this job fails before it starts (2026-12-02: a failing
+    # address lookup kept the count, and with it the worker and its lock, until SnapLab ended).
     try:
+        cfg = {**base, 'host_addresses': host_addresses()}
         yield cfg
     finally:
         with _shared_lock:

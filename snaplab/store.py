@@ -35,6 +35,37 @@ def new_id(prefix: str) -> str:
     return f"{prefix}-{secrets.token_hex(4)}"
 
 
+def salvage_json_object(text: str) -> dict:
+    """The complete "key": value pairs at the start of a JSON object that is cut off or broken later on (a write cut
+    by a power failure, a hand edit with a typo). Reading stops at the first thing that is not a whole pair."""
+    dec = json.JSONDecoder()
+    out: dict = {}
+    i = text.find("{")
+    if i < 0:
+        return out
+    i += 1
+    n = len(text)
+    while True:
+        while i < n and text[i] in " \t\r\n,":
+            i += 1
+        if i >= n or text[i] != '"':
+            return out
+        try:
+            key, i = dec.raw_decode(text, i)
+            while i < n and text[i] in " \t\r\n":
+                i += 1
+            if i >= n or text[i] != ":":
+                return out
+            i += 1
+            while i < n and text[i] in " \t\r\n":
+                i += 1
+            value, i = dec.raw_decode(text, i)
+        except ValueError:
+            return out
+        if isinstance(key, str):
+            out[key] = value
+
+
 def today() -> str:
     return dt.date.today().isoformat()
 
@@ -71,34 +102,54 @@ class Store:
         return self.dir.joinpath(*parts)
 
     def read_json(self, name: str | Path, default):
+        """The file's JSON, or default when it is missing or unreadable. A default that is a list or a dict also
+        names the shape: a file that reads as another shape (settings.json holding a list, bots.json a dict) is set
+        aside like unreadable JSON (2026-12-02: it made every request fail with a 500)."""
         p = self.path(name) if not isinstance(name, Path) else name
         with self.lock:
             broken = False
             for _ in range(10):
                 try:
                     # utf-8-sig: a file saved by an editor that adds a BOM still reads
-                    return json.loads(p.read_text(encoding="utf-8-sig"))
+                    value = json.loads(p.read_text(encoding="utf-8-sig"))
                 except FileNotFoundError:
                     return default
                 except json.JSONDecodeError:
                     broken = True
                     time.sleep(0.05)
+                    continue
                 except PermissionError:
                     time.sleep(0.05)
+                    continue
+                if isinstance(default, (list, dict)) and not isinstance(value, type(default)):
+                    broken = True
+                    break
+                if isinstance(default, list) and any(not isinstance(x, dict) for x in value):
+                    # A list of records (bots, rooms, questions, tasks...) with something else in it: the file is kept
+                    # as it was next to it, and the records stay.
+                    self._set_aside(p, keep=True)
+                    value = [x for x in value if isinstance(x, dict)]
+                    self.write_json(p, value)
+                return value
             if broken:
                 self._set_aside(p)
             return default
 
-    def _set_aside(self, p: Path) -> None:
+    def _set_aside(self, p: Path, keep: bool = False) -> None:
         """A file that stays unreadable JSON (a hand edit with a typo, a write cut by a power failure) is kept as
         <name>.corrupt-<time> before anything is written over it (2026-12-01: the next write replaced it with an empty
-        list plus one entry, and everything else in it was gone)."""
+        list plus one entry, and everything else in it was gone). keep: copy it there and leave it in place."""
         aside = p.with_name(f"{p.name}.corrupt-{dt.datetime.now():%Y%m%d-%H%M%S-%f}")
         try:
-            os.replace(p, aside)
+            if keep:
+                import shutil
+                shutil.copyfile(p, aside)
+            else:
+                os.replace(p, aside)
         except OSError:
             return
-        note = f"{p.name} could not be read as JSON; it was kept as {aside.name} and SnapLab started it afresh"
+        note = (f"{p.name} held entries that are not records; the file as it was is kept as {aside.name}" if keep else
+                f"{p.name} could not be read as JSON; it was kept as {aside.name} and SnapLab started it afresh")
         cb = getattr(self, "on_problem", None)
         if cb:
             try:
@@ -124,10 +175,18 @@ class Store:
             for _ in range(20):
                 try:
                     os.replace(tmp, p)
-                    return
+                    break
                 except PermissionError:
                     time.sleep(0.05)
-            os.replace(tmp, p)
+            else:
+                os.replace(tmp, p)
+            if p.name in ("settings.json", "bots.json") and p.parent == self.dir:
+                cb = getattr(self, "on_people", None)       # the app: the names the user gave (privacy.py)
+                if cb:
+                    try:
+                        cb()
+                    except Exception:  # noqa: BLE001 - a listener must never break a write
+                        pass
 
     def append_jsonl(self, name: str | Path, rec: dict) -> None:
         p = self.path(name) if not isinstance(name, Path) else name
@@ -160,6 +219,8 @@ class Store:
 
     def settings(self) -> dict:
         s = self.read_json("settings.json", {})
+        if "onboarded" not in s:
+            s = self._recover_settings(s)
         s.setdefault("lang", None)
         s.setdefault("onboarded", False)
         s.setdefault("user_name", "")
@@ -169,6 +230,33 @@ class Store:
         n.update({k: v for k, v in (s.get("notify") or {}).items() if k in DEFAULT_NOTIFY})
         s["notify"] = n
         return s
+
+    def _recover_settings(self, s: dict) -> dict:
+        """settings.json was lost (emptied by a power cut, or unreadable and set aside) on a SnapLab that is set up:
+        its lead bot is still in bots.json. Until 2026-12-02 the phone then went back to the first-run setup, every
+        request said "finish the first-run setup first", and finishing it made a second lead bot. Now onboarded comes
+        back from the bots, and what the set-aside copy still holds (language, theme, notifications...) comes back
+        from it."""
+        with self.lock:
+            if not any(b.get("orchestrator") for b in self.bots()):
+                return s                               # not set up yet: the first-run setup is right
+            saved = {}
+            copies = sorted(self.dir.glob("settings.json.corrupt-*"))
+            if copies:
+                try:
+                    saved = salvage_json_object(copies[-1].read_text(encoding="utf-8-sig", errors="replace"))
+                except OSError:
+                    saved = {}
+            s = {**saved, **s, "onboarded": True}
+            self.write_json("settings.json", s)
+            cb = getattr(self, "on_problem", None)
+            if cb:
+                try:
+                    cb(f"settings.json was empty or unreadable; SnapLab is set up (it has a lead bot), so it was "
+                       f"written again with {len(saved)} values from {copies[-1].name if copies else 'no copy'}")
+                except Exception:  # noqa: BLE001
+                    pass
+            return s
 
     def update_settings(self, **changes) -> dict:
         with self.lock:
@@ -280,7 +368,7 @@ class Store:
             p.parent.mkdir(parents=True, exist_ok=True)
             if self.guard:
                 text = self.guard.clean(text)
-            p.write_text(text, encoding="utf-8")
+            p.write_text(text, encoding="utf-8", newline="")       # LF on Windows too (2026-12-02)
             return text
 
     def note_mtime(self, rel: tuple) -> str | None:
@@ -315,7 +403,7 @@ class Store:
                 new = new[-int(limit):]
             if self.guard:
                 new = self.guard.clean(new)
-            p.write_text(new, encoding="utf-8")
+            p.write_text(new, encoding="utf-8", newline="")         # LF on Windows too (2026-12-02)
             return new
 
     # ------------------------------------------------------------ rooms and messages
@@ -523,7 +611,8 @@ class Store:
             if p.stat().st_size > 2_000_000:
                 keep = self.read_jsonl(p, 2000)
                 with self.lock:
-                    p.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in keep), encoding="utf-8")
+                    p.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in keep), encoding="utf-8",
+                                 newline="")
         except OSError:
             pass
         return rec
@@ -564,9 +653,10 @@ class Store:
         return list(reversed(self.read_jsonl("activity.jsonl", limit)))
 
     def record_usage(self, *, input_tokens: int, output_tokens: int, ok: bool, source: str, model: str | None = None,
-                     caller: str | None = None) -> dict:
+                     caller: str | None = None, bot: str | None = None) -> dict:
         """Count one model call. usage.json keeps the totals and one small entry per day (kept for good, so weeks and
-        months can be drawn); usage/<day>.json adds the hour of the day and the caller (room or session id).
+        months can be drawn); usage/<day>.json adds the hour of the day and the caller (room or session id), and since
+        2026-12-02 the bot whose turn made the call under its caller ("caller_bots": a group room has several).
         Every field is optional when read: days recorded before a field existed simply lack it."""
         tin, tout = int(input_tokens or 0), int(output_tokens or 0)
         now = dt.datetime.now()
@@ -594,6 +684,8 @@ class Store:
             d = self.read_json(name, {})
             add(d.setdefault("hours", {}).setdefault(f"{now.hour:02d}", {}))
             add(d.setdefault("callers", {}).setdefault(str(caller or ""), {}))
+            if bot:
+                add(d.setdefault("caller_bots", {}).setdefault(str(caller or ""), {}).setdefault(str(bot), {}))
             self.write_json(name, d)
             return u
 

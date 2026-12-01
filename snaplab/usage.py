@@ -49,7 +49,8 @@ def history(store) -> dict:
 
 
 def detail(app, start: str, end: str) -> dict:
-    """Totals, models, uses, callers (rooms and sessions with their bot) and hours for the days start..end."""
+    """Totals, models, uses, callers (rooms and sessions with their bot), bots (whose turn made the calls; also in a
+    group room) and hours for the days start..end."""
     a, b = _day(start), _day(end)
     if not a or not b:
         raise ValueError("from and to must be dates (YYYY-MM-DD)")
@@ -62,13 +63,20 @@ def detail(app, start: str, end: str) -> dict:
     sources: dict = {}
     calls_only: set = set()
     callers: dict = {}
+    bots: dict = {}
+    known: dict = {}            # caller id -> _who(): what it is, looked up once
     hours = [dict.fromkeys(FIELDS, 0) for _ in range(24)]
-    days = with_detail = 0
-    d = a
-    while d <= b:
-        key = d.isoformat()
-        days += 1
+    days, with_detail = (b - a).days + 1, 0
+    # Only the days that have a record are read (2026-12-02: from=0001-01-01&to=9999-12-31 walked every day of the
+    # range and held a server thread for minutes); a day without one adds nothing.
+    def inside(key) -> bool:
+        day = _day(key)
+        return bool(day and a <= day <= b)
+    recorded = sorted({k for k in [*u["days"], *store.usage_detail_days()] if inside(k)})
+    for key in recorded:
         rec = u["days"].get(key) or {}
+        if not isinstance(rec, dict):
+            rec = {"calls": rec}
         _add(total, rec)
         for name, m in (rec.get("by_model") or {}).items():
             _add(models.setdefault(name, {}), m)
@@ -85,14 +93,28 @@ def detail(app, start: str, end: str) -> dict:
             for hh, c in (extra.get("hours") or {}).items():
                 if str(hh).isdigit() and 0 <= int(hh) < 24:
                     _add(hours[int(hh)], c)
+            split_by_bot = extra.get("caller_bots") if isinstance(extra.get("caller_bots"), dict) else {}
             for cid, c in (extra.get("callers") or {}).items():
                 _add(callers.setdefault(cid, {}), c)
-        d += dt.timedelta(days=1)
+                # by bot: the calls recorded with their bot (each bot of a group room on its own), and the rest by
+                # what the caller says (a one-to-one room's bot, a session's bot; days before 2026-12-02 only this)
+                rest = _counts(c)
+                for bid, n in (split_by_bot.get(cid) or {}).items():
+                    _add(bots.setdefault(str(bid), {}), n)
+                    for f, v in _counts(n).items():
+                        rest[f] -= v
+                if rest["calls"] > 0:
+                    who = known.setdefault(cid, _who(app, cid))
+                    _add(bots.setdefault(who.get("bot") or "", {}), {f: max(v, 0) for f, v in rest.items()})
     for k in FIELDS:
         total.setdefault(k, 0)
+    names = {x.get("id"): x.get("name") for x in [*store.former_bots(), *store.archived_bots(), *store.bots()]
+             if isinstance(x, dict)}
     return {"from": a.isoformat(), "to": b.isoformat(), "days": days, "days_with_detail": with_detail, "sum": total,
             "models": _ranked(models), "sources": [{**s, "calls_only": s["id"] in calls_only} for s in _ranked(sources)],
-            "callers": [{**c, **_who(app, c["id"])} for c in _ranked(callers)], "hours": hours}
+            "callers": [{**c, **(known.get(c["id"]) or _who(app, c["id"]))} for c in _ranked(callers)], "hours": hours,
+            # "" is the calls whose bot is not known (background work, older group-room days)
+            "bots": [{**r, "name": names.get(r["id"]) or ""} for r in _ranked(bots)]}
 
 
 def _ranked(groups: dict) -> list[dict]:

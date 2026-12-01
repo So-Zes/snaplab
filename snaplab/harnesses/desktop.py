@@ -994,9 +994,9 @@ def supervise(cmd):
         children.append(subprocess.Popen(['Xvfb', ':77', '-screen', '0', f'{SIZE[0]}x{SIZE[1]}x24', '-nolisten', 'tcp',
                                           '-nolisten', 'local', '-auth', os.environ['XAUTHORITY']],
                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
-        for _ in range(50):
-            if Path('/tmp/.X11-unix/X77').exists():
-                break
+        # Until the display is there or Xvfb has ended (2026-12-02: after 5 s the window manager and the agent started
+        # anyway, and on a busy PC they found no display).
+        while not Path('/tmp/.X11-unix/X77').exists():
             if children[-1].poll() is not None:
                 raise RuntimeError('Private display failed')
             time.sleep(.1)
