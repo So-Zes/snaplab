@@ -63,7 +63,9 @@ DEFAULTS: dict = {
     # removed (0 = keep every day); enabled false writes nothing.
     "qwen_log": {"enabled": True, "keep_days": 30},
     "proxy": {"port": 18432},
-    "search": {"provider": "auto", "cooldown_minutes": 30, "rustxng": {"enabled": True}},
+    # searxng: installed and started by SnapLab (searxng.py; "port", or "url" for one you run yourself).
+    # rustxng: only a copy an earlier SnapLab downloaded (its source left GitHub in November 2026).
+    "search": {"provider": "auto", "cooldown_minutes": 30, "searxng": {"enabled": True}, "rustxng": {"enabled": True}},
     # Experimental: a decision model watches quiet work and wakes a bot (decision_watch.py; on by default since
     # 1.1.6, idle until OPENROUTER_API_KEY is set; the switch is in Settings > Experiments).
     "decision_watch": {"enabled": True},

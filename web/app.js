@@ -4693,23 +4693,24 @@
     return [m.model, provider].filter(Boolean).join(" · ") || m.label || m.name;
   }
 
-  // While RustXNG is being downloaded or started, ask the PC every 2 s and show the result.
-  let rustxngTimer = null;
-  function watchRustxng() {
-    if (rustxngTimer) return;
+  // While SearXNG is being installed or started, ask the PC every 2 s and show its step, then the result.
+  let searxngTimer = null;
+  function watchSearxng() {
+    if (searxngTimer) return;
     const tick = async () => {
-      rustxngTimer = null;
+      searxngTimer = null;
       try {
         const j = await api("/api/search", { action: "view" });
         S.search = j.search;
-        const st = (j.search.rustxng || {}).state;
-        if (st === "installing" || st === "starting") { rustxngTimer = setTimeout(tick, 2000); return; }
+        const st = (j.search.searxng || {}).state;
+        const busy = st === "installing" || st === "starting";
+        if (busy) searxngTimer = setTimeout(tick, 2000);
         // Redraw only the search card, so a key or note being typed elsewhere on the page is kept.
-        if (location.hash.startsWith("#/settings")) { const old = document.getElementById("set-search"), card = searchCard(); if (old && card) old.replaceWith(card); else if (!typingIn($("#app"))) render(); }
-        if (st === "ready") toast(t("settings.search.rustxng.ready"));
+        if (location.hash.startsWith("#/settings")) { const old = document.getElementById("set-search"), card = searchCard(); if (old && card) old.replaceWith(card); else if (!busy && !typingIn($("#app"))) render(); }
+        if (st === "ready") toast(t("settings.search.searxng.ready"));
       } catch (e) { /* the next visit to Settings shows the state */ }
     };
-    rustxngTimer = setTimeout(tick, 2000);
+    searxngTimer = setTimeout(tick, 2000);
   }
 
   // Settings > Web search: which sources bots use now, and a Tavily or Brave Search key of the user's own.
@@ -4719,7 +4720,8 @@
     const order = sv.order || [];
     const using = order.find((o) => !o.paused_minutes);
     const name = (p) => (p === "tavily" ? "Tavily" : "Brave Search");
-    const label = (o) => (o.name === "tavily-keyless" ? t("settings.search.keyless") : o.name === "rustxng" ? t("settings.search.rustxng") : o.label);
+    const label = (o) => (o.name === "tavily-keyless" ? t("settings.search.keyless") : o.name === "searxng" ? t("settings.search.searxng")
+      : o.name === "rustxng" ? t("settings.search.rustxng") : o.label);
     const rows = order.map((o) => h("div", { class: "kv" }, h("span", {}, label(o)),
       h("span", { class: "tag " + (o.paused_minutes ? "bad" : o === using ? "good" : "") },
         o.paused_minutes ? t("settings.search.paused", { n: o.paused_minutes }) : t(o === using ? "settings.search.using" : "settings.search.next"))));
@@ -4737,33 +4739,45 @@
       try { const j = await api("/api/search", { action: "remove", provider: p }); S.search = j.search; render(); } catch (e) { fail(e); }
     } }, icon("trash"), t("settings.search.remove", { name: name(p) })));
     const hasKey = (sv.keys || {}).tavily || (sv.keys || {}).brave;
-    // RustXNG: a metasearch engine on this PC that asks only open indexes; installed and started from here.
+    // SearXNG: a metasearch engine on this PC (on Windows in its own WSL distribution), installed and started from
+    // here; the profile chooses its engines. A RustXNG an earlier version downloaded is only mentioned.
+    const sx = sv.searxng;
+    let sxBox = null;
+    if (sx && sx.state !== "off") {
+      const busy = sx.state === "installing" || sx.state === "starting";
+      const send = async (body) => {
+        try { const j = await api("/api/search", body); S.search = j.search; render(); watchSearxng(); } catch (e) { fail(e); }
+      };
+      const parts = [];
+      if (sx.state === "unsupported") parts.push(h("p", { class: "hint" }, t(sx.reason === "32bit" ? "settings.search.searxng.unsupported.32bit" : "settings.search.searxng.unsupported", { why: sx.reason || "" })));
+      else if (sx.where === "external") parts.push(h("p", { class: "hint" }, t("settings.search.searxng.external", { url: sx.url || "" })),
+        sx.state === "error" ? h("p", { class: "hint bad-text" }, t("settings.search.searxng.error", { why: sx.error || "" })) : null);
+      else {
+        if (sx.state !== "ready") parts.push(h("p", { class: "hint" }, t("settings.search.searxng.about")));
+        if (sx.state === "error") parts.push(h("p", { class: "hint bad-text" }, t("settings.search.searxng.error", { why: sx.error || "" })));
+        if (busy && sx.step) parts.push(h("p", { class: "hint" }, icon("clock"), " ", t("settings.search.searxng.step." + sx.step)));
+        if (sx.state === "ready") parts.push(h("p", { class: "hint" }, t("settings.search.searxng.version", { v: sx.installed_version || sx.version || "" })));
+        if (sx.installed && !busy) {
+          const cur = sx.profile || "full";
+          parts.push(h("div", { class: "searxng-profile" },
+            h("div", { class: "seg three" }, (sx.profiles || ["full", "standard", "clean"]).map((p) => h("button", {
+              type: "button", class: cur === p ? "on" : "", "aria-pressed": String(cur === p),
+              onclick: () => send({ action: "searxng_profile", profile: p }) }, t("settings.search.searxng.p." + p)))),
+            h("p", { class: "hint" }, t("settings.search.searxng.d." + cur))));
+        }
+        const act = busy ? "busy" : sx.state === "ready" ? "restart" : sx.state === "error" ? "retry" : "install";
+        parts.push(h("button", { class: "btn ghost" + (act === "restart" ? " small" : ""), type: "button", disabled: busy,
+          onclick: () => send({ action: "searxng" }) }, icon(busy ? "clock" : act === "install" ? "search" : "refresh"), t("settings.search.searxng." + act)));
+      }
+      if (busy) watchSearxng();
+      sxBox = h("div", { class: "searxng-box" }, parts);
+    }
     const rx = sv.rustxng;
-    let rxBox = null;
-    let rxProfile = null;
-    if (rx && rx.installed && rx.state !== "off") {
-      const cur = rx.profile || "full";
-      rxProfile = h("div", { class: "rustxng-profile" },
-        h("div", { class: "seg three" }, (rx.profiles || ["full", "standard", "clean"]).map((p) => h("button", {
-          type: "button", class: cur === p ? "on" : "", "aria-pressed": String(cur === p), onclick: async () => {
-            try { const j = await api("/api/search", { action: "rustxng_profile", profile: p }); S.search = j.search; render(); watchRustxng(); } catch (e) { fail(e); }
-          } }, t("settings.search.rustxng.p." + p)))),
-        h("p", { class: "hint" }, t("settings.search.rustxng.d." + cur)));
-    }
-    if (rx && rx.supported && rx.state !== "ready" && rx.state !== "off") {
-      const busy = rx.state === "installing" || rx.state === "starting";
-      rxBox = h("div", { class: "rustxng-box" },
-        h("p", { class: "hint" }, t("settings.search.rustxng.about")),
-        rx.state === "error" ? h("p", { class: "hint bad-text" }, t("settings.search.rustxng.error", { why: rx.error || "" })) : null,
-        h("button", { class: "btn ghost", type: "button", disabled: busy, onclick: async () => {
-          try { const j = await api("/api/search", { action: "rustxng" }); S.search = j.search; render(); watchRustxng(); } catch (e) { fail(e); }
-        } }, icon(busy ? "clock" : "search"), t(busy ? "settings.search.rustxng.busy" : rx.installed ? "settings.search.rustxng.start" : "settings.search.rustxng.install")));
-      if (busy) watchRustxng();
-    }
+    const rxNote = rx && rx.installed && rx.state !== "off" ? h("p", { class: "hint" }, t("settings.search.rustxng.legacy")) : null;
     return h("div", { class: "card form search-card", id: "set-search" }, h("h3", { class: "card-h" }, icon("search"), t("settings.search")),
       h("div", { class: "search-order" }, rows),
-      rxBox,
-      rxProfile,
+      sxBox,
+      rxNote,
       h("p", { class: "hint" }, h("span", {}, t(hasKey ? "settings.search.haskey" : "settings.search.nokey"), " ",
         h("a", { href: "https://app.tavily.com", target: "_blank", rel: "noopener" }, "app.tavily.com"))),
       h("div", { class: "search-key" }, sel, key), save,

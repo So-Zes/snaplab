@@ -1161,8 +1161,10 @@ def serve_forever(app, host: str, port: int) -> None:
     app.sessions.watch_plans()
 
     def background():
+        if getattr(app.searcher, "searxng", None) is not None:
+            app.searcher.searxng.ensure_in_background()     # installs it when missing or older than the pin
         if getattr(app.searcher, "rustxng", None) is not None:
-            app.searcher.rustxng.ensure_in_background()
+            app.searcher.rustxng.ensure_in_background()     # only a copy an earlier SnapLab downloaded
         app.housekeeper.start()
         app.tasks.start()
         app.triggers.start()                        # 1.3: fires what waited during a deploy hold, then checks on time

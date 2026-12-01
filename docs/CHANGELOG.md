@@ -113,6 +113,80 @@ and layout faults where the seven workstreams meet.
   versions, a SnapCode session, Settings (pills, connectors, mail choices), Telegram (steps, a refused token), the
   browser panel's bar and View sheet, and a fresh first run (setup language, the tour's Telegram button, empty Spaces).
 
+### SearXNG replaces RustXNG (2026-12-01)
+
+Why: RustXNG, the last web search source since 1.1.0, can no longer be installed. Its GitHub organisation
+(github.com/RustXNG, before that sahenjp/RustXNG), its releases and its release manifest answer 404, and a mirror
+notes "upstream repo removed"; every new installation failed to download it, so bots on a shared connection (mobile
+and 5G home routers, where DuckDuckGo and Tavily keyless refuse) had no search at all. The owner chose SearXNG
+(github.com/searxng/searxng, AGPL-3.0, actively maintained; RustXNG was a rewrite of it) for now; a longer-term plan
+for RustXNG is on hold.
+
+- `snaplab/searxng.py` (new): installs, starts and reports SearXNG. On the first start (and in Settings > Web search)
+  it is installed in the background, then started on every start; one that already answers with this version and
+  profile is used as it is.
+  - Linux (x86-64, ARM64, a Raspberry Pi with a 64-bit system) and macOS: a Python environment per commit in
+    `~/.snaplab/searxng/<commit>/`, run as the user. 32-bit systems are not supported (its packages need 64-bit).
+  - Windows: SearXNG supports only Linux-like systems (`searx/valkeydb.py` imports `pwd`), so it runs in a WSL
+    distribution of its own, `SnapLab-Search` (Ubuntu 24.04 base image, SHA-256 pinned; no Windows drives, no Windows
+    programs, `wsl.conf` as for the SnapCode workspace), as the locked account `searxng`. Python is a standalone
+    CPython 3.13 (python-build-standalone, SHA-256 pinned), not Ubuntu's packages: on the 5G test connection
+    archive.ubuntu.com did not answer while GitHub and PyPI did. WSL forwards its 127.0.0.1 port to the PC's
+    127.0.0.1 (as for the workspace's SSH). The SnapCode workspace (`SnapLab-Worker`) is not used: it is stopped after
+    each job and reaches the internet only through SnapLab's relay.
+  - The source is one pinned commit (`snaplab/searxng_pin.json`), downloaded as GitHub's tarball and checked against
+    the commit hash: the pin holds the commit object, whose SHA-1 must be the commit id, and the git tree hash
+    recomputed from the downloaded files must be the tree it names (`tree_of_tar`). Only `searx/`, the requirement
+    files and the licence are kept, with `searx/version_frozen.py` (SearXNG asks git for its version otherwise).
+    Python packages come from PyPI at the versions its `requirements.txt` pins, plus Granian (the server of SearXNG's
+    own container; its built-in server if Granian does not install).
+  - Settings written by SnapLab (`settings.yml` as JSON, merged with SearXNG's defaults): JSON output on, bound to
+    127.0.0.1 (port 29484, `search.searxng.port`), a random 64-hex `secret_key` kept in `~/.snaplab/searxng/`,
+    limiter and public-instance mode off (SnapLab is its only client; `limiter.toml` lets 127.0.0.1 pass if someone
+    turns it on), image proxy off, `contact_url` set to the SnapLab project page because Wikipedia, Wikidata and
+    OpenStreetMap need contact details in the User-Agent (SearXNG does not load them without it;
+    `search.searxng.contact_url` sets your own).
+  - Profiles (Settings > Web search, as before): full (default) adds Google, Bing, Yahoo and Qwant to SearXNG's
+    defaults (SearXNG ships with them off; their terms may forbid automated access); standard keeps SearXNG's
+    defaults (DuckDuckGo, Wikipedia, Wikidata and specialist sources); clean keeps only sources with a public API
+    (Wikipedia, Wikidata, GitHub, Stack Overflow, arXiv, OpenAlex, Crossref, Hacker News). Wikipedia results are
+    listed (SearXNG shows them only as an info box by default). A profile change restarts it in a few seconds.
+  - Updates: `python tools/searxng_pin.py [commit]` (new) pins another commit after the same check; SnapLab installs
+    it next to the running one at its next start, switches and removes the old one. `tools/setup_searxng.py` (new)
+    does the install in the foreground (`--search` tries one search, `--stop`, `--remove`).
+  - `search.searxng`: `{"enabled": false}` turns it off; `{"url": ...}` uses a SearXNG you run yourself (Docker or
+    another computer, with format=json allowed) and installs nothing.
+- `websearch.py`: `searxng` is the last source of `auto` while it runs; a RustXNG that an earlier SnapLab downloaded
+  is used only while SearXNG is not ready. `search_searxng` reads the JSON API (titles and snippets unescaped,
+  duplicates dropped, Japanese kana ask for Japanese pages); no results while engines failed is an error naming them
+  (a CAPTCHA or refusal counts as a human check); a SearXNG that stopped answering is started again for the next
+  search. The bot is told when the standard or clean profile limited the sources.
+- `rustxng.py`: no download or install any more; a copy in `~/.snaplab/rustxng/` keeps starting and its profile
+  follows Settings. The Settings action `rustxng` only starts it again.
+- Settings > Web search: the SearXNG box (what it is, install, the current step while installing, the error and
+  "Try again", the running version, the profile, "Restart SearXNG"; a 32-bit system or a SearXNG of your own say so)
+  and one line about an earlier RustXNG. Texts in English, Japanese and Russian.
+- Windows installer: removing the default installation also unregisters `SnapLab-Search` and deletes
+  `~/.snaplab/searxng` (they are shared by the installations of one account).
+- Docs: MAP, linux, mac, raspberry-pi, installer, security, README.
+
+Tested (2026-12-01/02, Windows 11 x86-64 on a 5G home connection), in a throwaway WSL distribution
+(`SnapLab-SearxTest`, test ports 18601-18603) and never in a real installation's:
+- Through SnapLab's own App from nothing (no distribution, no state): the first start installed it in the background
+  in 53 s (Ubuntu base image, standalone Python, the tarball's tree check, the packages, Granian run as `searxng` and
+  reached from Windows), Settings switched the profile (ready again in 3 s), "Restart SearXNG" restarted it, a search
+  after `wsl --terminate` failed once, started it again and the next search answered, and a second App start reused the
+  running one in 0.2 s.
+- Real searches through it: with the full profile Bing, Yahoo and Google's custom search engine answered (also in
+  Japanese); DuckDuckGo asked for a CAPTCHA and Google and Qwant refused, which SearXNG reported per engine. Each
+  profile started and answered.
+- The Linux path (`_Host`) inside the same distribution, as a Linux computer runs it: install, Granian, a search,
+  `--stop`.
+- Unit tests: `tests/test_searxng.py` (a fake SearXNG JSON server, the tree check against `git archive`, the chain,
+  the lifecycle, the Windows commands, the Settings actions), the updated `tests/test_rustxng.py`, and
+  `node tests/search_ui.mjs`. The installer compiles.
+- Not tested: macOS, a real Raspberry Pi, Windows on ARM64, WSL's mirrored networking mode, the installer's removal.
+
 ### Putting the 1.3 workstreams together (2026-12-01)
 
 Why: seven workstreams were built side by side; where they meet, each should see the others.

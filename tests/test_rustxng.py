@@ -1,12 +1,11 @@
-"""RustXNG as the last web search source (2026-11-21): the pinned download is checked, a running one is reused,
-and the bot is told what it searched."""
-import hashlib
+"""RustXNG that an earlier SnapLab downloaded (its source left GitHub in November 2026; SearXNG replaced it on
+2026-12-01, see test_searxng.py): it is started and used, a running one is reused, the bot is told what it searched,
+and nothing is downloaded any more."""
 import io
 import json
 import os
 import tempfile
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 
 from snaplab import rustxng, websearch
@@ -84,33 +83,9 @@ class InstallTest(unittest.TestCase):
         self.env = patch.dict(os.environ, {"SNAPLAB_RUSTXNG_HOME": self.tmp})
         self.env.start()
         self.addCleanup(self.env.stop)
-        self.payload = b"synthetic rustxng binary"
 
     def asset(self, digest):
         return patch.object(rustxng, "asset", return_value=("rustxng-test-asset", digest))
-
-    def test_a_download_that_does_not_match_is_deleted(self):
-        rx = RustXNG({})
-        with self.asset("0" * 64), patch.object(rustxng.urllib.request, "urlopen", return_value=FakeResponse(self.payload)), \
-                patch.object(RustXNG, "start") as start:
-            self.assertFalse(rx.install())
-        start.assert_not_called()
-        self.assertEqual(rx.state, "error")
-        self.assertIn("SHA-256", rx.error)
-        self.assertEqual(list(Path(self.tmp).rglob("rustxng*")), [])
-
-    def test_a_matching_download_is_kept_and_started(self):
-        rx = RustXNG({})
-        digest = hashlib.sha256(self.payload).hexdigest()
-        with self.asset(digest), patch.object(rustxng.urllib.request, "urlopen", return_value=FakeResponse(self.payload)) as get, \
-                patch.object(RustXNG, "start", return_value=True) as start:
-            self.assertTrue(rx.install())
-            exe = rustxng.exe_path()
-        self.assertTrue(str(exe).startswith(self.tmp))
-        self.assertIn("/RustXNG/RustXNG/releases/download/v0.32.0/rustxng-test-asset", get.call_args.args[0].full_url)
-        self.assertEqual(exe.read_bytes(), self.payload)
-        self.assertEqual(json.loads((exe.parent / "SOURCE.json").read_text())["sha256"], digest)
-        start.assert_called_once()
 
     def test_one_that_already_answers_is_used_without_starting_another(self):
         rx = RustXNG({})
@@ -159,12 +134,11 @@ class InstallTest(unittest.TestCase):
             self.assertFalse(rx.start())
         self.assertEqual(rx.state, "absent")
 
-    def test_snaplab_start_installs_when_missing_and_starts_when_present(self):
+    def test_snaplab_start_starts_an_earlier_download_and_never_downloads(self):
         rx = RustXNG({})
-        with self.asset("0" * 64), patch.object(RustXNG, "install_in_background") as install, \
-                patch.object(RustXNG, "start_in_background") as start:
-            rx.ensure_in_background()
-            install.assert_called_once()
+        self.assertFalse(hasattr(rx, "install"))
+        with self.asset("0" * 64), patch.object(RustXNG, "start_in_background") as start,                 patch.object(rustxng.urllib.request, "urlopen", side_effect=AssertionError("no download")):
+            rx.ensure_in_background()                    # not on this computer: nothing happens
             start.assert_not_called()
             exe = rustxng.exe_path()
             exe.parent.mkdir(parents=True, exist_ok=True)
@@ -172,9 +146,9 @@ class InstallTest(unittest.TestCase):
             rx.ensure_in_background()
             start.assert_called_once()
         off = RustXNG({"enabled": False})
-        with self.asset("0" * 64), patch.object(RustXNG, "install_in_background") as install:
+        with self.asset("0" * 64), patch.object(RustXNG, "start_in_background") as start:
             off.ensure_in_background()
-        install.assert_not_called()
+        start.assert_not_called()
 
     def test_turned_off_in_config(self):
         rx = RustXNG({"enabled": False})
@@ -183,7 +157,7 @@ class InstallTest(unittest.TestCase):
 
 
 class SettingsTest(unittest.TestCase):
-    def test_settings_installs_in_the_background(self):
+    def test_the_old_settings_action_only_starts_it_again(self):
         from snaplab import setup
 
         class App:
@@ -191,12 +165,10 @@ class SettingsTest(unittest.TestCase):
         app = App()
         app.searcher = Searcher({})
         app.searcher.rustxng = RustXNG({})
-        import threading
-        called = threading.Event()
-        with patch.object(RustXNG, "install", side_effect=lambda *a: called.set()), no_keys():
+        with patch.object(RustXNG, "start_in_background") as start, no_keys():
             out = setup.search_key(app, {"action": "rustxng"})
-            self.assertTrue(called.wait(5))              # the thread ran the (fake) install before the patch ends
-        self.assertEqual(out["search"]["rustxng"]["state"], "installing")
+        start.assert_called_once()
+        self.assertIn("rustxng", out["search"])
         with no_keys():
             self.assertIn("order", setup.search_key(app, {"action": "view"})["search"])
 

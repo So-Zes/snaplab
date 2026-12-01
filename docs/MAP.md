@@ -35,6 +35,7 @@ flowchart LR
 | `config.json` in the app folder | Machine-specific settings (ignored by git). Optional |
 | Data folder (`~/.snaplab/data` by default) | Everything SnapLab records. See section 4 |
 | WSL distribution `SnapLab-Worker` | The SnapCode workspace: Codex, Pi, Chrome and a virtual screen. Set up and updated by `python tools/setup_wsl.py --resume`; see [local-wsl.md](local-wsl.md) |
+| WSL distribution `SnapLab-Search` (Windows) | SearXNG for web search, made and started by `searxng.py`; elsewhere it lives in `~/.snaplab/searxng/` |
 
 ## 2. Main parts
 
@@ -65,10 +66,20 @@ flowchart LR
 - `slots.py`: how many model calls may run at once (file locks).
 - `mcp_client.py`, `web_mcp.py`, `plugins.py`, `websearch.py`: external MCP servers as tools (Streamable HTTP and
   stdio), the MCP server that gives SnapCode its web and MCP tools, single-file tool plugins, and web search.
-  Web search tries Tavily (key), Brave (key), DuckDuckGo, then Tavily keyless, and pauses a source that refuses;
-  keys are entered in Settings > Web search (`setup.search_key`, credential names `TAVILY_API_KEY` / `BRAVE_API_KEY`).
-  `rustxng.py` installs RustXNG on the first start when it is missing (pinned release, SHA-256 checked) and starts it
-  on every start; its profile (full by default, standard, clean) is chosen in Settings > Web search.
+  Web search tries Tavily (key), Brave (key), DuckDuckGo, Tavily keyless, then SearXNG, and pauses a source that
+  refuses; keys are entered in Settings > Web search (`setup.search_key`, credential names `TAVILY_API_KEY` /
+  `BRAVE_API_KEY`).
+- `searxng.py` (2026-12-01): SearXNG on this computer, the last source. Installed in the background on the first
+  start when it is missing or older than the pin (`ensure_in_background`), then started on every start; one that
+  already answers with this version and profile is reused. The source is the commit in `searxng_pin.json`, checked by
+  recomputing the git tree of GitHub's tarball against the pinned commit object; its packages come from PyPI.
+  Linux and macOS: a Python environment per commit in `~/.snaplab/searxng/` (`_Host`). Windows: its own WSL
+  distribution `SnapLab-Search` with a standalone CPython, run as the account `searxng` (`_Wsl`; WSL forwards
+  127.0.0.1). Listens on 127.0.0.1:29484, JSON on, limiter off, random `secret_key`. Profiles full (default),
+  standard and clean choose the engines (`settings_text`). `tools/searxng_pin.py` pins another commit;
+  `tools/setup_searxng.py` installs, stops or removes it by hand.
+  `rustxng.py`: a RustXNG an earlier SnapLab downloaded (its source left GitHub in November 2026) still starts and is
+  used only while SearXNG is not ready; nothing is downloaded any more.
 - `mcp_admin.py`: MCP servers added in Settings (`data/mcp_servers.json`, secrets in the OS credential store);
   each is tested before it is saved, and `app.reload_mcp(only=name)` applies a change without a restart, restarting
   only that server.
@@ -415,6 +426,8 @@ sequenceDiagram
   `memory_chars`, `user_note_chars`: 0 means no limit, and that is the default (2026-11-21). Waits without a time
   limit end with the Stop button.
 - `context`: how much a bot sees per call.
+- `search`: `provider` (`auto` by default), `searxng` (`enabled`, `port`, `contact_url`, or `url` for a SearXNG you
+  run yourself) and `rustxng` (`enabled`).
 - `spaces`: `{"web": false}` stops spaces' apps from loading and connecting to https addresses (on by default since
   2026-12-01; they keep their own opaque origin either way).
 
