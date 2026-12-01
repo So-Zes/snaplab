@@ -88,6 +88,9 @@ tailnet, on a paired device, gets in.
 - **Files and photos.** Send photos, PDFs and documents from the chat; bots read them, and SnapCode can work on them.
 - **Home and dashboard.** Decisions waiting for you, running work, scheduled tasks, API usage, and widgets your bots
   keep up to date.
+- **Spaces.** Small apps a bot builds for you and keeps up to date (a savings tracker, a family planner, a renovation
+  board). You and the bots share their data; each runs sandboxed, apart from SnapLab, and can be pinned to Home, the
+  dashboard or your phone's home screen. See [docs/spaces.md](docs/spaces.md) and [docs/widgets.md](docs/widgets.md).
 - **Notifications.** Web Push to the installed app when a bot needs you or work finishes.
 - **Protection.** API keys never leave SnapLab's process (SnapCode talks to a local translator with a per-turn
   token), private words such as your home folder and user name are replaced before anything is sent out, and web
