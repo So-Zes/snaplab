@@ -16,7 +16,8 @@ macOS cannot run SnapCode's Linux tools directly, so `tools/setup_mac_worker.sh`
 machine with [Lima](https://lima-vm.io) (Apple's Virtualization framework, macOS 13 or later; 4 CPUs, 6 GiB memory,
 up to 40 GiB disk, no access to the Mac's files). Inside it, `tools/setup_linux_worker.sh` creates the same locked
 `snaplab` account as on Linux. SnapLab reaches it through the SSH port Lima forwards to 127.0.0.1, with its own key
-and a pinned host key (`~/.snaplab/mac-worker`).
+and a pinned host key (`~/.snaplab/mac-worker`). On Apple silicon the VM is ARM64, and since 1.3 the workspace gets
+Google Chrome for ARM64 there too (before, only x86-64 got a browser).
 
 Stop the VM when you do not need SnapCode: `limactl stop snaplab`. Remove it: `limactl delete snaplab`.
 

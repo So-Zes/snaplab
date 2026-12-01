@@ -112,7 +112,8 @@ With the SSH backend each job runs in a systemd scope with `MemoryMax=3072M`, no
 `OOMPolicy=continue`. When a heavy page reaches the limit, the kernel kills one process (usually a browser tab,
 which Chrome shows as crashed) and the turn carries on. With systemd's default `OOMPolicy=stop` the whole scope
 would be stopped with SIGTERM and the turn would end with "exited with code -15". The worker account's slice is set
-by `tools/setup_worker.sh` (needs sudo): `MemoryMax` is the host memory minus 1.5 GiB (at least 3 GiB), there is no
+by `tools/setup_worker.sh` (needs sudo): `MemoryMax` is the host memory minus 1.5 GiB (at least half of the memory;
+until 1.3 at least 3 GiB, which left a 4 GB Raspberry Pi under 1 GiB for everything else), there is no
 `MemoryHigh` (throttling raises memory pressure, and Ubuntu's systemd-oomd kills whole jobs under pressure), and
 `TasksMax=8192`.
 
@@ -136,9 +137,10 @@ sudo bash tools/setup_worker.sh
 ```
 
 The script installs the same desktop packages, sets the slice limits above and enables the account's systemd user
-manager. Install Codex and Chrome or Chromium (found on `PATH` as `chromium`, `chromium-browser` or
-`google-chrome`) separately; snap-packaged browsers may not work in Bubblewrap. No provider key belongs on the
-worker. Configure `codex.remote.host` and `ssh_exe`. The desktop is on by default for Codex and Pi turns
+manager. Install Codex and a browser separately: Google Chrome (x86-64 or ARM64; each job's sandbox shows
+`/opt/google/chrome` read-only) or a Chromium installed under `/usr`, found on `PATH` as `chromium`,
+`chromium-browser` or `google-chrome`. Snap-packaged browsers do not start in Bubblewrap. No provider key belongs on
+the worker. Configure `codex.remote.host` and `ssh_exe`. The desktop is on by default for Codex and Pi turns
 (`codex.remote.desktop=false` turns it off). `codex.remote.desktop_size`, for example `"1280x800"`, changes the
 screen size (default 1024x768). The helpers are sent with each task.
 

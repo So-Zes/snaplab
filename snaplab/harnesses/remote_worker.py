@@ -590,7 +590,11 @@ def isolated_command(cmd, folder, home, codex_home):
         path = "/etc/" + name
         if Path(path).exists():
             args += ["--ro-bind", path, path]
-    for path in (home / ".local/bin", home / ".local/lib/node_modules", Path("/opt/playwright-browsers")):
+    optional = [home / ".local/bin", home / ".local/lib/node_modules", Path("/opt/playwright-browsers")]
+    if os.environ.get('SNAPLAB_WSL') != '1':
+        # Google Chrome lives outside /usr (/usr/local/bin/chromium links to it); the WSL wrapper binds it itself.
+        optional.append(Path("/opt/google/chrome"))
+    for path in optional:
         if path.exists():
             args += ["--ro-bind", str(path), str(path)]
     args += ["--bind", str(folder), str(folder)]

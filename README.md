@@ -15,7 +15,8 @@ your PC: the model is **Snapscribe 1**, and everything else runs at home.
 
 ## What you need
 
-- A Windows 10/11 PC that stays on while you use SnapLab (it does the work; your phone is the screen).
+- A Windows 10/11 PC that stays on while you use SnapLab (it does the work; your phone is the screen). A Linux PC
+  or a Raspberry Pi 5 works too ([docs/raspberry-pi.md](docs/raspberry-pi.md)).
 - A Snapscribe API key from the Snapscribe website.
 - For phone access: a free [Tailscale](https://tailscale.com) account on the PC and the phone.
 - For SnapCode: virtualization enabled in the PC's firmware (WSL 2 is set up for you).
@@ -47,9 +48,11 @@ curl -fsSL https://raw.githubusercontent.com/So-Zes/snaplab/main/install.sh -o i
 sh install.sh
 ```
 
-Debian or Ubuntu with systemd. The script installs what is missing, asks whether to set up the SnapCode workspace
-(a separate `snaplab` account on the same PC, reached over SSH from the PC only), registers a systemd user service
-and an app menu entry, and opens SnapLab in the browser. Details: [docs/linux.md](docs/linux.md).
+Debian, Ubuntu or Raspberry Pi OS with systemd, on x86-64 or ARM64. The script installs what is missing, asks
+whether to set up the SnapCode workspace (a separate `snaplab` account on the same PC, reached over SSH from the PC
+only), registers a systemd user service that starts with the PC, adds an app menu entry, and opens SnapLab in the
+browser (without a screen it prints a one-use link instead). Details: [docs/linux.md](docs/linux.md). For a
+Raspberry Pi 5 that stays on as a small home server, see [docs/raspberry-pi.md](docs/raspberry-pi.md).
 
 ## Install on a Mac
 

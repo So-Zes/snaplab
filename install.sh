@@ -7,7 +7,8 @@
 #   SNAPLAB_DATA         where your data goes        (default ~/.snaplab/data)
 #   SNAPLAB_PORT         the local port              (default 18445)
 #   SNAPLAB_WORKER       yes / no: set up the SnapCode workspace on Linux (asks when not set)
-#   SNAPLAB_NO_BROWSER   1: do not open the browser at the end (servers without a screen)
+#   SNAPLAB_LINGER       no: on Linux, run SnapLab only while you are signed in (default: from start-up, always)
+#   SNAPLAB_NO_BROWSER   1: do not open the browser at the end (without a screen a one-use link is printed instead)
 set -eu
 trap 'status=$?; echo "SnapLab setup stopped. Check the message above and run the same command again. Existing settings were kept." >&2; exit $status' 0
 install_dir=${SNAPLAB_INSTALL_DIR:-"$HOME/.snaplab/app"}
@@ -15,6 +16,13 @@ data_dir=${SNAPLAB_DATA:-"$HOME/.snaplab/data"}
 repository=${SNAPLAB_REPOSITORY:-https://github.com/So-Zes/snaplab.git}
 port=${SNAPLAB_PORT:-18445}
 os=$(uname -s)
+# apt: the package lists are updated once before the first install (a fresh system or SD card image has none, or old
+# ones whose files are gone from the mirror).
+apt_updated=no
+apt_install() {
+    [ "$apt_updated" = yes ] || { sudo apt-get update && apt_updated=yes; }
+    sudo apt-get install -y "$@"
+}
 echo 'Checking Python 3.11+ and Git. Existing installations are not upgraded.'
 python_ok() { command -v python3 >/dev/null 2>&1 && python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3,11) else 1)'; }
 if ! python_ok || ! command -v git >/dev/null 2>&1; then
@@ -24,9 +32,8 @@ if ! python_ok || ! command -v git >/dev/null 2>&1; then
         if ! python_ok; then PATH="$(brew --prefix python@3.13)/libexec/bin:$PATH"; export PATH; fi
     elif command -v apt-get >/dev/null 2>&1; then
         echo 'Installing Python and Git with apt. Your system may ask for your password (sudo).'
-        sudo apt-get update
-        if ! python_ok; then sudo apt-get install -y python3 python3-venv; fi
-        if ! command -v git >/dev/null 2>&1; then sudo apt-get install -y git; fi
+        if ! python_ok; then apt_install python3 python3-venv; fi
+        if ! command -v git >/dev/null 2>&1; then apt_install git; fi
     elif [ "$os" = Darwin ]; then
         echo 'Install Homebrew from https://brew.sh (it brings Git), then run this command again.' >&2
         exit 1
@@ -50,9 +57,8 @@ fi
 # Debian and Ubuntu ship Python without venv/ensurepip; a fresh system also has no package lists yet.
 if ! python3 -c 'import ensurepip, venv' 2>/dev/null && command -v apt-get >/dev/null 2>&1; then
     echo 'Installing python3-venv with apt. Your system may ask for your password (sudo).'
-    sudo apt-get update
-    sudo apt-get install -y "python$(python3 -c 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")')-venv" \
-        || sudo apt-get install -y python3-venv
+    apt_install "python$(python3 -c 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")')-venv" \
+        || apt_install python3-venv
 fi
 # A half-made environment (an earlier run that stopped) is made again.
 if [ -d "$install_dir/.venv" ] && ! "$install_dir/.venv/bin/python" -m pip --version >/dev/null 2>&1; then
@@ -84,7 +90,7 @@ if ! node_ok; then
     if [ "$os" = Darwin ] && command -v brew >/dev/null 2>&1; then
         echo 'Installing Node.js with Homebrew (for MCP servers).'; brew install node || true
     elif command -v apt-get >/dev/null 2>&1; then
-        command -v npm >/dev/null 2>&1 || sudo apt-get install -y nodejs npm || true
+        command -v npm >/dev/null 2>&1 || apt_install nodejs npm || true
         if command -v npm >/dev/null 2>&1; then
             echo "Installing Node.js 22 for MCP servers into $node_dir."
             npm install --global --silent --prefix "$node_dir" node@22 && PATH="$node_dir/bin:$PATH" && export PATH || true
@@ -105,10 +111,11 @@ if [ "$os" = Linux ]; then
         *)
             wdir="$HOME/.snaplab/linux-worker"
             mkdir -p "$wdir"; chmod 700 "$wdir"
-            command -v ssh-keygen >/dev/null 2>&1 || sudo apt-get install -y openssh-client
+            command -v ssh-keygen >/dev/null 2>&1 || apt_install openssh-client
             [ -f "$wdir/identity" ] || ssh-keygen -q -t ed25519 -N '' -C snaplab-worker -f "$wdir/identity"
             if sudo sh "$install_dir/tools/setup_linux_worker.sh" "$wdir/identity.pub"; then
-                ssh-keyscan -T 10 -t ed25519 127.0.0.1 2>/dev/null > "$wdir/known_hosts"
+                # No answer here (SSH did not start) is reported by the check below instead of stopping the installer.
+                ssh-keyscan -T 10 -t ed25519 127.0.0.1 2>/dev/null > "$wdir/known_hosts" || true
                 if ssh -F /dev/null -i "$wdir/identity" -o IdentitiesOnly=yes -o UserKnownHostsFile="$wdir/known_hosts" \
                        -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes -o BatchMode=yes -p 22 snaplab@127.0.0.1 true; then
                     printf '{"ssh_port": 22}\n' > "$wdir/ready.json"
@@ -120,6 +127,33 @@ if [ "$os" = Linux ]; then
                 echo 'SnapCode workspace: setup did not finish, so SnapCode stays off. Chat works.' >&2
             fi ;;
     esac
+fi
+
+# SnapLab is meant to stay on. Lingering starts this account's services when the computer starts and keeps them
+# after the last sign-out: a Raspberry Pi without a screen, a PC after a power cut, the SSH session that ran this
+# installer ending. SNAPLAB_LINGER=no keeps the old way (only while signed in); "loginctl disable-linger" undoes it.
+linger=no
+if [ "$os" = Linux ] && command -v loginctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+    me=$(id -un)
+    if [ "${SNAPLAB_LINGER:-yes}" = no ]; then
+        echo 'Lingering left off (SNAPLAB_LINGER=no): SnapLab runs while you are signed in.'
+    elif [ "$(loginctl show-user "$me" --property=Linger --value 2>/dev/null)" = yes ] ||
+         loginctl --no-ask-password enable-linger "$me" 2>/dev/null || sudo loginctl enable-linger "$me"; then
+        linger=yes
+    else
+        echo "Lingering could not be turned on, so SnapLab runs only while you are signed in." \
+             "Later: sudo loginctl enable-linger $me" >&2
+    fi
+    # Lingering starts the user manager in the background. A session without its own runtime folder (su, sudo -u)
+    # reaches it through /run/user/<uid> once that exists.
+    i=0
+    while [ "$linger" = yes ] && [ "$i" -lt 10 ]; do
+        if [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -d "/run/user/$(id -u)" ]; then
+            XDG_RUNTIME_DIR=/run/user/$(id -u); export XDG_RUNTIME_DIR
+        fi
+        systemctl --user show-environment >/dev/null 2>&1 && break
+        i=$((i + 1)); sleep 1
+    done
 fi
 
 # Start with the session (systemd user service on Linux, a LaunchAgent on macOS) and an app menu entry.
@@ -143,7 +177,11 @@ EOF
     systemctl --user daemon-reload
     systemctl --user enable snaplab.service >/dev/null 2>&1 || true
     systemctl --user restart snaplab.service || true
-    echo 'SnapLab starts by itself when you sign in (systemd user service "snaplab").'
+    if [ "$linger" = yes ]; then
+        echo 'SnapLab starts with this computer and keeps running when you sign out (systemd user service "snaplab").'
+    else
+        echo 'SnapLab starts by itself when you sign in (systemd user service "snaplab").'
+    fi
 fi
 if [ "$os" = Linux ]; then
     apps="$HOME/.local/share/applications"
@@ -201,6 +239,9 @@ if [ -f "$HOME/.config/systemd/user/snaplab.service" ] || [ -f "$HOME/Library/La
     done
 fi
 browser=""
-[ "${SNAPLAB_NO_BROWSER:-}" = 1 ] && browser="--no-browser"
+if [ "${SNAPLAB_NO_BROWSER:-}" = 1 ]; then browser="--no-browser"
+# No screen here (a Raspberry Pi reached over SSH): print the one-use link and how to reach it instead.
+elif [ "$os" = Linux ] && [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then browser="--print-link"
+fi
 "$venv_python" "$install_dir/tools/launch.py" --data "$data_dir" --port "$port" $browser
 trap - 0

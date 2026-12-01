@@ -1,4 +1,4 @@
-# GitHub Actions: install and test on Windows, Linux and macOS runners.
+# GitHub Actions: install and test on Windows, Linux (x86-64 and ARM64) and macOS runners.
 # To turn it on, copy this file to .github/workflows/ci.yml and push it with an account that has the "workflow"
 # permission (for the GitHub CLI: gh auth refresh -s workflow).
 name: install-and-test
@@ -45,12 +45,25 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install with install.sh, including the SnapCode workspace
         run: SNAPLAB_WORKER=yes SNAPLAB_NO_BROWSER=1 SNAPLAB_PORT=18500 sh install.sh
-      - name: SnapLab answers
-        run: |
-          curl -fsS http://127.0.0.1:18500/healthz
-          ssh -F /dev/null -i ~/.snaplab/linux-worker/identity -o IdentitiesOnly=yes \
-            -o UserKnownHostsFile=$HOME/.snaplab/linux-worker/known_hosts -o BatchMode=yes snaplab@127.0.0.1 \
-            'bwrap --ro-bind / / --unshare-user --unshare-pid --dev /dev --proc /proc true && echo sandbox-ok'
+      - name: SnapLab answers; the workspace has its sandbox, Node.js, Pi, Codex and Chrome
+        run: sh tools/ci/worker-checks.sh 18500
+
+  # The same on ARM64 (a Raspberry Pi 5 runs the same packages): Google Chrome for arm64, Codex's linux-arm64
+  # build, the Python wheels for aarch64. Not covered here: Raspberry Pi OS itself and its 16 KB memory pages.
+  linux-arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install with install.sh, including the SnapCode workspace
+        run: SNAPLAB_WORKER=yes SNAPLAB_NO_BROWSER=1 SNAPLAB_PORT=18500 sh install.sh
+      - name: SnapLab answers; the workspace has its sandbox, Node.js, Pi, Codex and Chrome
+        run: sh tools/ci/worker-checks.sh 18500
+      # The whole suite runs on Windows. On Linux, 4 older tests fail as in 1.2.2 (checked on Debian 13 x86-64):
+      # test_browser_helper needs Node.js 22 on PATH (WebSocket), and test_claude_cli's npm wrapper test builds a
+      # Windows path.
+      - name: Linux and ARM64 unit tests
+        run: .venv/bin/python -m unittest tests.test_arm64 tests.test_linux -v
 
   macos:
     runs-on: macos-latest
