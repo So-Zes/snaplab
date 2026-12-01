@@ -1,9 +1,15 @@
 """Privacy filter for everything that leaves the PC (model requests and web searches).
 
 The values to hide are discovered at run time, never written in the code: the home folder path, the
-Windows user name, the computer name, the tailnet host name and the tailnet owner's login, plus any
-extra terms from config (`private_terms`). They are replaced by neutral placeholders before text is sent
-to the model or to a search engine.
+Windows user name, the computer name and the tailnet host name, plus any extra terms from config
+(`private_terms`). They are replaced by neutral placeholders before text is sent to the model or to a search
+engine.
+
+What it protects is the machine, not the user's own details (the outbound policy, 2026-12-01: a bot must be able
+to type the user's name when it books a table). So the app treats the Windows account name as the user's name in
+text and hides it only inside a path (account_name_public), and the tailnet owner's login (often the user's own
+email address) is no longer learned as a private word (snaplab.py). Secrets are the outbound check's job
+(outbound.py) and the exit guard's (guard.py).
 
 The home-folder placeholder is distinctive (`C:\\Users\\snapuser`), so paths the model writes back in tool
 calls can be mapped to the real folder again (`restore_paths`). Nothing else is mapped back.
@@ -23,7 +29,8 @@ COMMON_WORDS = {"user", "users", "admin", "administrator", "owner", "guest", "te
 
 class Redactor:
     def __init__(self, extra_terms: list[str] | None = None, home: str | None = None, username: str | None = None,
-                 computer: str | None = None, secrets: list[str] | None = None, guard=None):
+                 computer: str | None = None, secrets: list[str] | None = None, guard=None,
+                 account_name_public: bool = False):
         from .guard import Guard
         self.guard = guard if guard is not None else Guard()
         self.home = home if home is not None else str(Path.home())
@@ -32,6 +39,7 @@ class Redactor:
         self.extra: list[tuple[str, str]] = []
         self.secrets = [s for s in (secrets or []) if s]
         self.public_names: frozenset[str] = frozenset()
+        self.account_name_public = account_name_public    # the app: the account name is the user's, kept in text
         for t in extra_terms or []:
             self.add_term(t)
         self._build()
@@ -46,6 +54,8 @@ class Redactor:
             self._build()
 
     def _username_is_public(self) -> bool:
+        if self.account_name_public and self.username:
+            return True
         if not self.username or not self.public_names:
             return False
         word = re.compile(r"(?<![A-Za-z0-9])" + re.escape(self.username.lower()) + r"(?![A-Za-z0-9])")

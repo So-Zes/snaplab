@@ -242,7 +242,9 @@ def make_app(c: dict):
     if c.get("local_mode"):
         return app
     st = auth.tailscale_status(tailscale_exe(c))
-    app.learn_private_terms(st.get("dns_name") or "", st.get("owner") or "", (st.get("dns_name") or "").split(".")[0])
+    # The PC's tailnet names stay private; the owner's login (often the user's own email) is not hidden any more,
+    # so a bot can use the user's email for a booking (outbound policy, 2026-12-01).
+    app.learn_private_terms(st.get("dns_name") or "", (st.get("dns_name") or "").split(".")[0])
     return app
 
 

@@ -2,6 +2,93 @@
 
 Newest first. Each entry: the date, what changed, and why.
 
+## Unreleased
+
+### Browser takeover on phones and PCs, saved logins, and the outbound policy (2026-12-01)
+
+Why: the owner compared SnapLab with Meta's Muse (a secure credential store that completes a login without the model
+seeing the password, a browser you can watch and take over, a separate agent that checks outgoing actions) and asked
+for three things: the browser panel was far less usable from a phone than from a PC; bots should be able to sign in
+with a saved login without the password reaching a model; and a new rule for sending things out (2026-12-01): "Outbound
+sending is basically allowed. If a send is likely to be a problem, a separate agent evaluates it; even then,
+everything except very dangerous data such as passwords is let through. It would be a problem if a bot couldn't even
+enter my name when booking a shop or a reservation."
+
+Browser panel (`#/browser/<session>`, `browser_live.py`, `web/app.js`):
+- Phone: the page fills the screen. Two fingers zoom and move the picture; on a small (desktop-sized) page a double tap
+  zooms in and a single tap clicks after a short wait; on a page laid out for the phone a tap clicks at once and a
+  double tap is a double click. A ring shows where each tap landed. One finger scrolls the page (with a short glide).
+  A long press opens a menu: right click, double click, copy the selection, paste, zoom. Text is written in a bar and
+  sent with Enter or Send (an Enter that only finishes a Japanese conversion stays in the bar); the bar says which
+  field it types into, hides what is typed into a password field and offers the email or number keyboard. A key row
+  has Enter, Tab, Backspace, Esc, arrows, paste (this phone's clipboard), copy (to this phone), select all, undo,
+  Shift+Tab, Delete, Home/End and Page Up/Down. A select box's options open as a list (Chrome draws its own list outside
+  the page picture). Landscape puts the address beside "who drives" and the typing bar beside the keys.
+- View options: how the page is laid out while the user drives (Phone, This panel, Desktop; device metrics emulation,
+  cleared on hand back as before), the picture (Save data about 8 frames a second at JPEG 45 and 960 px, Balanced as
+  before, Sharp about 25 frames a second at JPEG 78 and 1600 px; a phone starts with Save data unless it is on Wi-Fi,
+  a PC with Sharp), whole page or fill the width, and the key row. Choices are kept on the device.
+- PC: every key goes to the page as it is pressed and released (shortcuts, F-keys, held keys for games); Ctrl+L goes to
+  the address bar, F5/Ctrl+R reload, Alt+arrows go back and forward, Ctrl+C (and Ctrl+X) copy the page's selection
+  to this PC (never a password field), Ctrl+V pastes this PC's text as before. Ctrl+A/X/Z/Y are sent as Chrome's
+  editing commands. Mouse moves follow the screen's frame rate with pointer capture, so drags work; the wheel scrolls
+  and Ctrl+wheel or a trackpad pinch zooms the picture. The page is laid out at the panel's size by default.
+- Who drives is plain: a green ring and "You are driving", or an amber ring, "The bot is driving" and a band on the
+  picture.
+- Faster input: the DevTools commands of one input batch are sent without waiting for each answer (a tap was three
+  round trips through SSH), and frame pacing uses `time.perf_counter` (Windows' monotonic clock moves in 15.6 ms steps
+  and held frames back). Measured with `python tests/browser_latency.py` against the fake browser, input to the next
+  frame, median: with no link delay tap 3.0 -> 1.9 ms; with 3 ms each way (an SSH and WSL hop) tap 22.1 -> 9.7 ms,
+  key 15.1 -> 8.2 ms, drag 14.9 -> 8.0 ms; with 10 ms each way tap 64.4 -> 22.5 ms, key 43.3 -> 22.4 ms, drag
+  42.8 -> 21.9 ms (p90 of drag with no delay 20.8 -> 4.5 ms).
+- New panel actions (`POST /api/browser/<sid>`): `input` with `focus: true` returns what has the focus, `copy`,
+  `focus`, `pick` (a select box's option), `view` (layout and picture), `logins`, `login`. The live stream takes
+  `?q=data|balanced|sharp`.
+
+Saved logins (`logins.py`, Settings > Logins):
+- The user saves a site's login once: a name, the addresses it is used on (`example.com` covers its subdomains; a full
+  address covers what starts with it), the user name, the password, optionally a login page and an authenticator
+  (TOTP) secret. The password and the TOTP secret go to the OS credential store (`credentials.py`); `data/logins.json`
+  keeps the rest. Nothing sends a secret back to a screen; Settings can show the current 6-digit code to compare with
+  the user's authenticator app.
+- `fill_login(session_id, site, submit, what)` (a bot tool), `fill_login(site, submit, what)` (SnapCode's snaplab_web
+  MCP tool) and the panel's "Fill login" button: SnapLab reads the secret on the PC and types it straight into the page
+  through the panel's DevTools connection (SSH -> the job's live.sock -> Chrome), only when the page's address matches
+  the login (it opens the login page first otherwise, and checks the address again where the fields are). TOTP codes
+  are made on the PC (RFC 6238). The caller learns only "Filled the saved login for <site> as <user name>"; the user
+  name is shown because it is not a secret and the bot needs to know which account it used.
+- Every saved password and TOTP secret joins the exit guard, so even a value an agent read back from the page is
+  replaced before anything is stored or sent to a model. Tests check every file in the data folder after real fills.
+
+Outbound policy (`outbound.py`, owner's decision 2026-12-01):
+- `outbound_check(kind, destination, payload, field=, actor=, about=)`: cheap checks first (text that looks like a
+  password, an API key or token, a private key, a one-time code, a card number or CVV, a secret in an address, a
+  random-looking token, or a value from the saved logins). Nothing found: it goes, unlogged. An API key SnapLab keeps
+  is never sent (no override); a saved login's secret going anywhere but its own site is stopped (the user can allow
+  it); anything else that was found goes to an evaluator, a separate small model call with its own prompt that sees
+  only placeholders («password, 17 characters») and the destination, and passes everything except genuinely
+  dangerous secrets going where they do not belong. Without an answer from it, only high-risk findings stop.
+- Covered: bots' and SnapCode's web searches, page reads, connected services (MCP) and tool plugins (`Toolbox`), and
+  SnapCode's shell commands that type into the browser (browser.mjs, desktop.py) or make web requests: the turn's
+  translator looks at each command before the agent runs it and replaces a stopped one with a command that prints why
+  (`command_hook`; it never waits for a model slot it cannot get, because the translator holds one). Telegram and
+  email can call `outbound_check` when they arrive.
+- A stopped send is a clear tool error for the bot, a notice with Allow on the user's screen, a "needs you"
+  notification and an activity line; decisions are listed in Settings > Outbound checks (`GET /api/outbound`) without
+  the secret. Allow (`POST /api/outbound {"action": "allow"}`) lets the same send through once within a day and, for a
+  bot in a chat, tells it to send again.
+- Relaxed: the house rule "do not put the user's personal details into web searches or SnapCode instructions" is now
+  "use the user's name, phone, email, address, dietary needs ... wherever a task needs them"; the Windows account name
+  is treated as the user's name in text (still hidden inside paths); the tailnet owner's login (often the user's own
+  email) is no longer hidden. Kept: the home folder path, the computer name and the tailnet name are still replaced;
+  `private_terms` still apply; API keys never leave; "never save secrets" in memory (now: passwords, keys, codes;
+  personal details may be saved); a payment still stops the work.
+
+Tests: `tests/test_outbound_policy.py`, `tests/test_logins_vault.py`, `tests/test_browser_panel_e.py`,
+`tests/browser_panel_ui.mjs` (rewritten for the PC panel), `tests/browser_touch_check.py` (real Chrome with touch:
+phone portrait and landscape, a PC, Settings > Logins and the outbound notice), `tests/browser_latency.py`. The fake
+browser (`tests/fake_cdp_worker.py`) gained a login page, link delay, repaint after input and JPEG frames.
+
 ## 2026-12-01 Version 1.2.2: the warning band no longer hides the page
 
 Why: found while the 1.2.1 fixes were checked on a copy of the owner's own SnapLab. When something needs attention (for

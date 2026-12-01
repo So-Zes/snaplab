@@ -209,9 +209,77 @@ Before enabling command networking in the Windows sandbox in a future change:
 ## Privacy
 
 Before any request leaves the PC (to the model or a search engine), `privacy.py` replaces the home folder path,
-the Windows user name, the computer name, the tailnet host name and owner login, and any `private_terms` from
-config with placeholders. The home-folder placeholder in tool-call arguments is mapped back for local tools only.
-Conversations, sessions and keys stay in the git-ignored data folder.
+the computer name, the tailnet host name and any `private_terms` from config with placeholders, and the Windows
+account name where it is part of a path. The home-folder placeholder in tool-call arguments is mapped back for local
+tools only. Conversations, sessions and keys stay in the git-ignored data folder.
+
+What changed in 1.3: this filter protects the machine, not the user's own details. The Windows account name in
+ordinary text is usually the user's own name, and the tailnet owner's login is usually the user's own email address;
+both now go out like the rest of the user's details, so a bot can book a table in the user's name. Before 1.3 they
+were replaced ("snapuser", "owner@example.com"), and the bot then typed the placeholder into the form. If you want a
+word hidden anyway, add it to `private_terms` in config.json.
+
+## Sending things out (the outbound policy)
+
+The owner's rule (2026-12-01): sending is allowed. Bots and SnapCode may send what a task needs, including the user's
+name, phone number, email and postal address, dietary needs and other personal details, into forms, messages, posts,
+searches and SnapCode instructions. Only when a send is likely to be a problem does a separate check look at it, and
+even then everything goes through except very dangerous data: passwords, API keys and tokens, private keys,
+one-time codes and full payment card details going somewhere they do not belong.
+
+How a send is checked (`snaplab/outbound.py`, `outbound_check(kind, destination, payload)`):
+
+1. Cheap checks in code. They look for text shaped like a secret: a labelled password or key, known token formats
+   (sk-, ghp_, xoxb-, AKIA, AIza, JWTs and others), a private key block, a one-time code, a card number that passes
+   the Luhn check or a CVV, a secret-named value in an address, a long random-looking string, and the exact values
+   of the saved logins and of SnapLab's own keys. Nothing found (almost every send): it goes, and nothing is logged.
+2. Two findings are decided in code. An API key SnapLab keeps is never sent, and this cannot be overridden. A saved
+   login's password or authenticator secret is let through only to that login's own site; anywhere else it is
+   stopped, and the user can allow it.
+3. Anything else that was found goes to the evaluator: a separate, small model call with its own short prompt (the
+   "background" model unless config `outbound.model` names another). It never sees the flagged values, only
+   placeholders such as «password, 17 characters, lowercase + uppercase + digits», the surrounding text and where the
+   send goes. It answers pass or block, and is told to pass anything that is not a genuinely dangerous secret going
+   where it does not belong (a password typed into the login form of its own site passes). If it cannot answer,
+   only the high-risk findings (keys, private keys, card details) are stopped.
+
+Where it is applied: every web search, page read, connected-service (MCP) call and tool plugin call of a bot or of
+SnapCode (`Toolbox`, `check_tool`), and each shell command a SnapCode agent runs that types into the browser
+(`browser.mjs`, `desktop.py`) or makes a web request (curl, wget, addresses): the turn's translator looks at the
+command before the agent runs it and replaces a stopped one with a command that prints why and fails
+(`command_hook`). Messages and emails that later parts of SnapLab send (Telegram, email) call the same function.
+Like `desktop.py`'s card check, the command check is best effort: a script the agent wrote earlier, or a value split
+or encoded in a new way, is not seen. The boundaries are still the sandbox, the guard and the saved-login design
+below.
+
+A stopped send returns a clear tool error to the bot, puts a notice with **Allow** on the user's screen, sends a
+"needs you" notification and an activity line, and is listed in Settings > Outbound checks with what was flagged and
+why (never the value; `data/outbound/log.jsonl`). Allow lets exactly the same send through once within a day and, for
+a bot in a chat, tells the bot to send it again. Allowances and the digests that identify a stopped send live in
+memory only, so a digest of a short secret is never written to disk. `"outbound": {"enabled": false}` in config.json
+turns the checks off (the API-key guard stays).
+
+## Saved logins
+
+Settings > Logins keeps a site's login: a name, the addresses it is used on, the user name, and the password and an
+optional authenticator (TOTP) secret. The password and the TOTP secret are written to the OS credential store
+(Windows Credential Manager, macOS Keychain or Secret Service, through `credentials.py`) and never to a SnapLab file;
+no screen or API ever returns them.
+
+A bot (`fill_login`), SnapCode (the snaplab_web MCP tool `fill_login`) or the user (the browser panel's **Fill login**)
+asks SnapLab to sign in. SnapLab reads the secret on the PC and types it into the page itself, through the browser
+panel's DevTools connection (SSH, the job's `live.sock`, Chrome); TOTP codes are made on the PC (RFC 6238). It types
+only when the page's address matches the login's addresses (a bare host covers its subdomains, a full address covers
+what starts with it, plain http only for localhost); otherwise it opens the login page first, and it checks the
+address again where it finds the fields. The caller learns only "Filled the saved login for <site> as <user name>"
+(the user name is not a secret, and the bot needs to know the account). The secret never enters a prompt, a tool
+result, an event, the session timeline, the archive, `qwen_log` or the usage records; tests fill real fake logins and
+then search every file of the data folder for the value.
+
+Every saved password and TOTP secret also joins the exit guard (values of 8 characters or more), so even if an agent
+read the field back from the page with a script, the value is replaced before anything is stored or sent to a model,
+and a workspace file holding it stays on the worker. A sign-in made this way leaves the site's session cookie in the
+job's browser profile, like a sign-in the user makes in the panel.
 
 ## Dashboard
 
@@ -235,8 +303,9 @@ for the model. Command lines lose their shell wrapper. The full output stays on 
 ## Memory
 
 Memory is plain Markdown in the data folder: each bot's notes, the shared notes about the user and a daily log
-of changes. The exit guard cleans every write, so a secret value is never saved there. Bots are told not to
-save secrets, and writes after a web read wait for approval.
+of changes. The exit guard cleans every write, so a secret value is never saved there. Bots are told that personal
+details and preferences may be saved but secrets (passwords, keys, codes) never, and writes after a web read wait for
+approval when the approvals setting asks for it.
 
 ## Who sees what, the record, scheduled tasks, computer use
 

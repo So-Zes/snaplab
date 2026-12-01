@@ -90,8 +90,10 @@ tailnet, on a paired device, gets in.
   keep up to date.
 - **Notifications.** Web Push to the installed app when a bot needs you or work finishes.
 - **Protection.** API keys never leave SnapLab's process (SnapCode talks to a local translator with a per-turn
-  token), private words such as your home folder and user name are replaced before anything is sent out, and web
-  material is treated as untrusted. See [docs/security.md](docs/security.md).
+  token), the machine's private words such as your home folder are replaced before anything is sent out, and web
+  material is treated as untrusted. Bots may send your own details (name, phone, address) when a task needs them; a
+  separate check stops only real secrets going where they do not belong. Logins you save in Settings › Logins are
+  typed by SnapLab itself, so no model sees the password. See [docs/security.md](docs/security.md).
 
 The interface is in English, Japanese and Russian; it follows the phone's language, and English is the default.
 Another language is one file in `web/i18n/`.

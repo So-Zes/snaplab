@@ -234,17 +234,20 @@ class AccountNameTest(unittest.TestCase):
         self.assertEqual(r.clean("Mike"), "snapuser")
 
     def test_the_app_learns_the_names_the_user_gave(self):
+        # Since 1.3 (outbound policy, 2026-12-01) the app keeps the account name in text whatever the user told it:
+        # it is the user's own name, which a bot may type into a booking. Paths still hide it.
         app, _, _ = make_app()
         self.addCleanup(app.archive.close)
         app.redactor.username = "Mike"
         app.redactor._build()
-        self.assertEqual(app.redactor.clean("Mike"), "snapuser")
+        self.assertEqual(app.redactor.clean("Mike"), "Mike")
+        self.assertEqual(app.redactor.clean("C:\\Users\\Mike\\a.txt"), "C:\\Users\\snapuser\\a.txt")
         app.onboard(lang="en", name="Marlin", color="#2F6FED", tone="friendly", tone_custom="", call_user="Mike")
         self.assertEqual(app.redactor.clean("Call the user Mike"), "Call the user Mike")
         app.store.update_settings(user_name="")
         bot = app.store.orchestrator()
         app.store.save_bot({**bot, "call_user": "Boss"})
-        self.assertEqual(app.redactor.clean("Mike"), "snapuser")
+        self.assertEqual(app.redactor.clean("Book a table for Mike Tyson"), "Book a table for Mike Tyson")
 
 
 class CaptchaTest(unittest.TestCase):

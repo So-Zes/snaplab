@@ -416,6 +416,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(200, {"ok": True, "available": ok, "why": why, "browser": lb.view() if lb else None})
         elif m := re.fullmatch(rf"/api/browser/({ID})/live", path):
             self.browser_stream(m.group(1))
+        elif path == "/api/logins":                       # saved logins: never a password or a TOTP secret
+            self.send_json(200, {"ok": True, "logins": app.logins.list()})
+        elif path == "/api/outbound":                     # the outbound check's decisions (without the secrets)
+            self.send_json(200, {"ok": True, "decisions": app.outbound.decisions()})
         elif m := re.fullmatch(rf"/api/rooms/({ID})/attachments", path):
             if not app.store.room(m.group(1)):
                 self.send_json(404, {"ok": False, "error": "no such room"})
@@ -603,10 +607,11 @@ class Handler(BaseHTTPRequestHandler):
                 phone = (max(240, min(800, int(q["vw"][0]))), max(320, min(1400, int(q["vh"][0]))))
         except (KeyError, ValueError, IndexError):
             phone = None
+        quality = (q.get("q") or [""])[0] or None          # the viewer's picture (browser_live.PROFILES)
         self.close_connection = True
         self._headers(200, "text/event-stream; charset=utf-8", None,
                       {"X-Accel-Buffering": "no", "Connection": "close", "Cache-Control": "no-store"})
-        lb.add_viewer(phone)
+        lb.add_viewer(phone, quality)
         seq = version = 0
         try:
             state = lb.view()
@@ -637,7 +642,7 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
             pass
         finally:
-            lb.remove_viewer(phone)
+            lb.remove_viewer(phone, quality)
 
     # ------------------------------------------------------------ POST
 
@@ -800,7 +805,28 @@ class Handler(BaseHTTPRequestHandler):
             lb = app.browsers.get(m.group(1))
             action = s("action")
             if action == "input":
-                return {"done": lb.input(b.get("events"))}
+                return lb.input_ex(b.get("events"), want_focus=b.get("focus") is True)
+            if action == "copy":                   # the page's selected text, for this device's clipboard
+                return {"text": lb.copy()}
+            if action == "focus":
+                return {"focus": lb.focus_info()}
+            if action == "pick":                   # an option of the focused select box
+                lb.pick(b.get("index"))
+                return {}
+            if action == "view":                   # how pages are laid out while the user drives, and the picture
+                lb.set_view(layout=b.get("layout"), w=b.get("w"), h=b.get("h"), dpr=b.get("dpr"),
+                            quality=b.get("quality"))
+                return {"browser": lb.view()}
+            if action == "logins":                 # saved logins, the ones for the page shown first
+                here = lb.view().get("url") or ""
+                match = {x["id"] for x in app.logins.matching(here)}
+                return {"logins": [{**x, "here": x["id"] in match} for x in app.logins.list()]}
+            if action == "login":                  # "Fill login": the user's own tap, while they hold the browser
+                from .logins import fill_message
+                result = app.logins.fill(m.group(1), s("login"), by={"kind": "user", "name": app.who("user")},
+                                         submit=b.get("submit") is True, from_panel=True)
+                return {"filled": {k: result[k] for k in ("site", "username", "filled", "navigated", "submitted")},
+                        "message": fill_message(result)}
             if action == "nav":
                 lb.navigate(s("to"), s("url"))
                 return {}
@@ -816,6 +842,20 @@ class Handler(BaseHTTPRequestHandler):
             if action == "close":                  # Chrome takes a few seconds to write its profile and exit
                 threading.Thread(target=lb.end, kwargs={"wait": False}, daemon=True).start()
                 return {}
+            raise ValueError("unknown action")
+        if path == "/api/logins":                  # Settings > Logins (secrets go to the OS credential store)
+            action = s("action")
+            if action == "save":
+                return {"login": app.logins.save(b), "logins": app.logins.list()}
+            if action == "remove":
+                app.logins.remove(s("id"))
+                return {"logins": app.logins.list()}
+            if action == "code":                   # the current authenticator code, to compare with the user's app
+                return app.logins.test_code(s("id"))
+            raise ValueError("unknown action")
+        if path == "/api/outbound":                # the user's "Allow" on a send the outbound check stopped
+            if s("action") == "allow":
+                return {"decision": app.outbound.allow(s("id"))}
             raise ValueError("unknown action")
         if path == "/api/models":
             from .setup import remove_model, set_default

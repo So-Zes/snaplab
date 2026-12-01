@@ -75,7 +75,7 @@ class ToolExecutionTest(unittest.TestCase):
     http_request = namespace.NamespaceProxyTest.http_request
 
     def test_returned_arguments_execute_real_mcp_tools_after_redaction(self):
-        definitions = [t for t in self.rpc("tools/list")["result"]["tools"] if t["name"] != "generate_image"]
+        definitions = [t for t in self.rpc("tools/list")["result"]["tools"] if t["name"] not in ("generate_image", "fill_login")]
         for username, private_terms in (("Query", []), ("synthetic-user", ["query", "url", "count", "input",
                                                                                     "web_search", "read_page"])):
             for streaming in (True, False):

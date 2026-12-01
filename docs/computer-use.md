@@ -57,7 +57,12 @@ errors and failed requests.
 ## Logins, passwords and payments
 
 The worker types credentials that the task, the user or workspace files give it, such as a game's developer
-password, and it does not guess others. It stops without input and reports when a payment (card details) is
+password, and it does not guess others. For a site whose login the user saved in Settings > Logins it calls the
+snaplab_web MCP tool `fill_login`: SnapLab types the user name, the password and an authenticator code into the live
+browser's page itself, and the agent never sees them (see security.md, "Saved logins"). Personal details the task
+gives (a name, phone number, email or postal address) may be typed into forms. Each command that types into the
+browser or makes a web request passes the outbound check first; one that would send a password, key or code where
+it does not belong fails with a message that says so, and the user can allow it. It stops without input and reports when a payment (card details) is
 needed. `desktop.py` reads the screen with OCR before each input and blocks input for the rest of the turn when it
 recognizes card fields. Login and password screens, CAPTCHAs and identity checks do not block it. The check reuses the last reading while the screen is unchanged. It is a best-effort guard, not a
 security boundary; filesystem, process and display separation are the boundaries.
@@ -158,6 +163,17 @@ project folder.
 
 In the WSL workspace each job also has its own network namespace. With the SSH backend the live browser's DevTools
 port listens on the worker's loopback, which other jobs of the same account share; the port carries no password.
+
+## Taking over from a phone or a PC
+
+The browser panel (`#/browser/<session>`) shows the session's Chrome live and lets the user take over between the
+agent's actions. On a phone the picture zooms and pans with two fingers, one finger scrolls the page, a tap clicks
+where a ring shows (on a small desktop page a double tap zooms in first), a long press offers right click, double
+click, copy and paste, text is written in a bar and sent with Enter or Send, and a key row has Enter, Tab, arrows,
+copy and paste. The page can be laid out for the phone, at the panel's size or at the window's own size while the
+user drives, and the picture can save data or be sharp. On a PC every key and shortcut goes to the page, Ctrl+C
+copies the page's selection to the PC and Ctrl+wheel zooms. Handing back clears the layout, so the agent always finds
+the window's own size. "Fill login" types a saved login.
 
 ## Phone view and final images
 
