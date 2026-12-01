@@ -245,14 +245,19 @@ sh install.sh</code><button type="button" data-copy><span data-lang="en">Copy</s
     for (var i = 0; i < nodes.length; i++) nodes[i].classList.toggle("on", nodes[i].getAttribute("data-lang") === l);
     var bs = document.querySelectorAll("[data-set-lang]");
     for (var j = 0; j < bs.length; j++) bs[j].setAttribute("aria-pressed", String(bs[j].getAttribute("data-set-lang") === l));
-    try { localStorage.setItem("snaplab-lang", l); } catch (e) {}
   }
+  // English first, whatever the browser says (2026-12-02). Only a language picked with the switch is remembered
+  // (a new key: the old one also held the language guessed from the browser).
   var saved = null;
-  try { saved = localStorage.getItem("snaplab-lang"); } catch (e) {}
-  setLang(saved || ((navigator.language || "").toLowerCase().indexOf("ja") === 0 ? "ja" : "en"));
+  try { saved = localStorage.getItem("snaplab-page-lang"); } catch (e) {}
+  setLang(saved === "ja" ? "ja" : "en");
   document.addEventListener("click", function (e) {
     var b = e.target.closest("[data-set-lang]");
-    if (b) { setLang(b.getAttribute("data-set-lang")); return; }
+    if (b) {
+      setLang(b.getAttribute("data-set-lang"));
+      try { localStorage.setItem("snaplab-page-lang", b.getAttribute("data-set-lang")); } catch (e2) {}
+      return;
+    }
     var c = e.target.closest("[data-copy]");
     if (c) {
       var text = c.parentNode.querySelector("code").textContent;
