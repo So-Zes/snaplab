@@ -1145,7 +1145,9 @@ class App:
                 days_left = (dt.date.fromisoformat(str(exp)) - dt.date.today()).days
             except ValueError:
                 days_left = None
-        week = sorted(u["days"].items())[-7:]
+        # The last seven calendar days, days without calls as zero (a chart of one busy day still has seven bars).
+        week = [((dt.date.today() - dt.timedelta(days=i)).isoformat(),) for i in range(6, -1, -1)]
+        week = [(d, u["days"].get(d) or {"calls": 0, "input_tokens": 0, "output_tokens": 0, "errors": 0}) for (d,) in week]
         return {"today": today, "total": u["total"], "last_call": u.get("last_call"),
                 "slots": {"in_use": self.slots.in_use(), "count": self.slots.count, "mine": self.slots.mine,
                           "waiting": self.slots.waiting, "shared": not str(self.cfg["slots"]["dir"]).startswith(self.cfg["data_dir"])},

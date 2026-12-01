@@ -65,6 +65,27 @@ for all of it to be fixed (2026-12-01).
   SnapLab sends, not what the model can read.
 - Tests: `tests/fix1201_ui.mjs`, `tests/test_models_admin.py` (jobs of "Make default").
 
+### After a second hands-on review (same day)
+- Setup page: the AI-app messages filled in the app's name (`t` in setup.js dropped the values and showed
+  "{program}"). A link at the top jumps to "Use an AI app on this PC" when one is signed in.
+- Welcome message without a name to call the user: "Hi, I'm …" (`srv.welcome.anon`; before "はじめまして、。").
+- Checklists: the bot's context lists each checklist with `[x]` / `[ ]` (`prompts.state_block`), so it knows what the
+  user ticked. The board says "you" in the user's language.
+- The example model of a new install (`configure-model`) is no longer shown as a model: Settings > Models says
+  SnapCode needs a model with an API key, bot profiles do not offer it, and a session shows "No API model yet". A
+  "Bot only" session names the model that really ran it (routing `session`). Job tags say "Bot work" and "SnapCode".
+- When a harness is not available, `start_session` tells the bot which harnesses work now (for example "bot").
+  The "New SnapCode" sheet turns `wsl_not_ready` into a sentence and no longer says "no network".
+- Home: "Signed-in app" instead of a key date when bots talk through an app; the week always has seven days
+  (`usage_view`), so a chart of one busy day still has seven bars.
+- Chat: the left rail stays on a PC inside a chat; the view stays at the end while images load; a group's model
+  line sits over the conversation. Context line "Remembered for this message" (`saw.sec.recall` was missing).
+- Looks: the chosen language card is marked; onboarding's button no longer covers the opened instructions on a PC;
+  the face picker's button bar covers the faces behind it; dashboard folds hide their inner title; soft 3D icons
+  show an unpinned chat and a card's close button in grey; the brief fades at its end; the MCP JSON box shows the whole
+  example; settings jumps fade at the edge; "端末に合わせる".
+- Tests: `tests/test_dashboard_checklist.py`.
+
 ### Backend fixes
 
 Found in a review of 1.1.7; each one is covered by `tests/test_backend_fixes_1201.py`.

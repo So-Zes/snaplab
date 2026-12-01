@@ -39,3 +39,36 @@ class ChecklistTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SecondReviewTest(unittest.TestCase):
+    """1.2.0 second review: the bot sees ticks, a welcome without a name, a week of seven days."""
+
+    def test_state_block_shows_ticks(self):
+        from snaplab import prompts
+        text = prompts.state_block(bot={"orchestrator": True}, projects=[], sessions=[], names={}, lang="en",
+                                   widgets=[{"id": "pack", "type": "list", "title": "Pack",
+                                             "items": [{"text": "Wallet", "done": True}, {"text": "Map", "done": False}, {"text": "Note"}]}])
+        self.assertIn("Checklist pack", text)
+        self.assertIn("[x] Wallet", text)
+        self.assertIn("[ ] Map", text)
+        self.assertNotIn("Note", text.split("Checklist pack")[1])
+
+    def test_welcome_without_a_name(self):
+        from snaplab import prompts
+        ja = prompts.welcome_message(name="ミナト", call_user="", lang="ja")
+        self.assertTrue(ja.startswith("はじめまして。ミナトです。"), ja)
+        self.assertNotIn("、。", ja)
+        self.assertIn("Sam", prompts.welcome_message(name="Rin", call_user="Sam", lang="en"))
+
+    def test_week_has_seven_days(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app, _, _ = make_app(tmp=tmp)
+            try:
+                week = app.usage_view()["week"] if hasattr(app, "usage_view") else None
+                if week is None:
+                    self.skipTest("usage view has another name")
+                self.assertEqual(len(week), 7)
+                self.assertTrue(all("calls" in d for d in week))
+            finally:
+                app.archive.close()

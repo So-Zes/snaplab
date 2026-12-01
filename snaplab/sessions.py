@@ -327,7 +327,10 @@ class SessionManager:
             raise ValueError(f"unknown harness {harness!r}")
         ok, why = self.harnesses[harness].available()
         if not ok:
-            raise ValueError(f"harness {harness} is not available: {why}")
+            # Tell the bot what still works, so it can carry on instead of trying the same thing again.
+            others = [h for h, x in self.harnesses.items() if h != harness and x.available()[0]]
+            hint = f" Available now: {', '.join(others)} (harness 'bot' researches and writes files without running code)." if others else ""
+            raise ValueError(f"harness {harness} is not available: {why}.{hint}")
         prompt = (prompt or "").strip()
         if not prompt:
             raise ValueError("the session needs a first instruction")

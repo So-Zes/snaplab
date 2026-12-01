@@ -681,6 +681,12 @@
     app.appendChild(main);
     if (extra) app.appendChild(extra);
     if (!opts.noTabs) app.appendChild(tabbar(opts.tab || S.route.name));
+    else if (opts.cls !== "browser") {
+      // Screens without tabs (a chat, a session…) keep the left rail on a PC; phones do not show it (CSS).
+      const rail = tabbar(opts.tab || (S.route.name === "room" ? "chats" : ""));
+      rail.classList.add("rail-only");
+      app.appendChild(rail);
+    }
     updateTabBadges();
     paintHealth();
     return main;
@@ -1355,6 +1361,11 @@
       h("div", {}, b ? null : h("div", { class: "room-models" }, (room.bots || []).map(id => { const member=bot(id); return member ? h("div", {}, member.name + ": " + modelDescription(member.model)) : null; })), log), composer.el);
     roomEls = { id, log, main, composer };
     composer.dropOn(main);
+    // Images load after the first scroll to the end and push the newest messages down behind the composer.
+    // While the reader is at the end, stay at the end as each image arrives.
+    let stick = true;
+    main.addEventListener("scroll", () => { stick = nearBottom(); }, { passive: true });
+    log.addEventListener("load", (e) => { if (stick && e.target && e.target.tagName === "IMG") scrollEnd(true); }, true);
     if (caret) { try { composer.ta.focus({ preventScroll: true }); composer.ta.setSelectionRange(caret[0], caret[1]); } catch (e) { /* ignore */ } }
     log.appendChild(h("div", { class: "log-pad" }));
     const cached = S.msgs[id];
@@ -2204,7 +2215,7 @@
         h("span", { class: "harness-ic" }, icon(harnessIcon(hh.id))),
         h("span", { class: "harness-name" }, hh.label[S.lang] || hh.label.en),
         h("span", { class: "harness-tag" }, hh.runs_code ? icon("shield") : null, hh.runs_code ? t("session.sandbox") : t("session.nocode")),
-        h("span", { class: "harness-d" }, hh.available ? (hh.description[S.lang] || hh.description.en) : t("ns.unavailable", { why: typeof hh.reason === 'object' ? (hh.reason[S.lang] || hh.reason.en) : S.lang === "ru" ? t("harness.unavailable") : hh.reason })));
+        h("span", { class: "harness-d" }, hh.available ? (hh.description[S.lang] || hh.description.en) : t("ns.unavailable", { why: reasonText(hh.reason) })));
       return c;
     }));
     const sel = h("select", { class: "input" }, S.bots.map((b) => h("option", { value: b.id, selected: b.id === p.bot }, b.name)));
@@ -2245,6 +2256,12 @@
     } catch (e) { fail(e); }
   }
 
+  // Why a worker cannot run: a short code from the server (wsl_not_ready…) becomes a sentence; text is shown as it is.
+  function reasonText(reason) {
+    if (reason && typeof reason === "object") return reason[S.lang] || reason.en;
+    if (/^[a-z_]+$/.test(String(reason || ""))) { const k = "harness.reason." + reason, s = t(k); return s === k ? t("harness.unavailable") : s; }
+    return S.lang === "ru" ? t("harness.unavailable") : (reason || t("harness.unavailable"));
+  }
   // A session page is rebuilt on every update; folds the user opened (output, tests) stay open.
   const openFolds = new Set();
   function keptOpen(el, key) {
@@ -2263,7 +2280,7 @@
     const nowEv = running ? (s.events || []).slice().reverse().find((e) => ["command", "start", "file", "message", "tool", "tests", "note"].includes(e.kind)) : null;
     const hero = h("div", { class: "card sess-hero st-" + st },
       h("div", { class: "hero-band" }),
-      h("p", { class: "hint model-current" }, modelDescription(s.model, "codex")),
+      h("p", { class: "hint model-current" }, modelDescription(s.model, s.harness === "bot" ? "session" : "codex")),
       h("div", { class: "hero-row" },
         h("span", { class: "hero-ic" }, icon(harnessIcon(s.harness))),
         h("div", { class: "hero-main" }, statusPill(st, true), h("h2", { class: "hero-title" }, s.title || s.id),
@@ -2482,7 +2499,9 @@
     const host = $("#home-usage"); if (!host) return;
     const u = S.usage || {}, today = u.today || {}, slots = u.slots || {}, key = u.key || {}, week = u.week || [];
     const peak = Math.max(1, ...week.map((d) => d.calls || 0));
-    const keyLabel = !key.set ? t("dash.key.missing") : key.days_left == null ? t("home.key.unknown")
+    // Talking through an app on this PC (Claude Code, Codex CLI) has no key and no end date.
+    const chatModel = (S.models || []).find((m) => m.name === ((S.routing || {}).chat || (S.routing || {}).default));
+    const keyLabel = chatModel && chatModel.cli ? t("home.key.app") : !key.set ? t("dash.key.missing") : key.days_left == null ? t("home.key.unknown")
       : key.days_left < 0 ? t("dash.key.expired") : t("home.key.days", { n: key.days_left });
     host.replaceChildren(h("a", { class: "home-api-grid", href: "#/usage", "aria-label": t("usage.open") },
       h("div", { class: "home-api-cell" }, h("b", {}, num(today.calls || 0)), h("span", {}, t("home.calls")),
@@ -2712,7 +2731,7 @@
     const d = S.dashboard || { widgets: [] };
     const hidden = hiddenCards();
     const wrap = h("div", { class: "board-wrap" },
-      h("div", { class: "board-head" }, h("h3", { class: "section" }, icon("layout"), t("dash.board")), d.updated_by ? h("span", { class: "muted small" }, t("dash.board.by", { name: d.updated_by, when: relTime(d.updated) })) : null));
+      h("div", { class: "board-head" }, h("h3", { class: "section" }, icon("layout"), t("dash.board")), d.updated_by ? h("span", { class: "muted small" }, t("dash.board.by", { name: d.updated_by === "you" ? t("common.you") : d.updated_by, when: relTime(d.updated) })) : null));
     const grid = h("div", { class: "board" });
     grid.appendChild(h("div", { class: "card widget full dash-card usage-card", id: "usage-card" }));
     const shown = (d.widgets || []).filter((w) => !hidden.has("widget:" + w.id));
@@ -3274,7 +3293,7 @@
     const roleIn = autosize(h("textarea", { class: "input", rows: "2", maxlength: "300", placeholder: t("bot.role.ph") }, b.role || ""), 120);
     const callIn = h("input", { class: "input", maxlength: "32", value: b.call_user || "" });
     const promptIn = autosize(h("textarea", { class: "input prompt-ta", rows: "8", spellcheck: "false" }, b.system_prompt || ""), 420);
-    const models = S.models || [];
+    const models = (S.models || []).filter((x) => !x.placeholder || b.model === x.name);
     const defName = (S.routing || {}).chat || (S.routing || {}).default;
     const defModel = models.find((x) => x.name === defName);
     const modelSel = h("select", { class: "input" },
@@ -3462,7 +3481,7 @@
     const seg = h("div", { class: "seg three" }, ["json", "command", "url"].map((m) => h("button", { type: "button", class: m === mode ? "on" : "",
       onclick: (e) => { mode = m; $$("button", seg).forEach((b) => b.classList.toggle("on", b === e.currentTarget)); show(); } }, t("mcp.mode." + m))));
     const name = h("input", { class: "input", maxlength: "16", placeholder: t("mcp.name.ph"), autocomplete: "off" });
-    const json = h("textarea", { class: "input mono", rows: "8", spellcheck: "false",
+    const json = h("textarea", { class: "input mono", rows: "10", spellcheck: "false",
       placeholder: '{\n  "mcpServers": {\n    "filesystem": {\n      "command": "npx",\n      "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:\\\\Users\\\\you\\\\Documents"]\n    }\n  }\n}' });
     const command = h("input", { class: "input mono", autocomplete: "off", spellcheck: "false",
       placeholder: "npx -y @modelcontextprotocol/server-filesystem C:\\Users\\you\\Documents" });
@@ -3519,6 +3538,7 @@
     const m=(S.models || []).find(x=>x.name===(ref || (S.routing || {})[kind]));
     // Snapscribe shows only its product name ("Snapscribe 1"), so the model behind it can change.
     if (!m) return ref || "";
+    if (m.placeholder) return t("models.none");
     if (m.kind === "snapscribe") return m.label;
     const provider = m.provider_label || m.provider || "";
     return [m.model, provider].filter(Boolean).join(" · ") || m.label || m.name;
@@ -3602,7 +3622,10 @@
   }
 
   function modelsCard() {
-    const models = S.models || [];
+    // The example model of a new install is not a model: it becomes one line saying SnapCode needs an API model.
+    const all = S.models || [];
+    const models = all.filter((m) => !m.placeholder);
+    const waiting = all.find((m) => m.placeholder && (m.default_for || []).length);
     if (!models.length) return null;
     const run = async (body, done) => {
       try { await api("/api/models", body); await load(); render(); if (done) toast(done); } catch (e) { fail(e); }
@@ -3629,6 +3652,7 @@
           m.cli ? h("span", { class: "tag good" }, t("settings.models.signedin"))
             : h("span", { class: "tag " + (m.key_set ? "good" : "bad") }, t(m.key_set ? "settings.models.key" : "settings.models.nokey"))),
         actions(m)))),
+      waiting ? h("p", { class: "hint warn-text" }, icon("alert"), " ", t("settings.models.noapi")) : null,
       h("p", { class: "hint" }, t("settings.models.hint")),
       h("button", { class: "btn ghost", type: "button", onclick: () => {
         advancedOpen = true; const el = document.getElementById("set-advanced");

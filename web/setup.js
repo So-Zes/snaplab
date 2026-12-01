@@ -15,7 +15,7 @@
   const labels = {'setup-title':'title', 'setup-help':'help', 'provider-label':'provider', 'url-label':'url',
     'model-label':'model', 'key-label':'key', 'setup-privacy':'privacy', 'test-provider':'continue', 'snapscribe-hint':'snapscribe',
     'edit-url':'editurl'};
-  const t = key => window.snapT(lang, key);
+  const t = (key, vars) => window.snapT(lang, key, vars);
   $('setup-language').replaceChildren(...window.snapLangs().map(item => {
     const option = document.createElement('option'); option.value = item.code; option.textContent = item.name; return option;
   }));
@@ -52,6 +52,7 @@
     $("apps-or").textContent = t("setup.apps.or");
     $("apps-title").textContent = t("setup.apps.title");
     $("apps-help").textContent = t("setup.apps.help");
+    $("apps-jump").textContent = t("setup.apps.jump");
     paintApps();
   }
   async function post(body) {
@@ -105,9 +106,12 @@
       if (!r.ok) return;
       apps = (await r.json()).apps || [];
       $("setup-apps").hidden = !apps.length;
+      // A signed-in app is the quickest start: a link at the top jumps down to it (on a PC it is below the fold).
+      $("apps-jump").hidden = !apps.some(a => a.installed && a.signed_in);
       paintApps();
     } catch { /* the key form still works */ }
   }
+  $("apps-jump").onclick = () => $("setup-apps").scrollIntoView({behavior: "smooth", block: "start"});
   loadApps(false);
   function showFields() {
     const fixed = !!(presets[$("provider").value] || {}).fixed_model;

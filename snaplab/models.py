@@ -219,6 +219,8 @@ class ModelRegistry:
                         "context_limit": sp["context_limit"], "key_set": self.has_key(name) if self.override is None else
                         bool(get_api_key(sp["api_key_env"])), "cli": sp.get("kind") in CLI_KINDS,
                         "default_for": [k for k, v in self.cfg["routing"].items() if v == name],
+                        # the example model of a new install (no setup yet): shown as "no API model yet"
+                        "placeholder": sp["model"] == "configure-model" and "example.com" in str(sp["base_url"] or ""),
                         "removable": name not in (self.cfg.get("config_models") or ())})
         out.sort(key=lambda m: 0 if m["default_for"] else 1)
         return out

@@ -325,6 +325,13 @@ def state_block(*, bot: dict, projects: list[dict], sessions: list[dict], names:
     if widgets is not None:
         lines.append("Dashboard widgets: " + ("; ".join(f"{w.get('id')} \"{str(w.get('title') or '')[:30]}\"" for w in widgets[:16])
                                               if widgets else "none"))
+        # Checklists: the user ticks items on the board, so the bot sees which are done.
+        for w in widgets[:16]:
+            items = w.get("items") or []
+            if w.get("type") == "list" and any("done" in i for i in items):
+                marks = ", ".join(("[x] " if i.get("done") else "[ ] ") + str(i.get("text") or "")[:40]
+                                  for i in items[:12] if "done" in i)
+                lines.append(f"Checklist {w.get('id')} (ticked by the user on the board): {marks}")
     if lang:
         lines.append(f"Reply in {lang_name(lang)} unless the message below is written in another language.")
     lines.append("[end of SnapLab context]")
@@ -355,6 +362,8 @@ def context_block(*, lang: str, call_user: str, bot: dict, room: dict, members: 
 
 
 def welcome_message(*, name: str, call_user: str, lang: str) -> str:
+    if not (call_user or "").strip():          # no name to call the user (optional since 1.2.0)
+        return i18n.text(lang, "srv.welcome.anon", name=name)
     return i18n.text(lang, "srv.welcome", name=name, call=honorific(call_user, lang))
 
 
