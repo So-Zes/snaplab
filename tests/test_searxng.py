@@ -1,8 +1,6 @@
 """SearXNG as the last web search source (2026-12-01, in place of RustXNG, whose source left GitHub): the pinned source
 is checked against its commit, the JSON API of a (fake) SearXNG is read, the chain prefers SearXNG over an earlier
 RustXNG, a running one is reused, and Settings installs, restarts and switches profiles."""
-import gzip
-import hashlib
 import io
 import json
 import os

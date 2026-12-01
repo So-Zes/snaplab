@@ -170,8 +170,9 @@ too.
 - **Memory.** The SnapCode account may use all memory but 1.5 GiB (on a 4 GB Pi about 2.4 GiB); one job may use up
   to 3 GiB. SnapLab itself, its search by meaning and Tailscale use the rest.
 - **Web search.** SearXNG, the bots' last search source, installs itself into `~/.snaplab/searxng/` on the first
-  start (a few minutes, about 200 MB of disk). It needs the 64-bit Raspberry Pi OS; on a 32-bit system Settings says
-  so and bots use the other sources. See [linux.md](linux.md#web-search-searxng).
+  start (a few minutes, about 200 MB of disk; about 150 MB of memory while it runs). It needs the 64-bit Raspberry Pi
+  OS; on a 32-bit system Settings says so and bots use the other sources. See
+  [linux.md](linux.md#web-search-searxng).
 - **Updates.** Run `sh ~/.snaplab/app/install.sh` again to update SnapLab; `sudo apt upgrade` updates the system and
   Chrome.
 - **Ports and access.** SnapLab is never on your local network or the internet: only on the Pi (127.0.0.1) and, once
