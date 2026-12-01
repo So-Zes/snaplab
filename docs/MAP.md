@@ -142,7 +142,8 @@ flowchart LR
   owner check when SnapLab is published in a tailnet. `access.py`: every bot may read and manage every project;
   ownership and shares (`looked_after`) only decide which projects a bot's context shows.
 - `setup.py`: first-run provider setup (Snapscribe 1, OpenRouter, OpenCode, Google Gemini or any OpenAI-compatible
-  API), and Settings > Models: "Use for bots" (`set_default`, routing `chat`) and "Remove" (`remove_model`).
+  API), and Settings > Models: "Make default" (`set_default`: every job the model can do, `roles_for`; an app on
+  this PC cannot run SnapCode) and "Remove" (`remove_model`).
 - `cli_admin.py`: Settings > Advanced > AI apps signed in on this PC. Shows whether Claude Code and the Codex CLI
   are installed and signed in (never the account), opens a PowerShell window with the official install or sign-in
   command on Windows (the page shows the command on Linux and macOS; never from a phone), tests one short turn, and
@@ -158,13 +159,14 @@ flowchart LR
   MIT `vendor/qrcodegen.py`). `server.py` accepts a request through `tailscale serve` only when phone access is on,
   the Host is this PC's tailnet address, the login is the tailnet owner, and the device is paired; such a phone
   cannot change the phone setup.
-- First run: the setup page (key), onboarding (first bot), then a four-card tour (`showTour` in app.js) that ends
+- First run: the setup page (a key, or "Use an AI app on this PC": `POST /api/setup/cli` adds a signed-in Claude Code
+  or Codex CLI and makes it the default; only before onboarding), onboarding (first bot), then a four-card tour (`showTour` in app.js) that ends
   with Set up / Not now for phone access (`renderPhone`, also under Settings).
 - `deploy.py`: restarts by an updater: cut-off replies and sessions are resumed after the new version starts.
 - `migrate.py`: data migrations between versions.
 - `web/app.js`: the whole UI (no framework, no build). `web/i18n/{en,ja,ru}.js` hold the text, `web/app.css` the
   look, `web/sw.js` and `web/update.js` updates and draft protection.
-- `usage.py`: API usage views. `dashboard.py`: widgets bots write. `push.py`: Web Push. `avatars.py`, `icons.py`:
+- `usage.py`: API usage views. `dashboard.py`: widgets bots write (list items with `done` are a checklist the user ticks: `POST /api/dashboard/tick`). `push.py`: Web Push. `avatars.py`, `icons.py`:
   faces and icons. `i18n.py`: language files for the server.
 
 ### Protection

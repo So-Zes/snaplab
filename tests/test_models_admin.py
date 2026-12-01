@@ -35,17 +35,35 @@ class ModelsAdminTest(unittest.TestCase):
     def reload(self):
         return config.load(Path(self.temp.name) / "absent.json", overrides={"data_dir": self.app.cfg["data_dir"]})
 
-    def test_default_changes_only_the_bots_route_and_persists(self):
-        before = dict(self.app.cfg["routing"])
+    def test_default_takes_every_job_and_persists(self):
         out = setup.set_default(self.app, self.a)
-        self.assertEqual(self.app.cfg["routing"]["chat"], self.a)
-        self.assertEqual({k: v for k, v in self.app.cfg["routing"].items() if k != "chat"},
-                         {k: v for k, v in before.items() if k != "chat"})
+        self.assertEqual(set(self.app.cfg["routing"].values()), {self.a})
         self.assertIn("chat", next(m for m in out["models"] if m["name"] == self.a)["default_for"])
-        self.assertEqual(self.reload()["routing"]["chat"], self.a)
+        self.assertEqual(self.reload()["routing"]["background"], self.a)
         self.assertEqual(self.app.models.name_for(None, "chat"), self.a)
         with self.assertRaises(LookupError):
             setup.set_default(self.app, "missing")
+
+    def test_default_for_one_job(self):
+        before = dict(self.app.cfg["routing"])
+        setup.set_default(self.app, self.b, "codex")
+        self.assertEqual(self.app.cfg["routing"]["codex"], self.b)
+        self.assertEqual({k: v for k, v in self.app.cfg["routing"].items() if k != "codex"},
+                         {k: v for k, v in before.items() if k != "codex"})
+        with self.assertRaises(ValueError):
+            setup.set_default(self.app, self.b, "nonsense")
+
+    def test_an_app_on_this_pc_cannot_run_snapcode(self):
+        providers = self.app.cfg["providers"]
+        providers["codex-cli"] = {"kind": "codex_cli", "label": "Codex CLI", "timeout_s": 0}
+        self.app.cfg["models"]["codex-x"] = {"provider": "codex-cli", "model": "", "context_limit": 272000, "label": "ChatGPT"}
+        before_codex = self.app.cfg["routing"]["codex"]
+        self.assertNotIn("codex", setup.roles_for(self.app, "codex-x"))
+        with self.assertRaises(ValueError):
+            setup.set_default(self.app, "codex-x", "codex")
+        setup.set_default(self.app, "codex-x")
+        self.assertEqual(self.app.cfg["routing"]["chat"], "codex-x")
+        self.assertEqual(self.app.cfg["routing"]["codex"], before_codex)
 
     def test_remove_resets_bots_and_deletes_the_unused_key(self):
         bot = (self.app.store.bots() or [self.app.create_bot(name="Rin")])[0]

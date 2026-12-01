@@ -540,43 +540,51 @@ class ChatManager:
                 msg["waited_s"] = round(msg["_t_ready"] - msg["_t0"], 1)
             app.bus.publish("message.wait", {"room": room_id, "id": msg["id"], "position": position})
 
-        box = Toolbox(app, bot, room=room, lang=lang, on_chip=on_chip, origin=origin, turn=msg["id"],
-                      cancel=lambda: cancel.is_set() or not self.dialogue.active(origin, room_id))
-        messages, report = self.context.build(room, bot, lang)
-        if box.report_only:
-            limit = ' You have continued this session without the user as many times as allowed; report what remains and wait for the user.' if box.result_session and app.sessions.auto_continue_limit() else ''
-            messages[-1] = {**messages[-1], 'content': messages[-1]['content'] + '\n\n[SnapLab result report] Explain only the result, tests, attachments and remaining issues in the room language. Do not run tools, start work, repeat verification or name the execution harness unless the user asked about it.' + limit}
-        elif box.result_session:
-            messages[-1] = {**messages[-1], 'content': messages[-1]['content'] + (
-                '\n\n[SnapLab result report] This result is for work you started. If the outcome the user asked for is complete, '
-                'report the result, tests, attachments and remaining issues briefly and stop. If it is not complete and the next '
-                'step is clear, continue now without asking the user: call send_to_session on session ' + box.result_session +
-                ' with a concrete next instruction (finish the remaining part, or fix the reported failure), or start other '
-                'sessions when that fits better (work in parallel, or a fresh session with from_session=' + box.result_session +
-                ' for an independent review). Then say in one or two lines what you did. Checks that already passed need not be '
-                'repeated. Use ask_user only for a decision only the user can make. If the same failure came back after your last '
-                'instruction, change the approach instead of resending it. Write in the room language. '
-                + (f'Continuations left without the user: {int(box.auto_left)}.' if box.auto_left != float('inf') else ''))}
-        # Files the user sent (uploads.py): images as images, text as text. Last, so the notes above join plain text.
-        from . import uploads
-        ccfg_files = app.cfg.get("context") or {}
-        uploads.expand(app, messages, vision=uploads.can_see(app, bot), images=int(ccfg_files.get("file_images", 6)),
-                       text_tokens=int(ccfg_files.get("file_tokens", 6000)))
-        last_user = next((m.get("text") or "" for m in reversed(st.messages(room_id, 30)) if m.get("role") == "user"), "")
+        # Everything that can fail before the model call is inside a try as well (2026-12-01): an error here left the
+        # room "busy" and the reply "streaming" until a restart.
+        box, report, prepare_error = None, {}, None
+        try:
+            box = Toolbox(app, bot, room=room, lang=lang, on_chip=on_chip, origin=origin, turn=msg["id"],
+                          cancel=lambda: cancel.is_set() or not self.dialogue.active(origin, room_id))
+            messages, report = self.context.build(room, bot, lang)
+            if box.report_only:
+                limit = ' You have continued this session without the user as many times as allowed; report what remains and wait for the user.' if box.result_session and app.sessions.auto_continue_limit() else ''
+                messages[-1] = {**messages[-1], 'content': messages[-1]['content'] + '\n\n[SnapLab result report] Explain only the result, tests, attachments and remaining issues in the room language. Do not run tools, start work, repeat verification or name the execution harness unless the user asked about it.' + limit}
+            elif box.result_session:
+                messages[-1] = {**messages[-1], 'content': messages[-1]['content'] + (
+                    '\n\n[SnapLab result report] This result is for work you started. If the outcome the user asked for is complete, '
+                    'report the result, tests, attachments and remaining issues briefly and stop. If it is not complete and the next '
+                    'step is clear, continue now without asking the user: call send_to_session on session ' + box.result_session +
+                    ' with a concrete next instruction (finish the remaining part, or fix the reported failure), or start other '
+                    'sessions when that fits better (work in parallel, or a fresh session with from_session=' + box.result_session +
+                    ' for an independent review). Then say in one or two lines what you did. Checks that already passed need not be '
+                    'repeated. Use ask_user only for a decision only the user can make. If the same failure came back after your last '
+                    'instruction, change the approach instead of resending it. Write in the room language. '
+                    + (f'Continuations left without the user: {int(box.auto_left)}.' if box.auto_left != float('inf') else ''))}
+            # Files the user sent (uploads.py): images as images, text as text. Last, so the notes above join plain text.
+            from . import uploads
+            ccfg_files = app.cfg.get("context") or {}
+            uploads.expand(app, messages, vision=uploads.can_see(app, bot), images=int(ccfg_files.get("file_images", 6)),
+                           text_tokens=int(ccfg_files.get("file_tokens", 6000)))
+            last_user = next((m.get("text") or "" for m in reversed(st.messages(room_id, 30)) if m.get("role") == "user"), "")
 
-        def language_check(text: str):
-            if prompts.wrong_language(text, lang, last_user):
-                name = prompts.lang_name(lang)
-                msg["_rewritten"] = True
-                return (f"[SnapLab check] This room speaks {name} and the user wrote in {name}, but your reply is in "
-                        f"another language. Write your whole reply again in {name}.")
-            return None
-        st.save_view(msg["id"], {"bot": bot_id, "room": room_id, "ts": msg["ts"],
-                                 "sections": report.pop("sections", []), "history": report.pop("history_view", []),
-                                 "report": dict(report)})
-        msg["context"] = report
+            def language_check(text: str):
+                if prompts.wrong_language(text, lang, last_user):
+                    name = prompts.lang_name(lang)
+                    msg["_rewritten"] = True
+                    return (f"[SnapLab check] This room speaks {name} and the user wrote in {name}, but your reply is in "
+                            f"another language. Write your whole reply again in {name}.")
+                return None
+            st.save_view(msg["id"], {"bot": bot_id, "room": room_id, "ts": msg["ts"],
+                                     "sections": report.pop("sections", []), "history": report.pop("history_view", []),
+                                     "report": dict(report)})
+            msg["context"] = report
+        except Exception as e:  # noqa: BLE001 - reported as this reply's error below
+            prepare_error = e
         cfg = app.cfg
         try:
+            if prepare_error is not None:
+                raise prepare_error
             ccfg = {**context_mod.DEFAULTS, **(cfg.get("context") or {})}
             limit = int(app.models.spec(bot.get("model"), "chat").get("context_limit") or 131072)
             schemas = box.schemas()
@@ -649,7 +657,7 @@ class ChatManager:
         # Keep the latest card snapshot and its notification in the same order as
         # answers and membership changes. A cancelled card must never reopen on the phone.
         with self.answer_lock, st.lock:
-            if box.asked:
+            if box is not None and box.asked:
                 current = st.question(box.asked["id"])
                 if current:
                     current["message_id"] = final["id"]

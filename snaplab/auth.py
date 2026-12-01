@@ -161,6 +161,12 @@ class AuthStore:
                 return dv
         return None
 
+    def revoked_device(self, device_id: str | None) -> bool:
+        """True for a device that was paired and then revoked (push.py stops sending to it)."""
+        if not device_id:
+            return False
+        return any(dv.get("id") == device_id and dv.get("revoked") for dv in self.load()["devices"])
+
     def touch(self, dev: dict, every_s: float = 300) -> None:
         last = self._seen_written.get(dev["id"], 0)
         if time.time() - last < every_s:

@@ -2,6 +2,107 @@
 
 Newest first. Each entry: the date, what changed, and why.
 
+## 2026-12-01 Version 1.2.0: start without a key, review fixes (Gemini review, Opus code check)
+
+Why: an outside review (Gemini 4 Neon used 1.1.7 for real, PC and phone widths, light and dark) and two code checks
+(Claude Opus 5.5, frontend and backend) found a dead end on first run, broken screens and real bugs. The owner asked
+for all of it to be fixed (2026-12-01).
+
+### First run and models
+- First run (`/setup`): "Use an AI app on this PC" lists Claude Code and Codex CLI (`GET /api/cli`). A signed-in app
+  can be the model right away (`POST /api/setup/cli` `use`: `cli_admin.add` + `set_default`, only before onboarding);
+  "Sign in" / "Install" open the official command on the PC. Before, there was no way past the page without an API
+  key. The page is left-aligned, the language sits in the corner, the key can be shown, the OpenCode note shows only
+  for OpenCode, and the texts no longer speak of "Chat Completions" or "the URL above" when no URL is shown.
+- "Make default" (`setup.set_default`) gives a model every job it can do (`default`, `chat`, `session`,
+  `background`, and `codex` = SnapCode for API models; `roles_for`). Before, only `chat` changed, so the old model kept
+  SnapCode and background work and could never be removed. `{"action": "default", "role": ...}` sets one job.
+- Settings > Models: apps on this PC show "signed in on this PC" instead of "key set", no stray " · " when the model
+  name is empty, and "Add a model or an AI app" opens Advanced. The chat header names a one-to-one chat's model once
+  (groups still list each member's model).
+- Usage by bot and room for Claude Code / Codex CLI: `agent.run_loop` sets the caller around `run_agent`, so their
+  calls are no longer "bot unknown / other".
+
+### Onboarding
+- The language chosen on the setup page is kept (the first screen shows it chosen, in that language).
+- "What should it call you?" is optional (the bot says "you"); `App.onboard` no longer refuses an empty name.
+- Step 3 says the bot is ready; its written instructions (system prompt) are folded away under "Read or change".
+- The welcome texts explain the product before naming SnapCode; the first example prompt is an everyday one
+  (before: "a todo CLI … have Codex build it").
+
+### Chat and Home
+- Markdown (`md`): links are built from placeholders, so a link inside a link cannot close the outer `href` and add
+  attributes (a full-screen invisible link was possible from any bot, web or MCP text).
+- Enter that only confirms an IME conversion (Safari sends `isComposing` false, `keyCode` 229) no longer sends,
+  searches or moves on (`imeEnter`, every Enter handler).
+- A reply that finishes while a room snapshot is loading stays finished (`S.fetching`); the stop button stays while
+  any reply in the room is still being written.
+- Bot replies have "Copy". Your own messages use a calm rose bubble instead of the strong red.
+- The last message is no longer hidden behind the composer (`--composer-h` follows its real height). In the chat
+  list, badges such as "Group" no longer get cut.
+- Home: the schedule is one compact row per run; a task made today does not show times before it existed
+  (`Scheduler.occurrences`). Each connection row has its own icon. The week chart draws every day.
+- "Browser" with no SnapCode session explains what to do instead of a short toast.
+
+### Board, settings, other screens
+- Checklists: list items may have `done`; the user ticks them on the board (`POST /api/dashboard/tick`,
+  `App.tick_dashboard`, `dashboard.toggle`). Bots are told about `done` in the widget help.
+- Dashboard folds no longer repeat their title; a board with one card uses the full width.
+- Settings: a row of jumps to the sections; Advanced stays open after adding an app; the decision watch says nothing
+  is sent while there is no key (no counters then).
+- Archive page: records must contain the words or be very close in meaning (cosine ≥ 0.86), instead of the nearest
+  records whatever the query.
+- A bot's notes link to "About you" in Settings (notes about you are shared, not in one bot's notes).
+- Notes added by hand use the PC's date (`toISOString` gave the day before in Japan until 9:00).
+- MCP "Command" tab has its name field again (one input was placed in two lists).
+- Session page: opened output and test folds stay open when the session updates. Settings: the RustXNG check redraws
+  only the search card, so text being typed is kept.
+- Wide screens (≥ 1000 px): the tabs are a rail on the left. Onboarding's button sits under the form on a PC.
+- Phones: fields use 16 px on touch screens (iPhone zoomed in and stayed zoomed). The face picker's button bar is solid.
+- Reconnecting: a 401 shows the "not paired" page instead of retrying forever; a failed first load keeps retrying.
+  `#app` is no longer one big live region (screen readers read the whole screen on every change).
+- Wording: "Context n" instead of "Saw n", "Match this device", and the context limit explains that it is what
+  SnapLab sends, not what the model can read.
+- Tests: `tests/fix1201_ui.mjs`, `tests/test_models_admin.py` (jobs of "Make default").
+
+### Backend fixes
+
+Found in a review of 1.1.7; each one is covered by `tests/test_backend_fixes_1201.py`.
+
+- Memory tidy (`background.MemoryTidy.tidy`): notes written while the tidy waited for the model (by a bot in
+  another chat, or by the user) were overwritten. The tidy now reads the notes again under the store lock before it
+  writes. Lines added meanwhile are kept after the tidied notes. If a note was changed or removed meanwhile, the
+  tidy is not used this time. `App.memory_write` reads and writes under the same lock, so two chats that add notes
+  at the same moment keep both notes.
+- SnapCode turns (`sessions.SessionManager._turn`, new `_turn_crashed`): an unexpected error after a turn started
+  left the session "running" until a restart. It could not be stopped or continued, and the decision watch kept
+  waking its bot. Such a turn now ends as "failed" (or "stopped") with a result, an entry in the log and the usual
+  result card. `evidence.artifact_version` skips a file it cannot open (on Windows, a file another program holds
+  open without sharing, such as a workbook open in Excel) instead of failing the turn.
+- Chat turns (`chat.ChatManager.run_turn`): an error while a reply was being prepared, before the model call, left
+  the room "busy" and the reply "streaming" until a restart, and "Try again" was refused. The preparation is now
+  inside the turn's error handling, so the reply ends as an error that can be tried again. `Store.save_view` no
+  longer fails when another chat removes an old view file at the same moment (this was one cause).
+- Push notifications (`push.Push.notify`, `auth.AuthStore.revoked_device`, `snaplab.py revoke`): a device that was
+  revoked (a lost phone, for example) still received notifications with message text. Its subscriptions are now
+  skipped and removed, and `revoke` also removes them from `push.json`.
+- Unreadable JSON (`store.Store.read_json`): a data file that could not be read as JSON (a hand edit with a typo,
+  or a write cut short by a power failure) was read as empty. The next write then replaced everything in it. The
+  file is now renamed to `<name>.corrupt-<time>` and a line is written to the log before anything new is written.
+  Files with a UTF-8 BOM are read normally. `write_json` calls fsync on the content before the rename.
+- Live updates (`bus.Bus.publish`, `server.Handler.events`): a phone that fell 2000 events behind was dropped from
+  the bus, but its stream stayed open with only pings, so it got no updates for up to 15 minutes. The dropped queue
+  now carries a close marker, the stream ends, and the app reconnects and reloads.
+- Delivered files (`attachments.Attachments.response_stream`, `scan_stream`, `open_local`,
+  `server.Handler.send_stream`): a delivered file (up to 4 GiB) was read into memory whole on every request. The
+  hash and the secret check now read the file in 1 MiB pieces. Their result is remembered for the same file version
+  and the same secrets. The file is sent in pieces, and a single `Range` request gets a 206 answer, so a video or a
+  PDF can seek. Files the user sent are served the same way. `Attachments.response` still returns the bytes for the
+  callers that want them.
+- Scheduled tasks (`tasks.next_run`): a daily or weekly task kept the UTC offset of the moment it was planned, so in
+  places with daylight saving time, the first run after the change came an hour early or late. The wall-clock time
+  is now given the offset that applies on the day of the run.
+
 ## 2026-11-23 Version 1.1.7: paste into the browser, no flashing on redraw, waiting questions open and close
 
 - In-app browser (`renderBrowser`): Ctrl+V (also Cmd+V, Shift+Insert and the menu's Paste) puts this PC's clipboard

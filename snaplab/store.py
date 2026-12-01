@@ -73,14 +73,38 @@ class Store:
     def read_json(self, name: str | Path, default):
         p = self.path(name) if not isinstance(name, Path) else name
         with self.lock:
+            broken = False
             for _ in range(10):
                 try:
-                    return json.loads(p.read_text(encoding="utf-8"))
+                    # utf-8-sig: a file saved by an editor that adds a BOM still reads
+                    return json.loads(p.read_text(encoding="utf-8-sig"))
                 except FileNotFoundError:
                     return default
-                except (json.JSONDecodeError, PermissionError):
+                except json.JSONDecodeError:
+                    broken = True
                     time.sleep(0.05)
+                except PermissionError:
+                    time.sleep(0.05)
+            if broken:
+                self._set_aside(p)
             return default
+
+    def _set_aside(self, p: Path) -> None:
+        """A file that stays unreadable JSON (a hand edit with a typo, a write cut by a power failure) is kept as
+        <name>.corrupt-<time> before anything is written over it (2026-12-01: the next write replaced it with an empty
+        list plus one entry, and everything else in it was gone)."""
+        aside = p.with_name(f"{p.name}.corrupt-{dt.datetime.now():%Y%m%d-%H%M%S-%f}")
+        try:
+            os.replace(p, aside)
+        except OSError:
+            return
+        note = f"{p.name} could not be read as JSON; it was kept as {aside.name} and SnapLab started it afresh"
+        cb = getattr(self, "on_problem", None)
+        if cb:
+            try:
+                cb(note)
+            except Exception:  # noqa: BLE001 - reporting must not break reading
+                pass
 
     def write_json(self, name: str | Path, data) -> None:
         p = self.path(name) if not isinstance(name, Path) else name
@@ -90,7 +114,13 @@ class Store:
             text = json.dumps(data, ensure_ascii=False, indent=1)
             if self.guard:
                 text = self.guard.clean(text)
-            tmp.write_text(text, encoding="utf-8")
+            with open(tmp, "w", encoding="utf-8", newline="") as f:
+                f.write(text)
+                f.flush()
+                try:
+                    os.fsync(f.fileno())    # the content is on disk before the rename (a power cut left empty files)
+                except OSError:
+                    pass
             for _ in range(20):
                 try:
                     os.replace(tmp, p)
@@ -511,7 +541,14 @@ class Store:
         d = self.path("views")
         d.mkdir(exist_ok=True)
         self.write_json(d / f"{mid}.json", view)
-        files = sorted(d.glob("m-*.json"), key=lambda f: f.stat().st_mtime)
+
+        def mtime(f):
+            try:
+                return f.stat().st_mtime
+            except OSError:          # removed meanwhile by another room's turn (2026-12-01: this failed the turn)
+                return 0.0
+        with self.lock:
+            files = sorted(d.glob("m-*.json"), key=mtime)
         for f in files[:-keep]:
             try:
                 f.unlink()

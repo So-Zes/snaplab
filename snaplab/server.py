@@ -53,6 +53,7 @@ STATIC = {
 NO_DEVICE_OK = {"/pair.js", "/local.js", "/app.css", "/i18n.js", "/manifest.webmanifest", "/sw.js", "/offline.html", "/offline.js", "/logo.png",
                 *(k for k in STATIC if k.startswith(("/icons/", "/brand/")))}
 COOKIE_RENEW_S = 24 * 3600
+ARCHIVE_PAGE_MEANING = 0.86   # the archive page: records without the words need at least this cosine (e5-small)
 # blob: images are the previews of photos picked for the chat, shown before they are sent.
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
        "connect-src 'self'; base-uri 'none'; form-action 'self'; frame-src 'self'; frame-ancestors 'none'; object-src 'none'; "
@@ -148,12 +149,40 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def send_file(self, path: Path, ctype: str, extra: dict | None = None):
-        size = path.stat().st_size
-        self._headers(200, ctype, size, extra)
-        if self.command == "HEAD":
-            return
-        with path.open("rb") as f:
-            shutil.copyfileobj(f, self.wfile, 1024 * 1024)
+        f = path.open("rb")
+        self.send_stream(f, os.fstat(f.fileno()).st_size, ctype, extra)
+
+    def send_stream(self, f, size: int, ctype: str, extra: dict | None = None):
+        """Send an open file (closed here), in pieces. A single "Range: bytes=a-b" is answered with 206, so a video
+        or a PDF viewer on the phone can seek without the whole file being sent each time (2026-12-01)."""
+        with f:
+            extra = {**(extra or {}), "Accept-Ranges": "bytes"}
+            start, end = 0, size - 1
+            status = 200
+            want = self.headers.get("Range") or ""
+            if m := re.fullmatch(r"\s*bytes=(\d*)-(\d*)\s*", want):
+                a, b = m.group(1), m.group(2)
+                if a:
+                    start, end = int(a), min(int(b), size - 1) if b else size - 1
+                elif b:
+                    start, end = max(0, size - int(b)), size - 1
+                if not (a or b) or start >= size or start > end:
+                    self._headers(416, "text/plain", 0, {**extra, "Content-Range": f"bytes */{size}"})
+                    return
+                status = 206
+                extra["Content-Range"] = f"bytes {start}-{end}/{size}"
+            length = max(0, end - start + 1)
+            self._headers(status, ctype, length, extra)
+            if self.command == "HEAD":
+                return
+            f.seek(start)
+            left = length
+            while left > 0:
+                block = f.read(min(1024 * 1024, left))
+                if not block:
+                    break
+                self.wfile.write(block)
+                left -= len(block)
 
     def send_json(self, status: int, obj, extra=None):
         if status >= 400 and isinstance(obj, dict) and obj.get("error") and self.ui_language() == "ru":
@@ -365,11 +394,11 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     self.send_file(*result)
                 return
-            result = app.attachments.response(m.group(1), m.group(2))
+            result = app.attachments.response_stream(m.group(1), m.group(2))     # checked and sent in pieces
             if result is None:
                 self.send_json(404, {"ok": False, "error": "not found"})
             else:
-                self.send_bytes(200, *result)
+                self.send_stream(*result)
         elif path == "/api/bootstrap":
             self.send_json(200, {"ok": True, **app.bootstrap(dev)})
         elif path.startswith("/api/avatars/"):
@@ -463,6 +492,10 @@ class Handler(BaseHTTPRequestHandler):
             scope = Scope.for_bot(app, b)
             kinds = [k for k in (qs.get("kind") or [""])[0].split(",") if k] or None
             hits = app.archive.search(q, scope, kinds=kinds, limit=40) if q.strip() else []
+            # The meaning leg always returns its nearest records, so a small archive came back almost whole for any
+            # word. On this page show records that contain the words, or are really close in meaning.
+            if any(h.get("matched") for h in hits):
+                hits = [h for h in hits if h.get("matched") or (h.get("dense") or 0) >= ARCHIVE_PAGE_MEANING]
             terms = terms_of(q)
             self.send_json(200, {"ok": True, "results": [app.archive.view(h, terms) for h in hits],
                                  "stats": app.archive.stats(scope)})
@@ -540,8 +573,8 @@ class Handler(BaseHTTPRequestHandler):
                     self.wfile.write(b": ping\n\n")
                     self.wfile.flush()
                     continue
-                if not app.auth.device_for(cookie):
-                    break
+                if not app.auth.device_for(cookie) or ev.get("type") == "_closed":
+                    break                        # _closed: this client fell behind; it reconnects and reloads
                 if ev["type"] == "usage.updated":
                     if time.time() - last_usage < 2:
                         continue
@@ -682,6 +715,21 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/providers/models":
             from .setup import discover
             return discover(app, b)
+        if path == "/api/setup/cli":
+            # First run without an API key: use Claude Code or Codex CLI, signed in on this PC, for every job it can do.
+            from . import cli_admin
+            from .setup import set_default
+            if self.via_phone:
+                raise ValueError("set up AI apps on the PC")
+            action = str(b.get("action") or "")
+            if action == "open":
+                return cli_admin.open_window(app, s("app"), s("step"))
+            if action == "use":
+                if app.store.settings().get("onboarded"):
+                    raise ValueError("SnapLab is already set up. Add AI apps in Settings > Advanced.")
+                added = cli_admin.add(app, s("app"))
+                return set_default(app, added["added"])
+            raise ValueError("unknown action")
         if path == "/api/onboarding" and app.cfg.get("local_mode"):
             from .setup import needed
             if needed(app):
@@ -771,7 +819,7 @@ class Handler(BaseHTTPRequestHandler):
             from .setup import remove_model, set_default
             action = str(b.get("action") or "")
             if action == "default":
-                return set_default(app, s("name"))
+                return set_default(app, s("name"), s("role"))
             if action == "remove":
                 return remove_model(app, s("name"))
             raise ValueError("unknown action")
@@ -895,6 +943,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/dashboard/remove":
             app.update_dashboard("remove", None, [s("id")], by="you")
             return {}
+        if path == "/api/dashboard/tick":
+            try:
+                index = int(b.get("index"))
+            except (TypeError, ValueError):
+                raise ValueError("index must be a number") from None
+            return {"dashboard": app.tick_dashboard(s("id"), index, b.get("done") is True)}
         if path == "/api/dashboard/hide":
             key = s("card")
             if not re.fullmatch(r"widget:[A-Za-z0-9_.:-]{1,80}", key):

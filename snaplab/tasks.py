@@ -91,9 +91,21 @@ def next_run(sch: dict, after: dt.datetime) -> dt.datetime:
     if sch["kind"] == "every":
         return after + dt.timedelta(minutes=float(sch["every_minutes"]))
     hh, mm = (int(x) for x in sch["time"].split(":"))
-    day = after.replace(hour=hh, minute=mm, second=0, microsecond=0)
+    # The wall-clock time is built for each day and only then given its UTC offset, so a daily 08:00 stays 08:00
+    # across a daylight-saving change (2026-12-01: the fixed offset of `after` moved the first run after a change by
+    # an hour). A zone-aware `after` (zoneinfo) keeps its zone; otherwise the PC's local time rules apply.
+    # A fixed offset that is not this PC's offset at that moment (a caller's own zone) is kept as it is.
+    zone = after.tzinfo
+    local = (isinstance(zone, dt.timezone)
+             and after.utcoffset() == after.astimezone().utcoffset())
     for i in range(0, 9):
-        cand = day + dt.timedelta(days=i)
+        wall = dt.datetime.combine(after.date() + dt.timedelta(days=i), dt.time(hh, mm))
+        if zone is None:
+            cand = wall
+        elif local:
+            cand = wall.astimezone()             # local time, with the offset in force on that day
+        else:
+            cand = wall.replace(tzinfo=zone)     # zoneinfo zones apply their own daylight-saving rules here
         if cand <= after:
             continue
         if sch["kind"] == "weekly" and DAYS[cand.weekday()] not in sch["days"]:
@@ -170,9 +182,15 @@ class Scheduler:
             # Earlier interval runs cannot be reconstructed after a manual run/resume.
         else:
             when = next_run(sch, start - dt.timedelta(microseconds=1))
+        # A task made (or changed) today has no runs before it existed: 8:00 does not show for a task made at 8:30.
+        try:
+            born = dt.datetime.fromisoformat(task.get("created") or "").astimezone(now.tzinfo)
+        except (TypeError, ValueError):
+            born = None
         out = []
         while when < end and len(out) < 96:
-            out.append(when.isoformat())
+            if born is None or when >= born:
+                out.append(when.isoformat())
             when = next_run(sch, when)
         return out
 

@@ -361,6 +361,17 @@ def cmd_devices(a, c) -> int:
 
 def cmd_revoke(a, c) -> int:
     done = auth.AuthStore(data_dir(c) / "auth.json").revoke(a.id)
+    gone = {d for d in done if d.startswith("d-")}
+    if gone:                                   # its push subscriptions go too (the server also skips revoked devices)
+        from snaplab.store import Store
+        st = Store(data_dir(c))
+        with st.lock:
+            data = st.read_json("push.json", {})
+            subs = data.get("subscriptions", [])
+            keep = [x for x in subs if x.get("device") not in gone]
+            if len(keep) != len(subs):
+                data["subscriptions"] = keep
+                st.write_json("push.json", data)
     print("revoked: " + (", ".join(done) if done else "nothing matched"))
     return 0 if done else 1
 

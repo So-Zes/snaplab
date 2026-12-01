@@ -70,18 +70,24 @@ def artifact_version(folder: Path, *, code_only=False) -> str:
             if code_only and os.path.splitext(entry.name)[1].lower() in (".png", ".jpg", ".jpeg", ".gif", ".webp"):
                 continue
             name = rel + entry.name
-            info = entry.stat(follow_symlinks=False)
-            stamp = (info.st_size, info.st_mtime_ns)
-            hit = known.get(name)
-            if hit and hit[0] == stamp and stamp[1] < hit[2] - RACY_NS:
-                digest = hit[1]
-            else:
-                fh = hashlib.sha256()
-                with open(entry.path, "rb") as stream:
-                    for block in iter(lambda: stream.read(1 << 20), b""):
-                        fh.update(block)
-                digest = fh.digest()
-                known[name] = (stamp, digest, now)
+            try:
+                info = entry.stat(follow_symlinks=False)
+                stamp = (info.st_size, info.st_mtime_ns)
+                hit = known.get(name)
+                if hit and hit[0] == stamp and stamp[1] < hit[2] - RACY_NS:
+                    digest = hit[1]
+                else:
+                    fh = hashlib.sha256()
+                    with open(entry.path, "rb") as stream:
+                        for block in iter(lambda: stream.read(1 << 20), b""):
+                            fh.update(block)
+                    digest = fh.digest()
+                    known[name] = (stamp, digest, now)
+            except OSError:
+                # A file another program holds open without sharing (Excel on Windows) or one that vanished: it is
+                # left out of the fingerprint instead of failing the whole turn (2026-12-01).
+                known.pop(name, None)
+                continue
             h.update(name.encode("utf-8") + b"\0")
             h.update(digest)
         for entry in dirs:

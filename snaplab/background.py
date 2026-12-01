@@ -343,11 +343,25 @@ class MemoryTidy:
                     f"{all(NOTE_RE.match(ln) for ln in new.splitlines()) if new else False}")
             self._save_state(**{key: now_iso()})
             return "kept"
-        app.store.memory_log("_user" if user else bot_id, "before the nightly tidy:\n" + cur.strip())
-        if user:
-            app.store.save_note_file(("shared", "user.md"), new + "\n")
-        else:
-            app.store.write_memory(bot_id, new + "\n", "replace", limit=limit)
+        # The model call can wait minutes for a slot. Notes written meanwhile (by a bot or the user) must survive the
+        # rewrite (2026-12-01: they were overwritten): re-read under the store lock and keep every line added since.
+        with app.store.lock:
+            now_text = app.store.user_note() if user else app.store.memory(bot_id)
+            if now_text != cur:
+                before = set(cur.splitlines())
+                after = now_text.splitlines()
+                if any(ln not in set(after) for ln in before if ln.strip()):
+                    # something was edited or forgotten meanwhile: the user's (or bot's) change wins, tidy later
+                    app.log(f"memory tidy for {bot['name']} ({scope}) not used: the notes changed meanwhile")
+                    return "kept"
+                added = [ln.rstrip() for ln in after if ln.strip() and ln not in before]
+                if added:
+                    new = new + "\n" + "\n".join(added)
+            app.store.memory_log("_user" if user else bot_id, "before the nightly tidy:\n" + now_text.strip())
+            if user:
+                app.store.save_note_file(("shared", "user.md"), new + "\n")
+            else:
+                app.store.write_memory(bot_id, new + "\n", "replace", limit=limit)
         app.archive_memory(None if user else bot_id, source_type="bot")
         app.store.memory_log("_user" if user else bot_id, f"tidied ({len(cur)} -> {len(new)} characters)")
         app.store.event("memory.tidy", actor="snaplab", where="user" if user else bot_id,

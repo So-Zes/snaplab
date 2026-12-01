@@ -66,11 +66,14 @@ def _check_parts(root, path):
         raise ValueError("attachment must be a regular file")
 
 
-def read_local(root, rel, limit=MAX_BYTES, *, internal=False):
+def open_local(root, rel, limit=MAX_BYTES, *, internal=False):
+    """Open a file inside `root` after the link and path checks: (stream, path, stat before, root). The caller
+    reads it and then calls check_unchanged."""
     root = Path(os.path.abspath(root))
     path = root / (rel if internal else relative_path(rel))
     _check_parts(root, path)
-    with path.open("rb") as stream:
+    stream = path.open("rb")
+    try:
         before = os.fstat(stream.fileno())
         if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or before.st_size > limit:
             raise ValueError("attachment must be a regular unlinked file within the size limit")
@@ -89,15 +92,47 @@ def read_local(root, rel, limit=MAX_BYTES, *, internal=False):
         elif Path("/proc/self/fd").exists():
             if Path(os.readlink(f"/proc/self/fd/{stream.fileno()}")) != path:
                 raise ValueError("attachment path changed")
+    except BaseException:
+        stream.close()
+        raise
+    return stream, path, before, root
+
+
+def check_unchanged(stream, path, before, root, read_len=None, limit=MAX_BYTES):
+    after = os.fstat(stream.fileno())
+    _check_parts(root, path)
+    current = path.stat()
+    if ((read_len is not None and read_len > limit) or before.st_nlink != after.st_nlink or
+            (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns) or
+            (before.st_dev, before.st_ino) != (current.st_dev, current.st_ino)):
+        raise ValueError("attachment changed while being read")
+
+
+def read_local(root, rel, limit=MAX_BYTES, *, internal=False):
+    stream, path, before, root = open_local(root, rel, limit, internal=internal)
+    with stream:
         raw = stream.read(min(limit, before.st_size) + 1)   # read(n) reserves n bytes first: size it by the file
-        after = os.fstat(stream.fileno())
-        _check_parts(root, path)
-        current = path.stat()
-        if (len(raw) > limit or before.st_nlink != after.st_nlink or
-                (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns) or
-                (before.st_dev, before.st_ino) != (current.st_dev, current.st_ino)):
-            raise ValueError("attachment changed while being read")
+        check_unchanged(stream, path, before, root, len(raw), limit)
     return raw
+
+
+CHUNK = 1024 * 1024
+
+
+def scan_stream(stream, needles: list[bytes]) -> tuple[str, bool]:
+    """(sha256 hex, whether any needle occurs) of a file read in 1 MiB pieces, so a large delivery is never held in
+    memory whole (2026-12-01: a 1 GB video was read into memory on every request). Pieces overlap by the longest
+    needle, so a value split across two pieces is still found."""
+    h = hashlib.sha256()
+    keep = max((len(n) for n in needles), default=1) - 1
+    tail, found = b"", False
+    for block in iter(lambda: stream.read(CHUNK), b""):
+        h.update(block)
+        if needles and not found:
+            window = tail + block
+            found = any(n in window for n in needles)
+            tail = window[-keep:] if keep > 0 else b""
+    return h.hexdigest(), found
 
 
 def kind_for(name, raw):
@@ -238,19 +273,54 @@ class Attachments:
         return {"attachments": items[offset:offset + limit], "has_more": len(items) > offset + limit}
 
     def response(self, aid, mode):
+        """(bytes, mime, headers): the whole file in memory. The server streams with response_stream instead."""
+        out = self.response_stream(aid, mode)
+        if out is None:
+            return None
+        stream, size, mime, headers = out
+        with stream:
+            raw = stream.read()
+        return raw, mime, headers
+
+    def _verified(self, aid, stream, path, before, root, meta) -> bool:
+        """The stored copy still has its recorded hash and holds none of the current secret values. Read in pieces;
+        the result is remembered for this file version and these secrets, so a video player's many range requests
+        do not read the file again each time."""
+        secrets_now = sorted(self.app.guard.secrets())
+        needles = [x.encode(enc) for x in secrets_now if x for enc in ("utf-8", "utf-16-le")]
+        key = (aid, before.st_size, before.st_mtime_ns, getattr(before, "st_ino", 0),
+               hashlib.sha256(json.dumps(secrets_now).encode("utf-8", "replace")).hexdigest())
+        cache = self.__dict__.setdefault("_ok", {})
+        if cache.get(aid) == key:
+            return True
+        digest, found = scan_stream(stream, needles)
+        check_unchanged(stream, path, before, root)
+        if digest != meta["sha256"] or found:
+            return False
+        if len(cache) > 256:
+            cache.clear()
+        cache[aid] = key
+        return True
+
+    def response_stream(self, aid, mode):
+        """(open stream at its start, size, mime, headers) after the checks, or None."""
         meta = self.get(aid)
         if not meta or mode not in ("content", "download", "preview"):
             return None
         if mode == "preview" and meta["kind"] not in ("pdf", "text", "image"):
             return None
         try:
-            raw = read_local(self.app.store.path("attachments", aid), "content")
+            stream, path, before, root = open_local(self.app.store.path("attachments", aid), "content")
         except (OSError, ValueError):
             return None
-        if hashlib.sha256(raw).hexdigest() != meta["sha256"]:
-            return None
-        # A key discovered/rotated after publication must not escape on a later download.
-        if any(s.encode(enc) in raw for s in self.app.guard.secrets() for enc in ("utf-8", "utf-16-le")):
+        try:
+            # A key discovered/rotated after publication must not escape on a later download.
+            if not self._verified(aid, stream, path, before, root, meta):
+                stream.close()
+                return None
+            stream.seek(0)
+        except (OSError, ValueError):
+            stream.close()
             return None
         inline = mode == "preview" or (mode == "content" and meta["kind"] == "image")
         mime = meta["mime"] if inline else "application/octet-stream"
@@ -258,7 +328,7 @@ class Attachments:
                    "Content-Disposition": ("inline" if inline else "attachment") +
                    "; filename=\"download\"; filename*=UTF-8''" + quote(meta["name"], safe=""),
                    "Content-Security-Policy": PASSIVE_CSP}
-        return raw, mime, headers
+        return stream, before.st_size, mime, headers
 
     def collect(self, session, folder):
         """Only explicit exports are published. An invalid entry does not hide valid files."""

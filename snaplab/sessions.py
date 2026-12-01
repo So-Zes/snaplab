@@ -695,10 +695,57 @@ class SessionManager:
                 ctl.emit({"kind": "error", "text": s["error"]})
             app.bus.publish("session.updated", {"session": self.summary(s)})
             self._announce(s, project, status)
+        except Exception as e:  # noqa: BLE001 - a turn must never stay "running" with nobody running it
+            self._turn_crashed(sid, ctl, e)
         finally:
             with self.lock:
                 if self.controls.get(sid) is ctl:
                     self.controls.pop(sid, None)
+
+    def _turn_crashed(self, sid: str, ctl: Control, error: Exception) -> None:
+        """An unexpected error ended the turn (2026-12-01: the session stayed "running" until a restart, and could be
+        neither stopped nor continued). Mark it failed, keep a result and tell the room as a failed turn would."""
+        import traceback
+        app, st = self.app, self.app.store
+        app.log(f"session {sid} turn crashed: " + traceback.format_exc(limit=6).replace("\n", " | "))
+        detail = app.guard.clean(f"{type(error).__name__}: {error}")
+        try:
+            detail = self.display(sid, detail)
+        except Exception:  # noqa: BLE001
+            pass
+        message = ("SnapLab could not finish this turn: " + detail)[:400]
+        with self.lock:
+            s = st.session(sid)
+            other = self.controls.get(sid)
+            if not s or s.get("status") not in ("running", "queued") or (other is not None and other is not ctl):
+                return                       # the turn had already ended (or a new one started): keep that state
+            took = 0.0
+            try:
+                import datetime as _dt
+                took = max(0.0, (_dt.datetime.now().astimezone()
+                                 - _dt.datetime.fromisoformat(s.get("started"))).total_seconds())
+            except (TypeError, ValueError):
+                pass
+            s.update(status="stopped" if ctl.cancelled() else "failed", ended=now_iso(), error=message,
+                     turns=int(s.get("turns") or 0) + 1,
+                     elapsed_s=round(float(s.get("elapsed_s") or 0) + took, 1))
+            from .harnesses.base import TurnResult
+            s["result"] = self._result(s, s["status"], TurnResult(ok=False, error=message), took)
+            s["result"].update(attachments=[], attachment_errors=[])
+            st.save_session(s)
+            self.controls.pop(sid, None)
+        try:
+            st.write_json(st.path("sessions", f"{sid}.result.json"), s["result"])
+            ctl.emit({"kind": "error", "text": message})
+        except Exception:  # noqa: BLE001
+            pass
+        app.bus.publish("session.updated", {"session": self.summary(s)})
+        project = st.project(s.get("project") or "")
+        if project:
+            try:
+                self._announce(s, project, s["status"])
+            except Exception as e:  # noqa: BLE001
+                app.log(f"session {sid}: could not announce the failed turn: {e!r}")
 
     # ------------------------------------------------------------ results, state, merging
 

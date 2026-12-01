@@ -3,6 +3,7 @@
   let lang = window.snapBrowserLang();
   const adding = location.hash === '#add';
   let catalog = [];
+  let apps = [];          // AI apps on this PC (filled by loadApps)
   let endpointVersion = 0;
   function clearEndpointKey() {
     endpointVersion++;
@@ -25,7 +26,10 @@
     $('provider-custom').textContent = t('setup.custom');
     $('model').placeholder = t('setup.model.ph');
     $('compatibility-label').textContent=t('providers.compatibility');
-    for (const [id,key] of Object.entries({'load-models':'providers.load','context-label':'providers.context','tools-label':'providers.tools','vision-label':'providers.vision','usage-label':'providers.usage','token-label':'providers.tokens','provider-notice':'providers.notice'})) $(id).textContent=t(key);
+    for (const [id,key] of Object.entries({'load-models':'providers.load','context-label':'providers.context','tools-label':'providers.tools','vision-label':'providers.vision','usage-label':'providers.usage','token-label':'providers.tokens',})) $(id).textContent=t(key);
+    $('show-key').textContent = t($('api-key').type === 'password' ? 'setup.key.show' : 'setup.key.hide');
+    showNotice();
+    if (!adding) translateApps();
     if (adding) { $('setup-title').textContent=t('providers.add'); $('test-provider').textContent=t('providers.save'); }
     const options=$('model-list').options;
     if(options.length) options[0].textContent=t('providers.choose');
@@ -39,6 +43,72 @@
   // without a release. A fixed preset (Snapscribe 1) shows only the key; its address stays editable on request.
   let presets = {};
   let urlOpen = false;
+  function showNotice() {
+    $("provider-notice").textContent = t("providers.notice") + ($("provider").value === "opencode" ? " " + t("providers.notice.opencode") : "");
+  }
+  $("show-key").onclick = () => { const k = $("api-key"); k.type = k.type === "password" ? "text" : "password"; translate(); };
+  // No key yet: Claude Code or Codex CLI, already signed in on this PC, can be the model (Settings > Advanced later).
+  function translateApps() {
+    $("apps-or").textContent = t("setup.apps.or");
+    $("apps-title").textContent = t("setup.apps.title");
+    $("apps-help").textContent = t("setup.apps.help");
+    paintApps();
+  }
+  async function post(body) {
+    const r = await fetch("/api/setup/cli", {method:"POST",headers:{"Content-Type":"application/json","X-SnapLab":"1"},body:JSON.stringify(body)});
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || r.status);
+    return j;
+  }
+  function paintApps() {
+    const list = $("apps-list");
+    list.replaceChildren();
+    for (const a of apps) {
+      const row = document.createElement("div"); row.className = "setup-app";
+      const text = document.createElement("div"); text.className = "setup-app-text";
+      const b = document.createElement("b"); b.textContent = a.label + " (" + a.program + ")";
+      const small = document.createElement("small");
+      small.textContent = !a.installed ? t("setup.apps.missing") : a.signed_in ? t("setup.apps.ready") : t("setup.apps.notsigned");
+      text.append(b, small);
+      const btn = document.createElement("button"); btn.type = "button"; btn.className = "btn " + (a.installed && a.signed_in ? "primary" : "ghost") + " small";
+      if (a.installed && a.signed_in) {
+        btn.textContent = t("setup.apps.use");
+        btn.onclick = async () => {
+          for (const x of list.querySelectorAll("button")) x.disabled = true;
+          $("apps-status").textContent = t("setup.apps.testing", {program: a.program});
+          try { await post({action: "use", app: a.id}); location.replace("/"); }
+          catch (e) { $("apps-status").textContent = t("setup.apps.failed", {program: a.program, why: e.message}); for (const x of list.querySelectorAll("button")) x.disabled = false; }
+        };
+      } else if (a.can_open) {
+        btn.textContent = t(a.installed ? "setup.apps.signin" : "setup.apps.install");
+        btn.onclick = async () => {
+          try { await post({action: "open", app: a.id, step: a.installed ? "signin" : "install"}); $("apps-status").textContent = t("setup.apps.opened"); }
+          catch (e) { $("apps-status").textContent = e.message; }
+        };
+      } else {
+        btn.textContent = t("setup.apps.check");
+        btn.onclick = () => loadApps(true);
+      }
+      row.append(text, btn);
+      list.append(row);
+    }
+    if (apps.some(a => !(a.installed && a.signed_in))) {
+      const again = document.createElement("button"); again.type = "button"; again.className = "btn ghost small";
+      again.textContent = t("setup.apps.check"); again.onclick = () => loadApps(true);
+      list.append(again);
+    }
+  }
+  async function loadApps(fresh) {
+    if (adding) return;
+    try {
+      const r = await fetch("/api/cli" + (fresh ? "?fresh=1" : ""), {headers:{"X-SnapLab":"1"}});
+      if (!r.ok) return;
+      apps = (await r.json()).apps || [];
+      $("setup-apps").hidden = !apps.length;
+      paintApps();
+    } catch { /* the key form still works */ }
+  }
+  loadApps(false);
   function showFields() {
     const fixed = !!(presets[$("provider").value] || {}).fixed_model;
     for (const id of ["model-label", "model", "load-models"]) $(id).hidden = fixed;
@@ -56,7 +126,7 @@
     $("model-list").hidden = true;
     showFields();
   }
-  $("provider").onchange = () => { clearEndpointKey(); urlOpen = false; applyPreset(); };
+  $("provider").onchange = () => { clearEndpointKey(); urlOpen = false; applyPreset(); showNotice(); };
   $("edit-url").onclick = () => { urlOpen = true; showFields(); $("base-url").focus(); };
   fetch("/api/setup/presets", {headers:{"X-SnapLab":"1"}}).then(r => r.ok ? r.json() : Promise.reject())
     .then(result => {

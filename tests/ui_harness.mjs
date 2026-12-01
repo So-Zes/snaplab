@@ -73,6 +73,7 @@ source = source.replace("  start();\n})();", `
     projectPicker, pickProjectSheet, messageEl, questionCard, needsSheet, longPress, botMenu, archiveBot, restoreBot, freshCard, memoryCard, searchCard, watchCard,
     bots: () => { let body; screen = (_, b) => { body = b; }; renderBots(); return body; },
     buildComposer, drafts, keepDraft, sendDraft, columnChart, usageBuckets, U,
+    md, imeEnter, widgetEl, refreshRoom, modelDescription, mcpAddSheet,
     chats: () => { let body; screen = (_, b) => { body = b; }; renderChats(); return body; },
     home: () => { let body; screen = (_, b) => { body = b; }; renderHomeUsage = () => {}; renderHome(); return body; },
     dashboard: () => { let body; screen = (_, b) => { body = b; }; renderUsageCard = () => {}; renderDashboard(); return body; },

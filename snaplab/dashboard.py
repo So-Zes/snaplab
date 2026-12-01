@@ -7,7 +7,7 @@ types and over-long strings are rejected with a clear message so the bot can fix
 Widget types (all have: id, type, title, optional size "half" | "full"):
   stat      value (text or number), unit?, note?, tone?
   progress  value 0..100, note?, tone?
-  list      items: [{text, meta?, tone?}] (up to 12)
+  list      items: [{text, meta?, tone?, done?}] (up to 12; done true/false makes a checklist the user can tick)
   note      text (up to 600 characters)
   table     columns: [text] (up to 5), rows: [[text]] (up to 10)
   bars      items: [{label, value >= 0}] (up to 10), unit?
@@ -116,10 +116,15 @@ def validate_widget(w) -> dict:
                     it = {"text": it}
                 if not isinstance(it, dict):
                     raise WidgetError(f"{where}[{i}] must be an object with text")
-                _check_keys(it, {"text", "meta", "tone"}, f"{where}[{i}]")
-                items.append({"text": _str(it.get("text"), 120, f"{where}[{i}].text"),
-                              "meta": _str(it.get("meta"), 40, f"{where}[{i}].meta", required=False),
-                              "tone": _tone(it.get("tone"), f"{where}[{i}].tone")})
+                _check_keys(it, {"text", "meta", "tone", "done"}, f"{where}[{i}]")
+                item = {"text": _str(it.get("text"), 120, f"{where}[{i}].text"),
+                        "meta": _str(it.get("meta"), 40, f"{where}[{i}].meta", required=False),
+                        "tone": _tone(it.get("tone"), f"{where}[{i}].tone")}
+                if it.get("done") is not None:
+                    if not isinstance(it["done"], bool):
+                        raise WidgetError(f"{where}[{i}].done must be true or false")
+                    item["done"] = it["done"]
+                items.append(item)
             out[key] = items
         elif kind == "columns":
             if not isinstance(v, list) or not 1 <= len(v) <= 5:
@@ -177,7 +182,21 @@ def apply(current: list[dict], op: str, widgets: list | None = None, ids: list |
 
 SCHEMA_HELP = (
     "Widgets are data, never HTML. Each widget: {id, type, title, size?:'half'|'full', ...}. Types: "
-    "stat{value, unit?, note?, tone?}; progress{value 0-100, note?, tone?}; list{items:[{text, meta?, tone?}] max 12}; "
+    "stat{value, unit?, note?, tone?}; progress{value 0-100, note?, tone?}; list{items:[{text, meta?, tone?, done?}] max 12; give items done:false/true for a checklist the user can tick on the board,; the user's ticks are saved in the widget}; "
     "note{text max 600}; table{columns max 5, rows max 10}; bars{items:[{label, value>=0}] max 10, unit?}. "
     "tone: neutral|good|warn|bad|accent. At most 16 widgets."
 )
+
+
+def toggle(widgets: list, wid: str, index: int, done: bool) -> list:
+    """The user ticks or unticks one checklist item on the board (only items that have done)."""
+    out = [dict(w) for w in widgets]
+    for w in out:
+        if w.get("id") == wid and w.get("type") == "list":
+            items = [dict(x) for x in w.get("items") or []]
+            if not 0 <= index < len(items) or "done" not in items[index]:
+                raise WidgetError("that item is not a checklist item")
+            items[index]["done"] = bool(done)
+            w["items"] = items
+            return out
+    raise WidgetError("no such checklist")

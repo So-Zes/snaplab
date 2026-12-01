@@ -120,6 +120,7 @@ class Push:
         self.sender = sender or self._post        # tests replace this
         self.last_results: list[dict] = []
         self._sent_keys: dict[str, float] = {}
+        self.revoked = None                         # device id -> True when revoked (set by the app)
 
     # ---------------------------------------------------------------- keys
 
@@ -206,6 +207,12 @@ class Push:
             if not settings.get("notify", {}).get(kind, False):
                 return
         subs = self.subscriptions()
+        if self.revoked is not None:
+            # A revoked device (a lost phone) must not keep getting message text (2026-12-01): drop its subscriptions.
+            gone = [s for s in subs if self.revoked(s.get("device"))]
+            for s in gone:
+                self.unsubscribe(endpoint=s["endpoint"])
+            subs = [s for s in subs if s not in gone]
         if not subs:
             return
         if self.guard:

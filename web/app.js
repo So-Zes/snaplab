@@ -30,12 +30,14 @@
       else el.appendChild(c instanceof Node ? c : document.createTextNode(String(c)));
     }
   }
+  // Enter that only confirms an IME conversion (Japanese, Chinese…). Safari sends it with isComposing false and keyCode 229.
+  const imeEnter = (e) => e.isComposing || e.keyCode === 229;
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
   const S = {
     lang: "en", settings: null, bots: [], rooms: [], projects: [], sessions: [], questions: [], harnesses: [],
     dashboard: { widgets: [] }, usage: null, activity: [], push: {}, device: {}, busy: new Set(), tasks: [],
-    msgs: {}, live: {}, sessionDetail: {}, connected: false, route: { name: "boot" }, ob: null, version: "",
+    msgs: {}, live: {}, fetching: {}, sessionDetail: {}, connected: false, route: { name: "boot" }, ob: null, version: "",
   };
   const t = (key, vars) => window.snapT(S.lang, key, vars);
   const loc = () => window.snapT(S.lang, "lang.locale");
@@ -110,14 +112,19 @@
 
   // light Markdown -> HTML (input is escaped first; only http(s) links)
   function md(text) {
-    let src = String(text || "");
+    let src = String(text || "").replace(/[\u0000\u0001]/g, "");   // these mark code blocks and links below
     const blocks = [];
     src = src.replace(/```[\w-]*\n?([\s\S]*?)```/g, (_, code) => { blocks.push(code.replace(/\n$/, "")); return "\u0000" + (blocks.length - 1) + "\u0000"; });
     let s = esc(src);
     s = s.replace(/`([^`\n]+)`/g, "<code>$1</code>");
     s = s.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
-    s = s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, txt, url) => '<a href="' + url + '" target="_blank" rel="noopener noreferrer">' + txt + "</a>");
-    s = s.replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, (_, pre, url) => pre + '<a href="' + url + '" target="_blank" rel="noopener noreferrer">' + url + "</a>");
+    // Links become placeholders first, so the bare-URL pass never runs inside a finished <a href="…"> (that let
+    // text such as "[a](https://x/(https://y/style=…)" add attributes to the outer link).
+    const links = [];
+    const link = (url, txt) => { links.push('<a href="' + url + '" target="_blank" rel="noopener noreferrer">' + txt + "</a>"); return "\u0001" + (links.length - 1) + "\u0001"; };
+    s = s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)"<>]+)\)/g, (_, txt, url) => link(url, txt));
+    s = s.replace(/(^|[\s(])(https?:\/\/[^\s<>)"\u0001]+)/g, (_, pre, url) => pre + link(url, url));
+    s = s.replace(/\u0001(\d+)\u0001/g, (_, i) => links[Number(i)]);
     const lines = s.split("\n");
     const out = [];
     const stack = [];                     // open lists: {kind, indent}
@@ -240,7 +247,11 @@
       setConn(false);
       S.connected = false;
       es.close(); es = null;
-      setTimeout(async () => { try { await load(); } catch (e) { /* stay offline */ } connect(); }, esRetry);
+      setTimeout(async () => {
+        try { await load(); }
+        catch (e) { if (e.status === 401) { notPaired(); return; } /* else stay offline and try again */ }
+        connect();
+      }, esRetry);
       esRetry = Math.min(esRetry * 2, 15000);
     };
   }
@@ -265,7 +276,8 @@
     S.busy = new Set(j.busy_rooms || []);
     applyTheme();
     if (S.settings.lang) S.lang = S.settings.lang;
-    if (!S.settings.onboarded && window.snapBrowserLang() === "ru") S.lang = "ru";
+    // Before onboarding, keep the language chosen on the setup page (or the browser's), so it is not asked twice.
+    if (!S.settings.onboarded) S.lang = window.snapBrowserLang();
     document.documentElement.lang = S.lang; window.snapRememberLang(S.lang);
     return j;
   }
@@ -285,7 +297,12 @@
           const i = list.findIndex((m) => m.id === ev.message.id);
           if (i >= 0) list[i] = ev.message; else list.push(ev.message);
         }
-        if (ev.type === "message.done") { delete (S.live[ev.room] || {})[ev.message.id]; S.busy.delete(ev.room); }
+        if (ev.type === "message.done") {
+          delete (S.live[ev.room] || {})[ev.message.id];
+          if (S.fetching[ev.room]) S.fetching[ev.room].add(ev.message.id);   // a room snapshot in flight must not bring it back
+          // In a group the next bot starts right after; keep the stop button until no reply is being written.
+          if (!Object.keys(S.live[ev.room] || {}).length) S.busy.delete(ev.room);
+        }
         if (r.name === "room" && r.id === ev.room) roomUpsert(ev.message, ev.type === "message.done");
         break;
       }
@@ -572,7 +589,7 @@
       rows.innerHTML = "";
       const items = [{ id: "pc", state: S.connected ? "ok" : "bad", code: S.connected ? "ok" : "off" }].concat((S.status && S.status.items) || []);
       items.forEach((i) => rows.appendChild(h("div", { class: "health-row st-" + i.state },
-        icon(i.id === "pc" ? "pc" : "connection"), h("span", { class: "hr-dot" }), h("div", { class: "hr-main" }, h("b", {}, t("health.name." + i.id)), h("span", {}, healthText(i))))));
+        icon({ pc: "pc", model: "brain", slots: "layers", translator: "terminal", search: "search", sessions: "sail" }[i.id] || "connection"), h("span", { class: "hr-dot" }), h("div", { class: "hr-main" }, h("b", {}, t("health.name." + i.id)), h("span", {}, healthText(i))))));
       if (S.status && S.status.checked) rows.appendChild(h("p", { class: "hint" }, t("health.checked", { when: relTime(S.status.checked) })));
     };
     fill();
@@ -1131,7 +1148,7 @@
         h("p", { class: "ob-tag" }, t("app.tagline")),
         h("p", { class: "ob-sub" }, t("app.sub"))));
       wrap.appendChild(h("div", { class: "ob-panel" },
-        h("p", { class: "ob-label" }, S.lang === "ru" ? t("lang.pick") : window.snapLangs().map((l) => window.snapT(l.code, "lang.pick")).join(" · ")),
+        h("p", { class: "ob-label" }, t("lang.pick")),
         h("div", { class: "lang-cards" },
           window.snapLangs().map(({ code, name, hello }) =>
             h("button", { class: "lang-card" + (ob.lang === code ? " on" : ""), type: "button", onclick: () => { ob.lang = code; ob.step = 1; renderOnboarding(); } },
@@ -1155,7 +1172,7 @@
       const nameIn = h("input", { class: "input big", placeholder: t("ob.name.ph"), value: ob.name, autocomplete: "off", enterkeyhint: "next" });
       const sync = () => { ob.name = nameIn.value; face.refresh(); next.disabled = !ob.name.trim(); };
       nameIn.addEventListener("input", sync);
-      nameIn.addEventListener("keydown", (e) => { if (e.key === "Enter" && ob.name.trim()) next.click(); });
+      nameIn.addEventListener("keydown", (e) => { if (e.key === "Enter" && !imeEnter(e) && ob.name.trim()) next.click(); });
       const ideas = window.snapT(ob.lang, "ob.ideas").split(/,\s*/).filter(Boolean);
       const chips = h("div", { class: "name-ideas" }, h("span", { class: "ideas-label" }, t("ob.name.suggest")), ideas.map((n) =>
         h("button", { type: "button", class: "idea", onclick: () => { nameIn.value = n; sync(); nameIn.focus(); } }, n)));
@@ -1184,7 +1201,7 @@
       const whyText = h("span", { class: "ob-why-text" });
       const why = h("p", { class: "ob-why", role: "status" }, icon("help"), whyText);
       const validate = () => {
-        const missing = !ob.call_user.trim() ? "ob.call.needed" : (ob.tone === "custom" && !ob.tone_custom.trim()) ? "ob.custom.needed" : "";
+        const missing = (ob.tone === "custom" && !ob.tone_custom.trim()) ? "ob.custom.needed" : "";   // the name to call you is optional
         next.disabled = !!missing;
         why.classList.toggle("hide", !missing);
         if (missing) whyText.textContent = t(missing);
@@ -1199,8 +1216,12 @@
     } else {
       const ta = h("textarea", { class: "input prompt-ta", rows: "12", spellcheck: "false" }, ob.prompt);
       ta.addEventListener("input", () => { ob.prompt = ta.value; ob.promptEdited = true; });
-      append(body, [h("h2", { class: "ob-title" }, t("ob.prompt.title", { name: ob.name })), h("p", { class: "ob-text" }, t("ob.prompt.body", { name: ob.name })), ta,
-        h("p", { class: "ob-note" }, icon("shield"), h("span", {}, t("ob.prompt.note")))]);
+      // The bot is ready as it is; its written instructions are there to read or change, folded away.
+      const more = h("details", { class: "ob-more" }, h("summary", {}, t("ob.prompt.open", { name: ob.name })),
+        h("p", { class: "ob-text" }, t("ob.prompt.body", { name: ob.name })), ta,
+        h("p", { class: "ob-note" }, icon("shield"), h("span", {}, t("ob.prompt.note"))));
+      append(body, [avatar({ ...ob, initials: initials(ob.name), orchestrator: true }, "lg"),
+        h("h2", { class: "ob-title" }, t("ob.ready.title", { name: ob.name })), h("p", { class: "ob-text" }, t("ob.ready.body", { name: ob.name })), more]);
       if (!ob.promptEdited) {
         ta.classList.add("loading");
         api("/api/onboarding/preview", { lang: ob.lang, name: ob.name, tone: ob.tone, tone_custom: ob.tone_custom, call_user: ob.call_user })
@@ -1252,7 +1273,7 @@
       const rowEl = h("a", { class: "row chat-row", href: "#/room/" + r.id, "data-room": r.id },
         b ? avatar(b, "md") : groupAvatar(r),
         h("div", { class: "row-main" },
-          h("div", { class: "row-top" }, h("span", { class: "row-title" }, r.name, b && b.orchestrator ? h("span", { class: "chip tiny brand" }, t("room.orchestrator")) : null, r.kind === "group" ? h("span", { class: "chip tiny" }, t("chats.group")) : null),
+          h("div", { class: "row-top" }, h("span", { class: "row-title" }, h("span", { class: "row-name" }, r.name), b && b.orchestrator ? h("span", { class: "chip tiny brand" }, t("room.orchestrator")) : null, r.kind === "group" ? h("span", { class: "chip tiny" }, t("chats.group")) : null),
             r.last_text ? h("span", { class: "row-time" }, relTime(r.last_ts)) : null),
           r.bot_only ? h("div", {}, h("span", { class: "bot-chat-label" }, icon("users"), t("group.bot_only"))) : null,
           h("div", { class: "row-sub" + (busy ? " typing" : "") + (r.last_text ? "" : " faint") }, busy ? [h("span", { class: "dots" }, h("i"), h("i"), h("i")), t("chats.typing")] :
@@ -1328,9 +1349,10 @@
     const composer = same ? roomEls.composer : buildComposer(room, b);
     const main = screen({ back: "#/chats", titleEl, noTabs: true, flush: true, cls: "room", actions: [
       h("button", { class: "icon-btn", type: "button", "aria-label": t("attachment.list"), title: t("attachment.list"), onclick: () => roomFiles(room) }, icon("folder")),
-      b ? h("button", { class: "icon-btn", type: "button", "aria-label": t("room.renamebot"), onclick: () => profileSheet(bot(b.id)) }, icon("edit")) : null,
+      b ? h("button", { class: "icon-btn", type: "button", "aria-label": t("room.renamebot"), title: t("room.renamebot"), onclick: () => profileSheet(bot(b.id)) }, icon("edit")) : null,
       h("button", { class: "icon-btn", type: "button", "aria-label": t("room.summary"), title: t("room.summary"), onclick: () => summarySheet(room) }, icon("page"))] },
-      h("div", {}, h("div", { class: "room-models" }, (room.bots || []).map(id => { const member=bot(id); return member ? h("div", {}, (b ? "" : member.name + ": ") + modelDescription(member.model)) : null; })), log), composer.el);
+      // A one-to-one chat already names its model under the title; a group lists each member's model here.
+      h("div", {}, b ? null : h("div", { class: "room-models" }, (room.bots || []).map(id => { const member=bot(id); return member ? h("div", {}, member.name + ": " + modelDescription(member.model)) : null; })), log), composer.el);
     roomEls = { id, log, main, composer };
     composer.dropOn(main);
     if (caret) { try { composer.ta.focus({ preventScroll: true }); composer.ta.setSelectionRange(caret[0], caret[1]); } catch (e) { /* ignore */ } }
@@ -1348,17 +1370,24 @@
   // Fetch a room's messages again and redraw only its log (after a lost connection, for example): the composer
   // and what is being typed in it stay as they are.
   async function refreshRoom(id) {
+    // Replies that finish while the snapshot is on its way arrive as message.done first; the older snapshot
+    // must not turn them back into "still writing" (that left a thinking bubble and the stop button forever).
+    const finished = S.fetching[id] = new Set();
     try {
       const j = await api("/api/rooms/" + id + "/messages");
-      S.msgs[id] = j.messages;
+      if (S.fetching[id] === finished) delete S.fetching[id];
+      const known = new Map((S.msgs[id] || []).map((m) => [m.id, m]));
+      S.msgs[id] = j.messages.map((m) => (finished.has(m.id) && known.has(m.id) ? known.get(m.id) : m));
+      for (const m of known.values()) if (finished.has(m.id) && !S.msgs[id].some((x) => x.id === m.id)) S.msgs[id].push(m);
       const before = S.live[id] || {};
       S.live[id] = {};
-      j.live.forEach((m) => { S.live[id][m.id] = Object.assign({ _t0: Date.parse(m.ts) || Date.now() }, before[m.id] || {}, m); });
-      if (j.busy) S.busy.add(id); else S.busy.delete(id);
+      j.live.filter((m) => !finished.has(m.id)).forEach((m) => { S.live[id][m.id] = Object.assign({ _t0: Date.parse(m.ts) || Date.now() }, before[m.id] || {}, m); });
+      const writing = j.busy && (Object.keys(S.live[id]).length > 0 || !finished.size);
+      if (writing) S.busy.add(id); else S.busy.delete(id);
       if (!roomEls || roomEls.id !== id) return;
       paintRoom(j.messages);
       setBusy(S.busy.has(id));
-    } catch (e) { fail(e); }
+    } catch (e) { if (S.fetching[id] === finished) delete S.fetching[id]; fail(e); }
   }
 
   function membersSheet(room) {
@@ -1647,7 +1676,15 @@
         status, q,
         !streaming ? h("div", { class: "meta" }, clockTime(m.ts), m.elapsed_s ? " · " + dur(m.elapsed_s) : "",
           m.context ? h("button", { class: "saw-btn", type: "button", "aria-label": t("saw.title", { name: b.name }), onclick: () => sawSheet(m, b) },
-            icon("eye"), h("span", {}, t("saw.btn", { n: num(m.context.total || 0) }))) : null) : null));
+            icon("eye"), h("span", {}, t("saw.btn", { n: num(m.context.total || 0) }))) : null,
+          m.text ? h("button", { class: "saw-btn copy-btn", type: "button", "aria-label": t("msg.copy"), onclick: async (e) => {
+            const done = () => { toast(t("common.copied")); };
+            try { await navigator.clipboard.writeText(m.text); done(); }
+            catch (err) {   // http pages on a phone have no clipboard API: select the text instead
+              const r = document.createRange(); r.selectNodeContents(body); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+              try { if (document.execCommand("copy")) done(); } catch (x) { /* the text stays selected */ }
+            }
+          } }, icon("page"), h("span", {}, t("msg.copy"))) : null) : null));
   }
   function errorLine(m) {
     const stopped = m.status === "stopped";
@@ -1714,7 +1751,7 @@
     if (!approval) {
       const inp = h("input", { class: "input", placeholder: t("q.answer.ph"), enterkeyhint: "send" });
       const go_ = h("button", { class: "icon-btn solid", type: "button", "aria-label": t("q.send"), onclick: () => send(inp.value) }, icon("send"));
-      inp.addEventListener("keydown", (e) => { if (e.key === "Enter") send(inp.value); });
+      inp.addEventListener("keydown", (e) => { if (e.key === "Enter" && !imeEnter(e)) send(inp.value); });
       card.appendChild(h("div", { class: "qcard-free" }, inp, go_));
     }
     const close = h("button", { class: "btn ghost small qcard-dismiss", type: "button", onclick: async () => {
@@ -1935,6 +1972,7 @@
     }));
   }
 
+  let composerRO = null;   // one observer for the composer on screen
   function buildComposer(room, b) {
     const ta = h("textarea", { class: "composer-input", rows: "1", placeholder: room.kind === "group" ? t("room.ph.group") : t("room.ph", { name: b ? b.name : room.name }), enterkeyhint: "send" });
     autosize(ta, 150);
@@ -1984,7 +2022,7 @@
       target.addEventListener("drop", (e) => { if (!hasFiles(e)) return; e.preventDefault(); done(); tray.add(e.dataTransfer.files); });
     };
     sendBtn.addEventListener("click", doSend);
-    ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && window.matchMedia("(pointer: fine)").matches) { e.preventDefault(); doSend(); } });
+    ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !imeEnter(e) && window.matchMedia("(pointer: fine)").matches) { e.preventDefault(); doSend(); } });
     stopBtn.addEventListener("click", async () => { try { await api("/api/rooms/" + room.id + "/stop", {}); } catch (e) { fail(e); } });
     ta.addEventListener("input", () => {
       ready();
@@ -2000,6 +2038,11 @@
       } }, avatar(x, "xs"), x.name)));
       mentions.classList.toggle("show", opts.length > 0);
     });
+    // The chat log keeps room for the floating composer, whatever its height (several lines, mentions, files).
+    if (window.ResizeObserver) {
+      if (!composerRO) composerRO = new ResizeObserver((es) => { const e = es[es.length - 1]; if (e.target.isConnected) document.documentElement.style.setProperty("--composer-h", e.target.offsetHeight + "px"); });
+      composerRO.disconnect(); composerRO.observe(el);
+    }
     return { el, ta, stopBtn, tray, dropOn };
   }
   function setBusy(on) {
@@ -2202,6 +2245,13 @@
     } catch (e) { fail(e); }
   }
 
+  // A session page is rebuilt on every update; folds the user opened (output, tests) stay open.
+  const openFolds = new Set();
+  function keptOpen(el, key) {
+    if (openFolds.has(key)) el.open = true;
+    el.addEventListener("toggle", () => { if (el.open) openFolds.add(key); else openFolds.delete(key); });
+    return el;
+  }
   function renderSessionBody() {
     if (!sessEls) return;
     const s = S.sessionDetail[sessEls.id] || S.sessions.find((x) => x.id === sessEls.id);
@@ -2247,7 +2297,7 @@
     const files = (s.changed_files || []);
     const filesCard = files.length ? h("div", { class: "card" }, h("h3", { class: "card-h" }, t("session.changed"), h("span", { class: "count" }, String(files.length))),
       h("div", { class: "files" }, files.slice(0, 60).map((f) => h("div", { class: "file-row" }, h("span", { class: "fchg " + f.change }, f.change[0].toUpperCase()), h("code", {}, f.path))))) : null;
-    const testsCard = s.tests && s.tests.output ? h("details", { class: "card tests-card tests-" + s.tests.status }, h("summary", {}, icon("flask"), h("span", {}, t("session.tests") + " · " + testsShort(s.tests)), h("code", { class: "muted" }, s.tests.command || "")), h("pre", { class: "out" }, s.tests.output)) : null;
+    const testsCard = s.tests && s.tests.output ? keptOpen(h("details", { class: "card tests-card tests-" + s.tests.status }, h("summary", {}, icon("flask"), h("span", {}, t("session.tests") + " · " + testsShort(s.tests)), h("code", { class: "muted" }, s.tests.command || "")), h("pre", { class: "out" }, s.tests.output)), "tests:" + s.id) : null;
     const tl = h("div", { class: "timeline", id: "timeline" });
     (s.events || []).slice(-80).forEach((ev) => tl.appendChild(eventEl(ev)));
     const errCard = s.status === "failed" && s.error ? h("div", { class: "card err-card" }, icon("alert"), h("span", {}, s.error)) : null;
@@ -2348,7 +2398,7 @@
       ev.kind === "command" || ev.kind === "start" ? h("code", { class: "ev-cmd" }, ev.text) : ev.kind === "message" ? h("div", { class: "ev-text md", html: md((ev.text || "").slice(0, 1200)) }) : h("div", { class: "ev-text" }, lineText(ev)),
       ev.changes ? h("div", { class: "ev-files" }, ev.changes.slice(0, 12).map((c) => h("span", { class: "chg chg-" + c.change }, h("b", {}, t("chg." + c.change)), h("code", {}, c.path))))
         : ev.files ? h("div", { class: "ev-files" }, ev.files.slice(0, 12).map((f) => h("code", {}, f))) : null,
-      ev.kind === "command" && ev.output ? h("details", { class: "ev-out" }, h("summary", {}, t("ev.output")), h("pre", {}, ev.output)) : null);
+      ev.kind === "command" && ev.output ? keptOpen(h("details", { class: "ev-out" }, h("summary", {}, t("ev.output")), h("pre", {}, ev.output)), "ev:" + (ev.ts || "") + ":" + String(ev.text || "").slice(0, 60)) : null);
     return h("div", { class: "ev k-" + ev.kind + (bad ? " bad" : "") }, h("span", { class: "ev-dot" }, icon(ic)), body);
   }
   function updateNow(ev) {
@@ -2398,7 +2448,7 @@
     const browsable = S.sessions.filter((s) => ["codex", "pi"].includes(s.harness));
     const target = browsable.find((s) => s.status === "running") || browsable[0];
     const browserBtn = h("button", { class: "btn ghost small home-browser", type: "button", onclick: () => {
-      if (target) location.hash = "#/browser/" + target.id; else toast(t("browser.nosession"));
+      if (target) location.hash = "#/browser/" + target.id; else sheet(t("browser.title"), [h("p", { class: "hint" }, t("browser.nosession"))]);
     } }, icon("globe"), t("browser.title"));
     const n = needsCount();
     const body = h("div", { class: "page home" },
@@ -2436,7 +2486,7 @@
       : key.days_left < 0 ? t("dash.key.expired") : t("home.key.days", { n: key.days_left });
     host.replaceChildren(h("a", { class: "home-api-grid", href: "#/usage", "aria-label": t("usage.open") },
       h("div", { class: "home-api-cell" }, h("b", {}, num(today.calls || 0)), h("span", {}, t("home.calls")),
-        h("div", { class: "home-spark", "aria-hidden": "true" }, week.map((d) => h("i", { style: { height: Math.max(8, (d.calls || 0) / peak * 100) + "%" } })))),
+        h("div", { class: "home-spark", "aria-hidden": "true" }, week.map((d) => h("i", { class: d.calls ? "" : "zero", style: { height: (d.calls ? Math.max(12, d.calls / peak * 100) : 8) + "%" } })))),
       h("div", { class: "home-api-cell" }, h("b", {}, (slots.in_use || 0) + " / " + (slots.count || 0)), h("span", {}, t("home.slots")),
         h("div", { class: "home-slots", "aria-hidden": "true" }, Array.from({ length: Math.min(30, slots.count || 0) }, (_, i) => h("i", { class: i < slots.in_use ? "on" : "" })))),
       h("div", { class: "home-api-cell" }, h("div", { class: "home-key", "aria-hidden": "true" }, icon("calendar")),
@@ -2687,7 +2737,20 @@
       w.title ? h("div", { class: "w-title" }, w.title) : null);
     if (w.type === "stat") append(card, [h("div", { class: "w-value" }, String(w.value), w.unit ? h("span", { class: "w-unit" }, w.unit) : null), w.note ? h("div", { class: "w-note" }, w.note) : null]);
     else if (w.type === "progress") append(card, [h("div", { class: "w-value" }, w.value + "%"), h("div", { class: "w-bar" }, h("span", { style: { width: Math.max(0, Math.min(100, w.value)) + "%" } })), w.note ? h("div", { class: "w-note" }, w.note) : null]);
-    else if (w.type === "list") card.appendChild(h("ul", { class: "w-items" }, (w.items || []).map((it) => h("li", { class: "tone-" + (it.tone || "neutral") }, h("span", { class: "li-dot" }), h("span", { class: "li-text" }, it.text), it.meta ? h("span", { class: "li-meta" }, it.meta) : null))));
+    else if (w.type === "list") card.appendChild(h("ul", { class: "w-items" }, (w.items || []).map((it, i) => {
+      // Items with done are a checklist: the user ticks them right on the board (saved for the bot to see).
+      if (typeof it.done === "boolean") {
+        const cb = h("input", { type: "checkbox", checked: it.done, onchange: async () => {
+          cb.disabled = true;
+          try { const j = await api("/api/dashboard/tick", { id: w.id, index: i, done: cb.checked }); S.dashboard = j.dashboard; li.classList.toggle("done", cb.checked); }
+          catch (e) { cb.checked = !cb.checked; fail(e); } finally { cb.disabled = false; }
+        } });
+        const li = h("li", { class: "check tone-" + (it.tone || "neutral") + (it.done ? " done" : "") },
+          h("label", { class: "li-check" }, cb, h("span", { class: "li-text" }, it.text)), it.meta ? h("span", { class: "li-meta" }, it.meta) : null);
+        return li;
+      }
+      return h("li", { class: "tone-" + (it.tone || "neutral") }, h("span", { class: "li-dot" }), h("span", { class: "li-text" }, it.text), it.meta ? h("span", { class: "li-meta" }, it.meta) : null);
+    })));
     else if (w.type === "note") card.appendChild(h("p", { class: "w-text" }, w.text));
     else if (w.type === "table") card.appendChild(h("div", { class: "w-table-wrap" }, h("table", { class: "w-table" }, h("thead", {}, h("tr", {}, w.columns.map((c) => h("th", {}, c)))), h("tbody", {}, w.rows.map((r) => h("tr", {}, r.map((c) => h("td", {}, c))))))));
     else if (w.type === "bars") {
@@ -3179,7 +3242,7 @@
       } catch (e) { out.innerHTML = ""; fail(e); }
     };
     btn.addEventListener("click", run);
-    input.addEventListener("keydown", (e) => { if (e.key === "Enter") run(); });
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !imeEnter(e)) run(); });
     const el = h("div", { class: "card form archive-card" }, h("div", { class: "card-h row" }, icon("archive"), h("span", {}, t("archive.title")), countEl),
       h("p", { class: "lead-text" }, t(b.orchestrator ? "archive.d.lead" : "archive.d", { name: b.name })),
       h("div", { class: "arc-search" }, input, btn), semEl, out);
@@ -3250,7 +3313,7 @@
     const addBtn = h("button", { class: "btn ghost", type: "button" }, icon("plus"), t("bot.memory.add"));
     const raw = autosize(h("textarea", { class: "input mono", rows: "4", spellcheck: "false" }), 320);
     const rawSave = h("button", { class: "btn ghost", type: "button" }, icon("memory"), t("bot.memory.save"));
-    const today = () => new Date().toISOString().slice(0, 10);
+    const today = () => ymd(new Date());   // the PC's local date (toISOString is UTC: the day before in Japan until 9:00)
     const save = async (next) => {
       try { const j = await api("/api/bots/" + b.id + "/memory", { text: next }); text = j.memory || ""; paint(); toast(t("bot.saved")); }
       catch (e) { fail(e); }
@@ -3272,7 +3335,7 @@
     };
     const add = () => { const v = addIn.value.trim(); if (!v) return; addIn.value = ""; save((text.trim() ? text.trimEnd() + "\n" : "") + "- [" + today() + "] " + v + "\n"); };
     addBtn.addEventListener("click", add);
-    addIn.addEventListener("keydown", (e) => { if (e.key === "Enter") add(); });
+    addIn.addEventListener("keydown", (e) => { if (e.key === "Enter" && !imeEnter(e)) add(); });
     rawSave.addEventListener("click", () => save(raw.value));
     const tidyBtn = h("button", { class: "btn ghost small", type: "button", onclick: async () => {
       tidyBtn.disabled = true;
@@ -3287,6 +3350,9 @@
     const el = h("div", { class: "card form memory" },
       h("h3", { class: "card-h" }, icon("memory"), t("bot.memory.title", { name: b.name }), count),
       h("p", { class: "hint" }, t("bot.memory.hint")), list,
+      // Notes about the user are shared by every bot and kept in Settings, not in one bot's notes.
+      h("a", { class: "mem-shared", href: "#/settings", onclick: () => { setTimeout(() => { const y = document.getElementById("set-you"); if (y) y.scrollIntoView({ block: "start" }); }, 80); } },
+        icon("users"), h("span", {}, t("bot.memory.shared"))),
       h("div", { class: "mem-add" }, addIn, addBtn),
       h("div", { class: "mem-foot" }, h("details", { class: "mem-raw" }, h("summary", {}, t("bot.memory.raw")), raw, rawSave), tidyBtn, clearBtn));
     const load = () => api("/api/bots/" + b.id + "/memory").then((j) => { text = j.memory || ""; limit = j.limit || 0; paint(); }).catch(() => {});
@@ -3330,12 +3396,21 @@
       try { const j = await api("/api/profile", { text: you.value }); you.value = j.text; youFit(); toast(t("settings.you.saved")); } catch (e) { fail(e); }
     } }, icon("check"), t("common.save"));
     api("/api/profile").then((j) => { you.value = j.text || ""; youMax = j.limit || 0; you.dispatchEvent(new Event("input")); youFit(); }).catch(() => {});
-    const body = h("div", { class: "page" },
-      h("div", { class: "card form" }, h("h3", { class: "card-h" }, icon("globe"), t("settings.lang")), langSeg),
+    const jump = (id, key) => h("button", { type: "button", class: "chip", onclick: () => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      if (el.tagName === "DETAILS") { el.open = true; advancedOpen = true; }
+      el.scrollIntoView({ behavior: "smooth", block: "start" });
+    } }, t(key));
+    const body = h("div", { class: "page settings-page" },
+      h("nav", { class: "settings-jump", "aria-label": t("settings.jump") },
+        jump("set-look", "settings.jump.look"), jump("set-you", "settings.you"), jump("set-notify", "settings.notify"),
+        jump("set-models", "settings.models"), jump("set-mcp", "mcp.title"), jump("set-search", "settings.search"), jump("set-advanced", "adv.title")),
+      h("div", { class: "card form", id: "set-look" }, h("h3", { class: "card-h" }, icon("globe"), t("settings.lang")), langSeg),
       h("div", { class: "card form" }, h("h3", { class: "card-h" }, icon("sun"), t("settings.theme")), themeSeg),
       h("div", { class: "card form" }, h("h3", { class: "card-h" }, icon("spark"), t("settings.icons")), iconSeg),
-      h("div", { class: "card form" }, h("h3", { class: "card-h" }, icon("users"), t("settings.you"), youCount), h("p", { class: "hint" }, t("settings.you.note")), you, youSave),
-      h("div", { class: "card form" }, h("h3", { class: "card-h" }, icon("bell"), t("settings.notify")), pushState, needOn, toggles, h("p", { class: "hint" }, t("settings.notify.three"))),
+      h("div", { class: "card form", id: "set-you" }, h("h3", { class: "card-h" }, icon("users"), t("settings.you"), youCount), h("p", { class: "hint" }, t("settings.you.note")), you, youSave),
+      h("div", { class: "card form", id: "set-notify" }, h("h3", { class: "card-h" }, icon("bell"), t("settings.notify")), pushState, needOn, toggles, h("p", { class: "hint" }, t("settings.notify.three"))),
       h("div", { class: "card form" }, h("h3", { class: "card-h" }, icon("phone"), t("phone.title")), h("p", { class: "hint" }, t("phone.settings.body")),
         h("a", { class: "btn ghost", href: "#/phone" }, t("phone.open"), icon("right"))),
       h("div", { class: "card form" }, h("h3", { class: "card-h" }, icon("sail"), t("settings.install")), h("p", { class: "hint" }, t("settings.install.body")), installBtn()),
@@ -3377,7 +3452,7 @@
         : h("p", { class: "hint" }, t("mcp.fromconfig")));
     paint = (servers) => list.replaceChildren(...(servers.length ? servers.map(row) : [h("p", { class: "hint" }, t("mcp.none"))]));
     api("/api/mcp").then((j) => paint(j.servers)).catch(() => paint([]));
-    return h("div", { class: "card form" }, h("h3", { class: "card-h" }, icon("layers"), t("mcp.title")),
+    return h("div", { class: "card form", id: "set-mcp" }, h("h3", { class: "card-h" }, icon("layers"), t("mcp.title")),
       h("p", { class: "hint" }, t("mcp.body")), list,
       h("button", { class: "btn ghost", type: "button", onclick: () => mcpAddSheet(paint) }, icon("plus"), t("mcp.add")));
   }
@@ -3399,8 +3474,11 @@
     const fields = {
       json: [field(t("mcp.json"), json), h("p", { class: "hint" }, t("mcp.json.hint"))],
       command: [field(t("mcp.name"), name), field(t("mcp.command"), command), field(t("mcp.env"), env), h("p", { class: "hint" }, t("mcp.env.hint"))],
-      url: [field(t("mcp.name"), name), field(t("mcp.url"), url), field(t("mcp.token"), token)],
+      url: [null, field(t("mcp.url"), url), field(t("mcp.token"), token)],
     };
+    // One name input moves between the "command" and "url" lists (a DOM node can only be in one place).
+    const nameRow = fields.command[0];
+    fields.url[0] = nameRow;
     const box = h("div", { class: "mcp-fields" });
     const show = () => { box.replaceChildren(...fields[mode]); status.textContent = ""; };
     const go = h("button", { class: "btn primary", type: "button" }, icon("check"), t("mcp.addgo"));
@@ -3440,7 +3518,10 @@
   function modelDescription(ref, kind="chat") {
     const m=(S.models || []).find(x=>x.name===(ref || (S.routing || {})[kind]));
     // Snapscribe shows only its product name ("Snapscribe 1"), so the model behind it can change.
-    return m ? (m.kind === "snapscribe" ? m.label : m.model + " · " + (m.provider_label || m.provider)) : (ref || "");
+    if (!m) return ref || "";
+    if (m.kind === "snapscribe") return m.label;
+    const provider = m.provider_label || m.provider || "";
+    return [m.model, provider].filter(Boolean).join(" · ") || m.label || m.name;
   }
 
   // While RustXNG is being downloaded or started, ask the PC every 2 s and show the result.
@@ -3454,7 +3535,8 @@
         S.search = j.search;
         const st = (j.search.rustxng || {}).state;
         if (st === "installing" || st === "starting") { rustxngTimer = setTimeout(tick, 2000); return; }
-        if (location.hash.startsWith("#/settings")) render();
+        // Redraw only the search card, so a key or note being typed elsewhere on the page is kept.
+        if (location.hash.startsWith("#/settings")) { const old = document.getElementById("set-search"), card = searchCard(); if (old && card) old.replaceWith(card); else if (!typingIn($("#app"))) render(); }
         if (st === "ready") toast(t("settings.search.rustxng.ready"));
       } catch (e) { /* the next visit to Settings shows the state */ }
     };
@@ -3509,7 +3591,7 @@
         } }, icon(busy ? "clock" : "search"), t(busy ? "settings.search.rustxng.busy" : rx.installed ? "settings.search.rustxng.start" : "settings.search.rustxng.install")));
       if (busy) watchRustxng();
     }
-    return h("div", { class: "card form search-card" }, h("h3", { class: "card-h" }, icon("search"), t("settings.search")),
+    return h("div", { class: "card form search-card", id: "set-search" }, h("h3", { class: "card-h" }, icon("search"), t("settings.search")),
       h("div", { class: "search-order" }, rows),
       rxBox,
       rxProfile,
@@ -3528,21 +3610,30 @@
     const actions = (m) => {
       const uses = m.default_for || [];
       const out = [];
-      if (models.length > 1 && !uses.includes("chat")) out.push(h("button", { class: "btn ghost small", type: "button",
+      // "Make default" gives the model every job it can do (an app on this PC cannot run SnapCode).
+      const jobs = m.cli ? ["default", "chat", "session", "background"] : ["default", "chat", "session", "codex", "background"];
+      if (models.length > 1 && jobs.some((k) => !uses.includes(k))) out.push(h("button", { class: "btn ghost small", type: "button",
         onclick: () => run({ action: "default", name: m.name }, t("settings.models.defaulted", { name: m.label })) }, icon("check"), t("settings.models.makedefault")));
       if (!uses.length && m.removable !== false) out.push(h("button", { class: "btn ghost small", type: "button", onclick: async () => {
         if (await confirmSheet(t("settings.models.remove.title", { name: m.label }), t("settings.models.remove.body"), t("settings.models.remove"))) run({ action: "remove", name: m.name });
       } }, icon("trash"), t("settings.models.remove")));
       return out.length ? h("div", { class: "model-actions" }, out) : null;
     };
-    return h("div", { class: "card form models" }, h("h3", { class: "card-h" }, icon("brain"), t("settings.models")),
+    return h("div", { class: "card form models", id: "set-models" }, h("h3", { class: "card-h" }, icon("brain"), t("settings.models")),
       h("div", { class: "model-rows" }, models.map((m) => h("div", { class: "model-row" },
-        h("div", { class: "model-main" }, h("b", {}, m.label), h("span", { class: "muted" }, (m.kind === "snapscribe" ? m.provider_label : m.provider + " · " + m.model) + " · " + t("settings.models.ctx", { n: m.context_limit % 1024 === 0 ? (m.context_limit / 1024) + "K" : num(m.context_limit) }))),
+        h("div", { class: "model-main" }, h("b", {}, m.label), h("span", { class: "muted" },
+          [m.kind === "snapscribe" ? m.provider_label : (m.cli ? m.provider_label || m.provider : m.provider), m.kind === "snapscribe" ? "" : m.model,
+           t("settings.models.ctx", { n: m.context_limit >= 1000 ? Math.round(m.context_limit / 1000) + "K" : num(m.context_limit) })].filter(Boolean).join(" · "))),
         h("div", { class: "model-tags" },
           (m.default_for || []).filter((k) => k !== "default").map((k) => h("span", { class: "tag" }, t("settings.models.for." + k))),
-          h("span", { class: "tag " + (m.key_set ? "good" : "bad") }, t(m.key_set ? "settings.models.key" : "settings.models.nokey"))),
+          m.cli ? h("span", { class: "tag good" }, t("settings.models.signedin"))
+            : h("span", { class: "tag " + (m.key_set ? "good" : "bad") }, t(m.key_set ? "settings.models.key" : "settings.models.nokey"))),
         actions(m)))),
-      h("p", { class: "hint" }, t("settings.models.hint")));
+      h("p", { class: "hint" }, t("settings.models.hint")),
+      h("button", { class: "btn ghost", type: "button", onclick: () => {
+        advancedOpen = true; const el = document.getElementById("set-advanced");
+        if (el) { el.open = true; el.scrollIntoView({ behavior: "smooth", block: "start" }); }
+      } }, icon("plus"), t("settings.models.addmore")));
   }
 
   // ------------------------------------------------------------------ Advanced (Settings): other providers, AI apps
@@ -3564,7 +3655,7 @@
       catch (e) { fail(e); cb.checked = !cb.checked; }
     } });
     const facts = [t("settings.watch.model", { model: w.model, minutes: w.quiet_minutes })];
-    if (w.enabled) facts.push(t("settings.watch.stats", { checks: w.checks, asked: w.asked, woke: w.woke, cost: Number(w.cost_usd || 0).toFixed(4) }));
+    if (w.enabled && w.key_set) facts.push(t("settings.watch.stats", { checks: w.checks, asked: w.asked, woke: w.woke, cost: Number(w.cost_usd || 0).toFixed(4) }));
     return h("div", { class: "card form" }, h("h3", { class: "card-h" }, icon("spark"), t("settings.watch")),
       h("label", { class: "toggle-row" }, h("span", {}, t("settings.watch.on")), h("span", { class: "switch" }, cb, h("span", { class: "knob" }))),
       h("p", { class: "hint" }, t("settings.watch.about")),
@@ -3573,6 +3664,7 @@
       w.last_error ? h("p", { class: "hint bad-text" }, t("settings.watch.error", { why: w.last_error })) : null);
   }
 
+  let advancedOpen = false;   // stays open after adding an app (the settings page redraws)
   function advancedCard() {
     const list = h("div", { class: "cli-list" }, h("p", { class: "hint" }, h("span", { class: "spinner" })));
     let paint, viaPhone = false;
@@ -3608,7 +3700,7 @@
     };
     paint = (apps) => list.replaceChildren(...apps.map(row));
     refresh(false);
-    return h("details", { class: "card form advanced" },
+    return h("details", { class: "card form advanced", id: "set-advanced", open: advancedOpen, ontoggle: (e) => { advancedOpen = e.currentTarget.open; } },
       h("summary", { class: "card-h" }, icon("gear"), t("adv.title")),
       h("p", { class: "hint" }, t("adv.body")),
       h("h4", {}, t("adv.providers")),
@@ -3692,12 +3784,16 @@
   async function start() {
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).catch(() => {});
     S.route = parseRoute();
-    try { await load(); }
-    catch (e) {
-      if (e.status === 401) return notPaired();
-      $("#app").innerHTML = "";
-      $("#app").appendChild(h("main", { class: "gate" }, h("div", { class: "gate-card" }, h("img", { class: "gate-logo", src: "/logo.png", alt: "" }), h("h1", {}, t("err.generic")), h("p", {}, e.message))));
-      return;
+    // The phone may still be joining the network: keep trying (a little slower each time) instead of stopping.
+    for (let wait = 1000; ; wait = Math.min(wait * 2, 15000)) {
+      try { await load(); break; }
+      catch (e) {
+        if (e.status === 401) return notPaired();
+        $("#app").innerHTML = "";
+        $("#app").appendChild(h("main", { class: "gate" }, h("div", { class: "gate-card" }, h("img", { class: "gate-logo", src: "/logo.png", alt: "" }),
+          h("h1", {}, t("err.generic")), h("p", {}, e.message), h("p", { class: "hint" }, h("span", { class: "spinner" }), " " + t("err.retrying")))));
+        await new Promise((r) => setTimeout(r, wait));
+      }
     }
     render();
     connect();

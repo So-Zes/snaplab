@@ -53,7 +53,7 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #0E0F13; --bg-2: #121318; --surface: #17181E; --surface-2: #1E2027; --ink: #F3F3F5; --ink-2: #C9CBD2;
-    --muted: #A3A6B0; --line: #25272F; --line-2: #2E3039; --brand: #FF3B4E; --brand-ink: #FF6B7A; --brand-soft: #3A141A;
+    --muted: #A3A6B0; --line: #25272F; --line-2: #3A3D48; --brand: #FF3B4E; --brand-ink: #FF6B7A; --brand-soft: #3A141A;
     --good: #2BC596; --good-soft: #10312A; --warn: #F4B23B; --warn-soft: #362A10; --bad: #FF6FA0; --bad-soft: #3A1426;
     --info: #6C9BFF; --info-soft: #172443; --idle: #9AA0AC; --idle-soft: #22252D;
     --shadow-1: 0 1px 2px rgba(0, 0, 0, .3); --shadow-2: 0 1px 2px rgba(0, 0, 0, .3), 0 10px 30px -10px rgba(0, 0, 0, .55);
@@ -63,7 +63,7 @@
 }
 :root[data-theme="dark"] {
     --bg: #0E0F13; --bg-2: #121318; --surface: #17181E; --surface-2: #1E2027; --ink: #F3F3F5; --ink-2: #C9CBD2;
-    --muted: #A3A6B0; --line: #25272F; --line-2: #2E3039; --brand: #FF3B4E; --brand-ink: #FF6B7A; --brand-soft: #3A141A;
+    --muted: #A3A6B0; --line: #25272F; --line-2: #3A3D48; --brand: #FF3B4E; --brand-ink: #FF6B7A; --brand-soft: #3A141A;
     --good: #2BC596; --good-soft: #10312A; --warn: #F4B23B; --warn-soft: #362A10; --bad: #FF6FA0; --bad-soft: #3A1426;
     --info: #6C9BFF; --info-soft: #172443; --idle: #9AA0AC; --idle-soft: #22252D;
     --shadow-1: 0 1px 2px rgba(0, 0, 0, .3); --shadow-2: 0 1px 2px rgba(0, 0, 0, .3), 0 10px 30px -10px rgba(0, 0, 0, .55);
@@ -253,6 +253,10 @@ html:lang(ja) .section { text-transform: none; letter-spacing: .04em; }
 .row-main { flex: 1; min-width: 0; }
 .row-top { display: flex; align-items: center; gap: 8px; }
 .row-title { font-weight: 680; font-size: 16px; display: flex; align-items: center; gap: 7px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The room name shortens with "…"; its badges (lead, group) never get cut. */
+.row-title { flex: 1 1 auto; }
+.row-title > .chip { flex: none; }
+.row-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .row-time { margin-left: auto; font-size: 14px; color: var(--muted); flex: none; }
 .row-sub { color: var(--ink-2); font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
 .row-sub.typing { color: var(--brand); font-weight: 600; display: flex; align-items: center; gap: 6px; }
@@ -318,6 +322,11 @@ html:lang(ja) .section { text-transform: none; letter-spacing: .04em; }
 .ob-foot { position: sticky; bottom: calc(var(--safe-b) + 12px); padding-top: 8px; background: linear-gradient(transparent, var(--bg) 30%); }
 .ob-note { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; color: var(--muted); margin: 0; }
 .ob-note .ic { width: 18px; height: 18px; color: var(--good); }
+.ob-more { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); padding: 4px 14px; }
+.ob-more[open] { padding-bottom: 14px; }
+.ob-more summary { cursor: pointer; font-weight: 650; padding: 10px 0; color: var(--ink-2); }
+.ob-more > * + * { margin-top: 10px; }
+.ob-body > .av.lg { align-self: center; }
 .tone-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .tone {
   text-align: left; padding: 13px 14px; border-radius: 16px; border: 1px solid var(--line-2); background: var(--surface); display: flex; flex-direction: column; gap: 3px;
@@ -336,7 +345,7 @@ html:lang(ja) .section { text-transform: none; letter-spacing: .04em; }
 
 /* ---------------------------------------------------------------- room */
 .screen-room .content { padding: calc(var(--top-h) + var(--safe-t)) 0 0; height: 100vh; height: 100dvh; overflow-y: auto; overscroll-behavior: contain;
-  padding-bottom: calc(90px + var(--safe-b)); scroll-behavior: auto; }
+  padding-bottom: calc(var(--composer-h, 90px) + 16px); scroll-behavior: auto; }
 .room-title { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; }
 .room-title > div { min-width: 0; }
 .room-name { font-weight: 720; font-size: 16px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -765,6 +774,38 @@ html:lang(ja) .lead-badge { text-transform: none; letter-spacing: 0; }
 .gate-card pre { background: var(--surface-2); padding: 10px 12px; border-radius: 12px; font-size: 14px; max-width: 100%; overflow-x: auto; margin: 6px 0 0; }
 .gate-card .btn { margin-top: 10px; }
 .gate-card [hidden] { display: none !important; }
+/* First-run setup: a left-aligned form (long hints are hard to read centred), language in the corner. */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.setup-card { max-width: 460px; text-align: left; align-items: stretch; gap: 8px; }
+.setup-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.setup-top .gate-logo { width: 72px; margin: 0; }
+.setup-lang .input { width: auto; min-width: 120px; padding: 8px 12px; min-height: 40px; }
+.setup-card h1 { margin-top: 4px; }
+.setup-card .setup-lead { margin-bottom: 6px; }
+.setup-form { display: flex; flex-direction: column; gap: 6px; }
+.setup-form > label { font-weight: 650; font-size: 14px; margin-top: 10px; }
+.setup-form .hint, .setup-apps .hint { font-size: 13.5px; color: var(--muted); }
+.setup-form .key-row { display: flex; gap: 8px; align-items: center; }
+.setup-form .key-row .input { flex: 1; min-width: 0; }
+.setup-form .key-row .btn { margin-top: 0; flex-shrink: 0; }
+.setup-form #edit-url { align-self: flex-start; margin-top: 4px; }
+.setup-more { margin-top: 8px; }
+.setup-more summary { cursor: pointer; font-weight: 600; color: var(--ink-2); padding: 6px 0; }
+.setup-compat { display: flex; flex-direction: column; gap: 6px; padding-top: 6px; }
+.setup-compat > label:not(.check-row) { font-weight: 600; font-size: 14px; margin-top: 6px; }
+.setup-compat .check-row { padding: 8px 4px; min-height: 0; font-weight: 500; }
+.setup-compat .check-row + .check-row { border-top: 0; }
+.setup-apps { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.setup-or { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; }
+.setup-or::before, .setup-or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.setup-apps h2 { font-size: 17px; margin: 4px 0 0; }
+.setup-app-list { display: flex; flex-direction: column; gap: 8px; }
+.setup-app { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface-2); }
+.setup-app .setup-app-text { flex: 1; min-width: 0; }
+.setup-app b { display: block; }
+.setup-app small { color: var(--muted); }
+.setup-app .btn { margin-top: 0; flex-shrink: 0; }
+.gate-card .input { border-color: var(--line-2); }
 
 @media (min-width: 720px) {
   .kpis { grid-template-columns: repeat(4, 1fr); }
@@ -1529,3 +1570,78 @@ button.ubar:focus-visible { outline: 2px solid var(--chart); outline-offset: 1px
 .rustxng-box, .rustxng-profile { display: grid; gap: 8px; }
 .rustxng-box .bad-text { color: var(--bad, #c0392b); }
 .card .hint.bad-text { color: var(--bad); }
+
+/* Settings: a row of jumps to the sections (the page is long), and room under the top bar when jumping. */
+.settings-jump { display: flex; gap: 6px; overflow-x: auto; padding: 2px 2px 6px; scrollbar-width: none; }
+.settings-jump::-webkit-scrollbar { display: none; }
+.settings-jump .chip { flex: none; cursor: pointer; }
+.settings-page > .card { scroll-margin-top: calc(var(--top-h) + var(--safe-t) + 12px); }
+
+/* iPhone zooms into any field with text under 16px and stays zoomed: fields on touch screens use 16px. */
+@media (pointer: coarse) { .input, .input.mono, .qcard-free .input, .bp-url, .composer-input { font-size: 16px; } }
+
+/* Dashboard folds: the fold already names the section, so the card inside does not repeat its title
+   (its buttons, such as "add", stay). */
+.dash-fold > .card > .card-h:not(:has(button, a)) { display: none; }
+.dash-fold > .card > .card-h > .ic, .dash-fold > .card > .card-h > span:first-of-type { display: none; }
+/* A board with one card uses the whole width instead of leaving the right half empty. */
+.board > :only-child, .board > .board-invite { grid-column: 1 / -1; }
+/* Small things from the review: a compact "tools" tag, and calmer bubbles for your own messages. */
+.mcp-main .tag { justify-self: start; width: fit-content; }
+.msg.me .bubble { background: var(--me-bg); color: var(--me-ink); box-shadow: none; border: 1px solid var(--me-line); }
+.msg.me .bubble a { color: var(--brand-ink); }
+.msg.me .bubble code { background: color-mix(in srgb, var(--me-ink) 10%, transparent); }
+:root { --me-bg: #FBE3E1; --me-ink: #3A1016; --me-line: #F3CFCB; }
+:root[data-theme="dark"] { --me-bg: #3A1D23; --me-ink: #F6E7E9; --me-line: #4C262E; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --me-bg: #3A1D23; --me-ink: #F6E7E9; --me-line: #4C262E; } }
+/* Week chart on Home: every day has a faint bar, so one busy day still reads as a chart. */
+.home-spark i { min-height: 3px; }
+.home-spark i.zero { opacity: .25; background: var(--line-2); }
+/* Face picker: the "use this face" bar is solid, so faces do not show through behind it. */
+.face-save { background: var(--surface); padding: 10px 0 calc(var(--safe-b) + 6px); box-shadow: 0 -10px 16px -12px rgba(0,0,0,.25); z-index: 2; }
+/* Onboarding on a PC: the button sits under the form instead of at the bottom of a tall window. */
+@media (min-width: 900px) and (min-height: 700px) { .ob { min-height: 0; padding-top: 48px; } .ob-body { flex: none; } }
+/* Health sheet: room above the tab bar. */
+.health-rows { padding-bottom: 8px; }
+
+/* Checklist items on the board */
+.w-items li.check { align-items: center; }
+.li-check { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; cursor: pointer; min-height: 32px; }
+.li-check input { width: 20px; height: 20px; accent-color: var(--brand); flex: none; }
+.w-items li.done .li-text { text-decoration: line-through; color: var(--muted); }
+
+.dash-card .w-items li.check { display: flex; }
+
+/* ---------------------------------------------------------------- wide screens (PC): the tabs become a rail on the
+   left, like other chat apps, and the page sits beside it instead of under a full-width bottom bar. */
+@media (min-width: 1000px) and (min-height: 560px) {
+  :root { --rail-w: 220px; }
+  .tabbar { top: 0; bottom: 0; right: auto; width: var(--rail-w); height: auto; z-index: 21;
+    grid-template-columns: 1fr; grid-auto-rows: 50px; align-content: start; gap: 4px;
+    padding: calc(var(--top-h) + var(--safe-t) + 14px) 12px 16px; border-top: 0; border-right: 1px solid var(--line); }
+  .tab { flex-direction: row; justify-content: flex-start; gap: 12px; padding: 0 14px; font-size: 15px; }
+  .tab.on::before { inset: 3px 0; }
+  .tab-dot { top: 10px; left: 30px; }
+  #app:has(> .tabbar) > .top { left: var(--rail-w); }
+  #app:has(> .tabbar) > .content { margin-left: var(--rail-w); padding-bottom: 32px; }
+  #app:has(> .tabbar) .fab { bottom: 24px; right: 28px; }
+  #app:has(> .tabbar) .page { max-width: 760px; }
+  .screen-chats .content, .screen-projects .content, .screen-bots .content { padding-bottom: 110px; }
+}
+.mem-shared { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; color: var(--brand-ink); text-decoration: none; }
+.mem-shared .ic { width: 18px; height: 18px; }
+.mem-foot > .btn { white-space: nowrap; }
+
+/* Home schedule: one compact row per run ("08:00  [face]  title"), so titles do not break and a single task
+   does not take half the screen. */
+.time-strip { flex-direction: column; overflow: visible; padding: 0; gap: 6px; }
+.time-stop { flex: none; flex-direction: row; align-items: center; gap: 12px; padding: 10px 12px; width: 100%; text-align: left;
+  border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+.time-stop time { flex: none; min-width: 3.2em; font-variant-numeric: tabular-nums; }
+.time-node { width: auto; flex: none; }
+.time-node::before { display: none; }
+.time-node .av { outline: 0; }
+.time-stop > span:last-child { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.agenda-day h3 { margin: 12px 0 8px; }
+/* Home API cells on a phone: labels may wrap between words, never one letter on its own line. */
+.home-api-cell > span { word-break: keep-all; overflow-wrap: anywhere; text-align: center; line-height: 1.3; }

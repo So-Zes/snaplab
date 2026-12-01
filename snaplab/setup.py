@@ -173,12 +173,35 @@ def _persist(app, providers, models, routing):
     return {"models": registry.view(), "routing": app.cfg["routing"]}
 
 
-def set_default(app, name):
-    """Make a model the one bots use when they have no model of their own (routing "chat")."""
+ROLES = ("default", "chat", "session", "codex", "background")
+
+
+def roles_for(app, name) -> tuple:
+    """The jobs a model can do. An app on this PC (Claude Code, Codex CLI) runs its own loop, so it can talk, run a
+    bot's session and do background work, but SnapCode needs an API it can call directly."""
+    m = app.cfg["models"].get(name) or {}
+    kind = (app.cfg["providers"].get(m.get("provider")) or {}).get("kind")
+    if kind in ("claude_cli", "codex_cli"):
+        return ("default", "chat", "session", "background")
+    return ROLES
+
+
+def set_default(app, name, role: str = ""):
+    """Make a model the default. Without a role it takes every job it can do (talking, bots' sessions, background
+    work and, for an API model, SnapCode), so an old model is no longer used anywhere and can be removed."""
     with _LOCK:
         if name not in app.cfg["models"]:
             raise LookupError("no such model")
-        routing = {**app.cfg["routing"], "chat": name}
+        allowed = roles_for(app, name)
+        if role:
+            if role not in ROLES:
+                raise ValueError("unknown job: " + role)
+            if role not in allowed:
+                raise ValueError("This model cannot do that job. SnapCode needs a model with an API key.")
+            change = (role,)
+        else:
+            change = allowed
+        routing = {**app.cfg["routing"], **{k: name for k in change}}
         return _persist(app, copy.deepcopy(app.cfg["providers"]), copy.deepcopy(app.cfg["models"]), routing)
 
 

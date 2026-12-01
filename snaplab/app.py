@@ -88,6 +88,7 @@ class App:
         self.store = Store(cfg["data_dir"])
         self.guard = Guard(extra_env=list((cfg.get("guard") or {}).get("secret_env") or []))
         self.store.guard = self.guard
+        self.store.on_problem = lambda line: self.log(line)
         self.bus = Bus()
         self.slots = Slots(cfg["slots"]["dir"], cfg["slots"]["count"], cfg["slots"].get("session_max"),
                            cfg["slots"].get("background_max") or 1)
@@ -107,6 +108,7 @@ class App:
         self.push = Push(self.store, (cfg.get("push") or {}).get("subject") or "mailto:snaplab@example.com",
                          sender=push_sender, guard=self.guard)
         self.auth = auth.AuthStore(self.store.path("auth.json"))
+        self.push.revoked = self.auth.revoked_device         # no notifications to a device whose pairing was revoked
         self.owner = auth.Owner(owner or cfg.get("owner_login"), cfg.get("tailscale_exe") or "tailscale")
         self.public_url = (cfg.get("public_url") or "").rstrip("/")
         self.proxy_token = secrets.token_urlsafe(32)
@@ -347,23 +349,24 @@ class App:
         user = scope == "user"
         from .config import limit as cap
         limit = cap(self.cfg.get("user_note_chars" if user else "memory_chars"))     # 0 (the default) = no limit
-        cur = self.store.user_note() if user else self.store.memory(bot_id)
-        if mode == "forget":
-            new, gone = mem.forget(cur, text)
-            if not gone:
-                raise ValueError("no note contains that text; nothing was removed")
-        elif mode == "replace":
-            new = text.strip() + "\n" if text.strip() else ""
-        else:
-            new = (cur.rstrip() + "\n" if cur.strip() else "") + mem.stamp_line(text) + "\n"
-        if len(new) > limit:
-            raise mem.MemoryFull(f"{'The notes about the user are' if user else 'Memory is'} full ({len(cur)}/{int(limit)} characters). "
-                                 "Nothing was saved. Rewrite them shorter with mode=\"replace\" (merge or drop old notes), "
-                                 "then add the new note.")
-        if user:
-            self.store.save_note_file(("shared", "user.md"), new)
-        else:
-            self.store.write_memory(bot_id, new, "replace", limit=limit)
+        with self.store.lock:          # read and write as one step: two rooms adding notes at once must keep both
+            cur = self.store.user_note() if user else self.store.memory(bot_id)
+            if mode == "forget":
+                new, gone = mem.forget(cur, text)
+                if not gone:
+                    raise ValueError("no note contains that text; nothing was removed")
+            elif mode == "replace":
+                new = text.strip() + "\n" if text.strip() else ""
+            else:
+                new = (cur.rstrip() + "\n" if cur.strip() else "") + mem.stamp_line(text) + "\n"
+            if len(new) > limit:
+                raise mem.MemoryFull(f"{'The notes about the user are' if user else 'Memory is'} full ({len(cur)}/{int(limit)} characters). "
+                                     "Nothing was saved. Rewrite them shorter with mode=\"replace\" (merge or drop old notes), "
+                                     "then add the new note.")
+            if user:
+                self.store.save_note_file(("shared", "user.md"), new)
+            else:
+                self.store.write_memory(bot_id, new, "replace", limit=limit)
         self.store.memory_log(bot_id if not user else "_user", f"{bot['name']} {mode}{' (about the user)' if user else ''}: {' '.join(text.split())[:400]}")
         self.archive_memory(None if user else bot_id, source_type=source_type, sources=sources)
         self.store.event("memory.write", actor=bot_id, where="user" if user else bot_id, visible_to=None if user else bot_id,
@@ -407,9 +410,7 @@ class App:
                 system_prompt: str | None = None, avatar: str | None = None) -> dict:
         lang = i18n.valid(lang)
         name = clean_name(name)
-        call_user = " ".join((call_user or "").split())[:32]
-        if not call_user:
-            raise ValueError("tell the bot what to call you")
+        call_user = " ".join((call_user or "").split())[:32]   # may stay empty: the bot then says "you"
         with self.store.lock:
             if self.store.settings().get("onboarded"):
                 raise ValueError("SnapLab is already set up")
@@ -1002,6 +1003,15 @@ class App:
             d = self.store.save_dashboard(new, by)
         self.act("dashboard", "act.dashboard", ref="dashboard", who=self.who(by))
         self.store.event("dashboard.update", actor=by, where="dashboard", data={"op": op, "widgets": [w["id"] for w in d["widgets"]]})
+        self.bus.publish("dashboard.updated", {"dashboard": d})
+        return d
+
+    def tick_dashboard(self, wid: str, index: int, done: bool) -> dict:
+        """The user ticks a checklist item on the board; the bot sees the state the next time it reads the board."""
+        with self.store.lock:
+            new = dashmod.toggle(self.store.dashboard()["widgets"], wid, index, done)
+            d = self.store.save_dashboard(new, "you")
+        self.store.event("dashboard.tick", actor="you", where="dashboard", data={"widget": wid, "item": index, "done": bool(done)})
         self.bus.publish("dashboard.updated", {"dashboard": d})
         return d
 
