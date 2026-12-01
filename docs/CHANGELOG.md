@@ -2,7 +2,14 @@
 
 Newest first. Each entry: the date, what changed, and why.
 
-## Unreleased
+## 2026-12-02 Version 1.3.0: Telegram, skills, spaces, triggers, connectors and automatic updates
+
+Why: the owner compared SnapLab with xAI's Grok Bot and Meta's Muse and chose what to add; seven workstreams were
+built side by side, put together, reviewed hands-on (Neon) and fixed. In short: talk to your bots from Telegram;
+triggers, change-only results, suggestions and goals; one-click connectors, mail and calendar, and bots that build and
+register their own tools; skills, people cards, team work and "what are you doing?"; a much better browser takeover on
+phones, saved logins filled without the model seeing them, and the owner's outbound policy; spaces (small apps) and
+phone widgets; ARM64 and Raspberry Pi; SearXNG instead of the vanished RustXNG; and SnapLab now updates itself.
 
 ### Automatic updates (2026-12-01)
 
