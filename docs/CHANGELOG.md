@@ -42,6 +42,10 @@ owner asked for Telegram as a first-class way to reach the bots ("mandatory"), w
   security, extending. Tests: `tests/test_telegram_channel.py` against a fake Bot API server
   (`tests/fake_telegram.py`), `tests/test_telegram_format.py`, `node tests/telegram_ui.mjs`; `tests/ui_harness.mjs`
   can expose extra names per test file (`makeUI([...])`).
+- Tests found on the way: `helpers.fake_credentials` emptied the environment including `SNAPLAB_NO_MODEL_DOWNLOAD`,
+  so a test app started downloading the recall model from the internet and its folder could not be removed at the
+  end (two tests failed now and then); the switch is kept now. `tests/fake_claude.py` writes UTF-8 like the real CLI
+  (on a Japanese Windows it wrote cp932, and `test_cli_errors_and_stops` failed).
 
 ## 2026-12-01 Version 1.2.2: the warning band no longer hides the page
 
