@@ -236,12 +236,25 @@ def pin_engines_off() -> list[str]:
     return [str(n) for n in names] if isinstance(names, list) and names else list(FULL_EXTRA)
 
 
+def instance_name(profile: str, contact: str = CONTACT) -> str:
+    """The name SnapLab gives SearXNG: the profile and a short fingerprint of its settings (all but the port and the
+    secret). A running SearXNG is reused only under this name, so one started with older settings (1.3.0's four extra
+    engines, a SnapLab update ago) is started again with the new ones."""
+    return _settings(profile, 0, "", contact)["general"]["instance_name"]
+
+
 def settings_text(profile: str, port: int, secret: str, contact: str = CONTACT) -> str:
     """settings.yml as JSON (YAML reads JSON), merged by SearXNG with its own defaults."""
+    return ("# Written by SnapLab (snaplab/searxng.py) from the profile chosen in Settings > Web search; changes here\n"
+            "# are replaced when the profile changes. Reference: https://docs.searxng.org/admin/settings/\n"
+            + json.dumps(_settings(profile, port, secret, contact), indent=2) + "\n")
+
+
+def _settings(profile: str, port: int, secret: str, contact: str) -> dict:
     wiki = {"name": "wikipedia", "display_type": ["infobox", "list"]}
     cfg: dict = {
         "use_default_settings": True,
-        "general": {"instance_name": f"SnapLab SearXNG ({profile})", "enable_metrics": False, "contact_url": contact},
+        "general": {"instance_name": "", "enable_metrics": False, "contact_url": contact},
         "search": {"safe_search": 0, "autocomplete": "", "formats": ["html", "json"]},
         "server": {"bind_address": "127.0.0.1", "port": port, "secret_key": secret, "limiter": False,
                    "public_instance": False, "image_proxy": False, "method": "GET"},
@@ -259,9 +272,11 @@ def settings_text(profile: str, port: int, secret: str, contact: str = CONTACT) 
             {"name": n, "disabled": False, "categories": ["general"]} for n in CLEAN[2:]]
     else:
         cfg["engines"] = [wiki]
-    return ("# Written by SnapLab (snaplab/searxng.py) from the profile chosen in Settings > Web search; changes here\n"
-            "# are replaced when the profile changes. Reference: https://docs.searxng.org/admin/settings/\n"
-            + json.dumps(cfg, indent=2) + "\n")
+    same = json.loads(json.dumps(cfg))
+    same["server"].pop("port"), same["server"].pop("secret_key")
+    fp = hashlib.sha256(json.dumps(same, sort_keys=True).encode()).hexdigest()[:8]
+    cfg["general"]["instance_name"] = f"SnapLab SearXNG ({profile} {fp})"
+    return cfg
 
 
 # ------------------------------------------------------------------ helpers
@@ -751,7 +766,7 @@ class SearXNG:
         return value
 
     def expected_name(self) -> str:
-        return f"SnapLab SearXNG ({self.profile})"
+        return instance_name(self.profile, self.contact)
 
     # ------------------------------------------------------------------ start
     def start(self, wait_s: float | None = None, restart: bool = False) -> bool:

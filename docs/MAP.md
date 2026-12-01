@@ -71,8 +71,8 @@ flowchart LR
   `BRAVE_API_KEY`).
 - `searxng.py` (2026-12-01): SearXNG on this computer, the last source. Installed in the background on the first
   start when it is missing or older than the pin (`ensure_in_background`), then started on every start; one that
-  already answers with this version and profile is reused. The source is the commit in `searxng_pin.json`, checked by
-  recomputing the git tree of GitHub's tarball against the pinned commit object; its packages come from PyPI.
+  already answers with this version and the same settings (its name carries the profile and a fingerprint of the
+  settings, `instance_name`) is reused. The source is the commit in `searxng_pin.json`, checked by recomputing the git tree of GitHub's tarball against the pinned commit object; its packages come from PyPI.
   Linux and macOS: a Python environment per commit in `~/.snaplab/searxng/` (`_Host`). Windows: its own WSL
   distribution `SnapLab-Search` with a standalone CPython, run as the account `searxng` (`_Wsl`; WSL forwards
   127.0.0.1). Listens on 127.0.0.1:29484, JSON on, limiter off, random `secret_key`. Profiles full (default),

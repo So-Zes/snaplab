@@ -17,6 +17,8 @@ removed, and updates either installed in the background while SnapLab is not wor
   inactive are not loaded by it. Measured with six real queries on this PC: 45 to 144 results from 6 to 18 engines
   instead of 21 to 39 from 3 to 4. Some engines set 20 s for themselves, so each search took 20 s;
   `outgoing.max_request_timeout` (6 s) keeps the wait at the old worst case (results of slower engines are left out).
+  SearXNG's name now carries a fingerprint of its settings (`instance_name`), so one still running from 1.3.0 is
+  started again with the new settings after the update instead of being reused.
 - **web_search, no count cap:** a bot asks for any number of results (it was 1 to 10). SearXNG reads further pages
   until the count is reached or a page adds nothing; Brave and Tavily give up to their own maximum of 20.
 - **Outbound check:** "the user wrote this value" looks at the whole chat, not only the last 200 messages.

@@ -30,10 +30,10 @@ def no_keys():
 class FakeSearXNG:
     """A SearXNG that answers /healthz, /config and /search?format=json from canned data, on 127.0.0.1."""
 
-    def __init__(self, results=None, unresponsive=None, status=200, name="SnapLab SearXNG (full)", version=None):
+    def __init__(self, results=None, unresponsive=None, status=200, name=None, version=None):
         self.results = results if results is not None else []
         self.unresponsive = unresponsive or []
-        self.status, self.name = status, name
+        self.status, self.name = status, name or searxng.instance_name("full")
         self.version = version or searxng.load_pin()["version"]
         self.requests = []
         outer = self
@@ -185,7 +185,8 @@ class SettingsFileTest(unittest.TestCase):
         self.assertIs(cfg["server"]["public_instance"], False)
         self.assertEqual(cfg["server"]["secret_key"], "s" * 64)
         self.assertEqual(cfg["general"]["contact_url"], searxng.CONTACT)
-        self.assertEqual(cfg["general"]["instance_name"], "SnapLab SearXNG (full)")
+        self.assertRegex(cfg["general"]["instance_name"], r"^SnapLab SearXNG \(full [0-9a-f]{8}\)$")
+        self.assertEqual(cfg["general"]["instance_name"], searxng.instance_name("full"))
         self.assertIn('"127.0.0.0/8"', searxng.LIMITER_TOML)
 
     def test_profiles_choose_the_engines(self):
@@ -416,15 +417,29 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual([c[0] for c in sx.backend.calls], ["settings", "stop", "start"])
 
     def test_another_profile_or_version_is_stopped_and_started_with_ours(self):
-        fake = FakeSearXNG(name="SnapLab SearXNG (clean)")
+        fake = FakeSearXNG(name=searxng.instance_name("clean"))
         self.addCleanup(fake.close)
         self.installed()
         sx = self.make(fake)
         self.assertTrue(sx.start())
         kinds = [c[0] for c in sx.backend.calls]
         self.assertEqual(kinds, ["settings", "stop", "start"])
-        self.assertIn('"SnapLab SearXNG (full)"', sx.backend.calls[0][1])
+        self.assertIn('"' + searxng.instance_name("full") + '"', sx.backend.calls[0][1])
         self.assertEqual(sx.backend.calls[2][1:], (self.pin["commit"], 29484))
+
+    def test_one_started_with_older_settings_is_started_again(self):
+        """1.3.1 turned on every engine: a SearXNG still running from 1.3.0 (same version and profile, older
+        settings) must not be reused, or the new engines would wait for the next restart of the PC."""
+        fake = FakeSearXNG(name="SnapLab SearXNG (full)")          # the name 1.3.0 gave it
+        self.addCleanup(fake.close)
+        self.installed()
+        sx = self.make(fake)
+        self.assertTrue(sx.start())
+        self.assertEqual([c[0] for c in sx.backend.calls], ["settings", "stop", "start"])
+        self.assertNotEqual(searxng.instance_name("full"), searxng.instance_name("full", "mailto:me@example.com"),
+                            "a setting that changes changes the name")
+        self.assertEqual(searxng.instance_name("full"), searxng._settings("full", 1234, "s", searxng.CONTACT)["general"]["instance_name"],
+                         "the port and the secret do not")
 
     def test_not_installed_stays_absent_and_never_downloads(self):
         sx = self.make()
