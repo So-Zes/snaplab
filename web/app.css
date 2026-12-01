@@ -1670,8 +1670,8 @@ button.ubar:focus-visible { outline: 2px solid var(--chart); outline-offset: 1px
 .search-key { display: flex; gap: 8px; flex-wrap: wrap; }
 .search-key select { flex: 0 0 auto; width: auto; }
 .search-key input { flex: 1 1 180px; min-width: 0; }
-.rustxng-box, .rustxng-profile { display: grid; gap: 8px; }
-.rustxng-box .bad-text { color: var(--bad, #c0392b); }
+.searxng-box, .searxng-profile { display: grid; gap: 8px; }
+.searxng-box .bad-text { color: var(--bad, #c0392b); }
 .card .hint.bad-text { color: var(--bad); }
 
 /* Settings: a row of jumps to the sections (the page is long), and room under the top bar when jumping. */
