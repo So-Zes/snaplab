@@ -273,6 +273,7 @@
     S.background = j.background || null; S.tasks = j.tasks || []; S.search = j.search || null; S.decisionWatch = j.decision_watch || null;
     S.formerBots = j.former_bots || [];
     S.archivedBots = j.archived_bots || [];
+    if (window.SnapSpaces) window.SnapSpaces.setList(j.spaces || []);
     S.busy = new Set(j.busy_rooms || []);
     applyTheme();
     if (S.settings.lang) S.lang = S.settings.lang;
@@ -290,6 +291,7 @@
 
   function onEvent(ev) {
     const r = S.route;
+    if (window.SnapSpaces) window.SnapSpaces.onEvent(ev);             // spaces.* events, replies to a space's questions
     switch (ev.type) {
       case "message.new": case "message.done": {
         const list = S.msgs[ev.room];
@@ -440,7 +442,7 @@
 
   // ------------------------------------------------------------------ shell
 
-  const TABS = [["chats", "chat", "nav.chats"], ["home", "sail", "nav.home"], ["dashboard", "grid", "nav.dashboard"]];
+  const TABS = [["chats", "chat", "nav.chats"], ["home", "sail", "nav.home"], ["spaces", "layout", "spaces.tab"], ["dashboard", "grid", "nav.dashboard"]];
 
   function avatar(b, size) {
     if (!b) return h("span", { class: "av " + (size || "") }, "?");
@@ -822,8 +824,11 @@
     if (!S.settings.tour_done && !viaPhone()) setTimeout(showTour, 600);
     const r = S.route;
     if (r.name !== "browser") closeBrowserStream();
+    if (r.name !== "space" && window.SnapSpaces) window.SnapSpaces.leave();      // Spaces (web/spaces.js)
     document.body.classList.toggle("in-room", r.name === "room");
     switch (r.name) {
+      case "spaces": if (window.SnapSpaces) return window.SnapSpaces.renderList(); break;
+      case "space": if (window.SnapSpaces) return window.SnapSpaces.renderSpace(r.id); break;
       case "room": return renderRoom(r.id);
       case "projects": return renderProjects();
       case "project": return renderProject(r.id);
@@ -2497,6 +2502,7 @@
       h("button", { class: "home-attention" + (n ? " has-items" : ""), type: "button", onclick: needsSheet },
         icon(n ? "inbox" : "check"), h("span", { class: "home-attention-number" }, String(n)),
         h("span", {}, t(n ? "home.decisions" : "home.clear")), icon("right")),
+      window.SnapSpaces ? window.SnapSpaces.homeSection() : null,          // spaces pinned to Home
       h("section", {}, h("div", { class: "home-heading-row" }, h("h2", { class: "home-heading" }, t("home.work")), browserBtn),
         work.length ? cards : h("div", { class: "home-empty" }, icon("sail"), h("p", {}, t("home.work.empty")))),
       homeAgenda(), h("section", {}, h("h2", { class: "home-heading" }, t("home.api")), h("div", { id: "home-usage" })));
@@ -2762,9 +2768,11 @@
     const grid = h("div", { class: "board" });
     grid.appendChild(h("div", { class: "card widget full dash-card usage-card", id: "usage-card" }));
     const shown = (d.widgets || []).filter((w) => !hidden.has("widget:" + w.id));
+    const spaceCards = window.SnapSpaces ? window.SnapSpaces.dashboardCards() : [];     // spaces pinned to the dashboard
+    spaceCards.forEach((c) => grid.appendChild(c));
     shown.forEach((w) => grid.appendChild(widgetEl(w)));
     const closed = (d.widgets || []).filter((w) => hidden.has("widget:" + w.id)).length;
-    const onlyIntro = !shown.length || (shown.length === 1 && shown[0].id === "welcome");
+    const onlyIntro = !spaceCards.length && (!shown.length || (shown.length === 1 && shown[0].id === "welcome"));
     if (onlyIntro) {
       const lead = S.bots.find((x) => x.orchestrator);
       const dm = lead && S.rooms.find((r) => r.kind === "dm" && r.bots[0] === lead.id);
@@ -2780,6 +2788,7 @@
   function widgetEl(w) {
     const card = h("div", { class: "card widget dash-card w-" + w.type + " " + (w.size === "full" ? "full" : "half") + " tone-" + (w.tone || "neutral"), "data-card": "widget:" + w.id },
       closeButton("widget:" + w.id, w.title || w.id),
+      window.SnapSpaces ? window.SnapSpaces.cardButton(w) : null,         // put this card on the phone's home screen
       w.title ? h("div", { class: "w-title" }, w.title) : null);
     if (w.type === "stat") append(card, [h("div", { class: "w-value" }, String(w.value), w.unit ? h("span", { class: "w-unit" }, w.unit) : null), w.note ? h("div", { class: "w-note" }, w.note) : null]);
     else if (w.type === "progress") append(card, [h("div", { class: "w-value" }, w.value + "%"), h("div", { class: "w-bar" }, h("span", { style: { width: Math.max(0, Math.min(100, w.value)) + "%" } })), w.note ? h("div", { class: "w-note" }, w.note) : null]);
@@ -3859,6 +3868,13 @@
     app.appendChild(h("main", { class: "gate" }, h("div", { class: "gate-card" }, h("img", { class: "gate-logo", src: "/logo.png", alt: "SnapLab" }),
       h("h1", {}, t("err.notpaired")), h("p", {}, t("err.notpaired.body")))));
   }
+
+  // Spaces (web/spaces.js, loaded before this file) draw with the same helpers.
+  if (window.SnapSpaces) window.SnapSpaces.init({
+    S, h, icon, t, api, toast, fail, sheet, confirmSheet, field, avatar, bot, relTime,
+    screen: (...a) => screen(...a), widgetEl: (w) => widgetEl(w), fab: (...a) => fab(...a), go: (x) => go(x),
+    render: () => render(), typing: () => typingIn($("#app")),
+  });
 
   async function start() {
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).catch(() => {});
