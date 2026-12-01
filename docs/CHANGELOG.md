@@ -2,6 +2,49 @@
 
 Newest first. Each entry: the date, what changed, and why.
 
+## Unreleased
+
+### Skills, people cards and teamwork (2026-12-01)
+
+Why: the owner compared SnapLab with xAI's Grok Bot (reusable skills with steps, decision rules and output
+requirements; a "chief of staff" bot that manages the others; bots passing work to each other) and Meta's Muse
+(remembers people, such as guests' dietary needs; says what it is doing and what it can access), and approved these
+for 1.3. The lead bot has full authority, including reassigning any bot's work (the owner's decision).
+
+- **Skills** (`skills.py`, [skills.md](skills.md)): a shared library of reusable procedures in the open SKILL.md
+  format (`data/skills/<name>/`, bundled files allowed). Bots see the list in their context, read a skill with
+  `read_skill`, get a matching skill's text by itself, and always have their pinned skills in full. Tools:
+  `list_skills`, `read_skill`, `save_skill` ("save what we just did as a skill"), `delete_skill`, `pin_skill`.
+  Scheduled tasks (`schedule_task` `skill`) and SnapCode (`start_session` / `send_to_session` `skills`) can be
+  told to use one. Every version goes to the archive; a deleted skill is kept aside.
+- **Skills in SnapCode**: before each Pi or Codex turn the library is copied to the workspace's
+  `.agents/skills/snaplab/` (kept out of git); skills the agent writes or changes there come back into the library.
+  Pi no longer starts with `--no-skills`: each skill folder is passed with `--skill` (project skills need project
+  trust, and jobs run with `--no-approve`). Codex gets `[skills] include_instructions = true` on the Linux workspace
+  and `include_skills_usage_instructions` in its model catalog on Windows.
+- **People cards** (`people.py`): name and aliases, relationship, preferences and other facts, contact details,
+  important dates and notes, with the last conversations that name the person. Bots use `find_person`,
+  `save_person` and `merge_people`; a fact a bot saves is also a source-backed fact (`facts.py`) citing the user's
+  messages, and a fact typed on the People screen is a verified one. When the latest message names a person, a
+  compact line about them (without contact details) is put into the bot's context. "Forget" hides a card from bots
+  and its records from recall (`Archive.search`); nothing is deleted. Every version of a card is in the archive.
+- **Teamwork** (`teamwork.py`): `team_overview` shows every bot's open work (what it is replying to, SnapCode
+  sessions, tasks and wake-ups, projects, cards waiting for the user, recent handoffs); `hand_off` gives a work item
+  to another bot (a session's follow-up, a task's bot and chat, a project's owner), wakes it with the note and the
+  context, and writes the handoff into the rooms involved and `data/handoffs.jsonl`. Every bot may hand over any
+  item (every bot has every permission); the lead bot is told it has full authority. Other features add their work
+  items with `teamwork.register` (docs/extending.md).
+- **"What are you doing / what can you access?"**: `my_status` returns the bot's live status (the reply it is
+  writing, its sessions with progress, tasks and wake-ups, waiting cards, handoffs), its tools, MCP servers, pinned
+  skills and its permissions, said plainly. A bot's screen shows the same as **Now**.
+- **Screens** (`web/teamwork.js`, loaded after `app.js`, which offers `window.snapUI` and `window.snapExt` for
+  added screens, dashboard folds, bot-screen cards and events): Skills (list, view, edit the raw SKILL.md, import a
+  SKILL.md, a folder or a .zip, delete, pin per bot), People (list, card, add and remove facts and dates, notes,
+  merge, forget and show again), Team work (every bot's open work, hand over with a note), and the Now and skills
+  cards on a bot's screen. They are reached from a new fold on the Dashboard; a scheduled task shows its skill.
+- API: `/api/skills`, `/api/people`, `/api/teamwork` (`teamwork_api.py`). Tests: `tests/test_skills_library.py`,
+  `tests/test_people_cards.py`, `tests/test_teamwork_handoff.py`, `node tests/teamwork_ui.mjs`.
+
 ## 2026-12-01 Version 1.2.2: the warning band no longer hides the page
 
 Why: found while the 1.2.1 fixes were checked on a copy of the owner's own SnapLab. When something needs attention (for

@@ -255,7 +255,8 @@ def model_catalog(app, model: str | None = None) -> dict | None:
         "visibility": "list", "supported_in_api": True, "priority": 1, "additional_speed_tiers": [],
         "service_tiers": [], "default_service_tier": None, "available_in_plans": [], "availability_nux": None,
         "upgrade": None, "minimal_client_version": "0.124.0", "model_messages": None, "base_instructions": base,
-        "include_skills_usage_instructions": False, "include_plugin_usage_instructions": False,
+        # Skills are on (SnapLab 1.3): the library is copied to the workspace's .agents/skills/snaplab (skills.py).
+        "include_skills_usage_instructions": True, "include_plugin_usage_instructions": False,
         "include_apps_usage_instructions": False, "supports_reasoning_summaries": False,
         "supports_reasoning_summary_parameter": False, "default_reasoning_summary": "none",
         "support_verbosity": False, "default_verbosity": None, "apply_patch_tool_type": "freeform",

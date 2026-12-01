@@ -83,6 +83,15 @@ tailnet, on a paired device, gets in.
   [docs/computer-use.md](docs/computer-use.md).
 - **Scheduled tasks and wake-ups.** "Every morning at 8, check …" becomes a task of that bot. A bot can also set a
   wake-up to look in on its own work later.
+- **Skills.** Reusable procedures in the open SKILL.md format (steps, decision rules, what the result must look
+  like), shared by every bot and by SnapCode (Codex and Pi). "Save what we just did as a skill" writes one; tasks and
+  sessions can be told to use one. See [docs/skills.md](docs/skills.md).
+- **People.** SnapLab remembers the people you mention: who they are to you, what they like, important dates and the
+  contact details you share. Bots see a short line about a person when you name them; "forget" hides a card
+  without deleting anything.
+- **Team work.** The lead bot sees every bot's open work and can reassign any of it; any bot can hand its work to
+  another ("this is yours now"). Ask a bot "what are you doing?" or "what can you access?" and it answers from its
+  live status, which its screen also shows as **Now**.
 - **External tools (MCP).** Add MCP servers in `config.json` (`mcp_servers`); their tools appear for bots and for
   SnapCode. See [docs/extending.md](docs/extending.md).
 - **Files and photos.** Send photos, PDFs and documents from the chat; bots read them, and SnapCode can work on them.

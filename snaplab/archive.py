@@ -488,6 +488,9 @@ class Archive:
             if pieces.strip() and pieces != query:
                 hits = self.index.search(pieces, scope, kinds=kinds, limit=limit)
         hits = [h for h in hits if scope.allows(h)]
+        people = getattr(self.app, "people", None)          # a person the user asked to forget (people.py)
+        if people is not None and hits:
+            hits = people.hidden_filter(hits)
         if mode != "all":
             groups = {}
             for h in hits:

@@ -255,7 +255,10 @@ def tools_hint(lang: str, cfg: dict | None = None) -> str:
             "lines with an id: images are shown to you when your model can see them, the newest message carries the "
             "text of readable files, and read_attachment reads the rest or looks at an image again (also a region at "
             "full resolution). To give files to SnapCode, pass their ids in files=[...] of start_session or "
-            "send_to_session; the session finds them in from_chat/.")
+            "send_to_session; the session finds them in from_chat/. "
+            "When the user tells you about a person in their life (who they are to the user, food, allergies, gift "
+            "ideas, important dates, contact details), keep it with save_person; find_person looks a person up. "
+            "Asked what you are doing or what you can access, answer from my_status.")
 
 
 def identity_lines(bot: dict, model: dict | None) -> list[str]:

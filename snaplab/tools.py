@@ -2,7 +2,9 @@
 
 Chat bots: web_search, read_page, list_projects, create_project, list_sessions, start_session, get_session,
 send_to_session, stop_session, update_dashboard, ask_user, write_memory, list_bots, read_memory, create_bot,
-assign_project and more (every bot has every chat tool; until 2026-11-21 some were the lead bot's alone).
+assign_project and more (every bot has every chat tool; until 2026-11-21 some were the lead bot's alone). The tools
+for skills, people cards and teamwork (handing work over, team_overview, my_status) are in skills.py, people.py and
+teamwork.py, mixed into Toolbox.
 "Bot only" sessions: web_search, read_page, list_files, read_file, write_file (inside the project folder, text only).
 
 Rules enforced here (not only in the prompt):
@@ -24,6 +26,10 @@ from .dialogue import session_origin
 from .memory import MemoryFull
 from .store import new_id, now_iso
 from .websearch import SearchError
+# Skills, people cards and teamwork (SnapLab 1.3): their tools live in their own modules and are mixed in below.
+from .people import PEOPLE_TOOLS, PeopleTools
+from .skills import SKILL_TOOLS, SkillTools
+from .teamwork import WORK_TOOLS, WorkTools
 
 S = {"type": "string"}
 I = {"type": "integer"}
@@ -69,7 +75,8 @@ CHAT_TOOLS = WEB_TOOLS + [
         "task_type": {"type": "string", "enum": ["code", "web", "desktop", "research"]},
         "required_files": {"type": "array", "items": S, "description": "Relative paths of required deliverables; specify these for file creation tasks."},
         "from_session": {"type": "string", "description": "Start from this session's files (same project, its last finished turn) without its conversation."},
-        "files": {"type": "array", "items": S, "description": "Ids of files from the chat (f-...) to copy into the session's workspace under from_chat/ (photos, documents, data the user sent, or delivered files)."}},
+        "files": {"type": "array", "items": S, "description": "Ids of files from the chat (f-...) to copy into the session's workspace under from_chat/ (photos, documents, data the user sent, or delivered files)."},
+        "skills": {"type": "array", "items": S, "description": "Names of skills from the library the session should use."}},
        ["project", "prompt"]),
     fn("get_session", "Check a session: status, time, tokens, last reply, changed files, test result, and progress "
                       "(turn, plan step, seconds running, seconds since the last activity, the command it started and "
@@ -81,7 +88,8 @@ CHAT_TOOLS = WEB_TOOLS + [
     fn("send_to_session", "Send a follow-up instruction to a session that is not running. It continues with its files "
                           "and its own task history.",
        {"session_id": S, "prompt": S, "test_command": {"type": "string", "description": "Optional corrected project test command. Changing BRIEF.md does not change the runner configuration. Use python3 on Linux."},
-        "files": {"type": "array", "items": S, "description": "Ids of files from the chat (f-...) to copy into the session's workspace under from_chat/ (photos, documents, data the user sent, or delivered files)."}}, ["session_id", "prompt"]),
+        "files": {"type": "array", "items": S, "description": "Ids of files from the chat (f-...) to copy into the session's workspace under from_chat/ (photos, documents, data the user sent, or delivered files)."},
+        "skills": {"type": "array", "items": S, "description": "Names of skills from the library to use for this instruction."}}, ["session_id", "prompt"]),
     fn("stop_session", "Stop a running session.", {"session_id": S}, ["session_id"]),
     fn("update_dashboard", "Change the dashboard widgets (data only, never HTML): each widget is {id, type, title, ...} "
                            "with type stat{value}, progress{value 0-100}, list{items:[{text, done?}]}, note{text}, "
@@ -139,7 +147,8 @@ CHAT_TOOLS = WEB_TOOLS + [
        {"title": S, "prompt": {"type": "string", "description": "what to do on each run, as an instruction to yourself"},
         "kind": {"type": "string", "enum": ["daily", "weekly", "every"]}, "time": S,
         "days": {"type": "array", "items": {"type": "string", "enum": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]}},
-        "every_minutes": {"type": "number", "description": "minutes between runs, any number above 0"}}, ["title", "prompt", "kind"]),
+        "every_minutes": {"type": "number", "description": "minutes between runs, any number above 0"},
+        "skill": {"type": "string", "description": "optional: a skill from the library that each run follows"}}, ["title", "prompt", "kind"]),
     fn("list_tasks", "List the scheduled tasks of every bot.", {}, []),
     fn("stop_task", "Pause, resume or delete a scheduled task.",
        {"task_id": S, "action": {"type": "string", "enum": ["pause", "resume", "delete"]}}, ["task_id", "action"]),
@@ -153,7 +162,7 @@ CHAT_TOOLS = WEB_TOOLS + [
                  "description": "current excludes replaced snapshots; historical requires as_of; all reads the raw history"},
         "as_of": {"type": "string", "description": "effective time, ISO 8601 with timezone"},
         "known_at": {"type": "string", "description": "only evidence recorded by this ISO time"}}, []),
-]
+] + SKILL_TOOLS + PEOPLE_TOOLS + WORK_TOOLS
 # Tools the lead bot had alone until 2026-11-21; every bot has them now.
 ORCHESTRATOR_TOOLS = [
     fn("read_memory", "Read another bot's long-term memory.",
@@ -166,7 +175,7 @@ ORCHESTRATOR_TOOLS = [
        {"project": S, "bot": S, "note": {"type": "string", "description": "a short message for the bot"}},
        ["project", "bot"]),
 ]
-SESSION_TOOLS = WEB_TOOLS + [t for t in CHAT_TOOLS if t["function"]["name"] in {"recall"}] + [
+SESSION_TOOLS = WEB_TOOLS + [t for t in CHAT_TOOLS if t["function"]["name"] in {"recall", "list_skills", "read_skill"}] + [
     fn("deliver_file", "Attach a file you created in this session to its final result and chat. "
        "Use a relative path. Delivery happens after the turn finishes (up to 4 GiB a file).",
        {"path": S, "caption": S}, ["path"]),
@@ -245,7 +254,7 @@ def schema_tokens(app, bot: dict, limit: int) -> int:
         base = compact_schemas(base)
     return estimate_tokens(json.dumps(base, ensure_ascii=False))
 
-class Toolbox:
+class Toolbox(SkillTools, PeopleTools, WorkTools):
     """Runs tool calls for one bot turn (chat) or one session turn."""
 
     def __init__(self, app, bot: dict, *, room: dict | None = None, session: dict | None = None, lang: str = "en",
@@ -667,7 +676,7 @@ class Toolbox:
         return ToolResult(text, images=images, chip={"detail": meta["name"]})
 
     def t_start_session(self, project: str, prompt: str, harness: str | None = None, title: str = "", required_files=None,
-                        task_type=None, from_session: str | None = None, files=None) -> ToolResult:
+                        task_type=None, from_session: str | None = None, files=None, skills=None) -> ToolResult:
         if self.report_only:
             raise ValueError('This is a result report. Do not start or repeat work.')
         p = self.app.store.project(project)
@@ -685,6 +694,9 @@ class Toolbox:
                 raise ValueError(f"session {from_session} belongs to another project; use project {source.get('project')}")
         if self.app.redactor.contains_private(prompt):
             prompt = self.app.redactor.clean(prompt)
+        if skills:                                      # skills.py: which skills of the library to use
+            from .skills import prompt_for
+            prompt += prompt_for(self.app, skills, harness)
         files = self._chat_files(files)
         fields = [["prop.f.project", p["name"]], ["prop.f.how", self._harness_label(harness or "codex")],
                   ["prop.f.instruction", prompt]]
@@ -769,7 +781,8 @@ class Toolbox:
         return ToolResult(json.dumps({"delivered": True, "attachment": meta}, ensure_ascii=False),
                           chip={"detail": meta["name"]})
 
-    def t_send_to_session(self, session_id: str, prompt: str, test_command: str | None = None, files=None) -> ToolResult:
+    def t_send_to_session(self, session_id: str, prompt: str, test_command: str | None = None, files=None,
+                          skills=None) -> ToolResult:
         if self.report_only:
             raise ValueError('This is a result report. Wait for a user follow-up.')
         s = self.app.store.session(session_id)
@@ -782,6 +795,9 @@ class Toolbox:
                                  "Report what remains and wait for the user.")
         if self.app.redactor.contains_private(prompt):
             prompt = self.app.redactor.clean(prompt)
+        if skills:                                      # skills.py: which skills of the library to use
+            from .skills import prompt_for
+            prompt += prompt_for(self.app, skills, s.get("harness"))
         p = self.app.store.project(s["project"]) or {"name": s["project"]}
         files = self._chat_files(files)
         action = {"type": "send_to_session", "session": s["id"], "prompt": prompt, "bot": self.bot["id"], "files": files}
@@ -956,18 +972,24 @@ class Toolbox:
         return ToolResult(f"{b['name']}'s memory:\n{mem or '(empty)'}", chip={"detail": b["name"]})
 
     def t_schedule_task(self, title: str, prompt: str, kind: str, time: str = "", days: list | None = None,
-                        every_minutes: int = 0) -> ToolResult:
+                        every_minutes: int = 0, skill: str = "") -> ToolResult:
         from .tasks import clean_schedule, describe
         sch = clean_schedule({"kind": kind, "time": time, "days": days or [], "every_minutes": every_minutes})
         if self.app.redactor.contains_private(prompt):
             prompt = self.app.redactor.clean(prompt)
+        if skill:
+            found = self._skills().get(skill)
+            if not found:
+                raise LookupError(f"no skill {skill!r}; list_skills shows the library")
+            skill = found["name"]
         ask = self._propose({"type": "schedule_task", "title": title, "prompt": prompt, "schedule": sch,
-                             "bot": self.bot["id"]}, "prop.schedule_task",
+                             "bot": self.bot["id"], **({"skill": skill} if skill else {})}, "prop.schedule_task",
                             [["prop.f.title", title], ["prop.f.when", "@" + describe_key(sch)], ["prop.f.instruction", prompt]],
                             detail=prompt)
         if ask:
             return ask
-        tk = self.app.tasks.create(bot_id=self.bot["id"], title=title, prompt=prompt, schedule=sch, by=self.bot["name"])
+        tk = self.app.tasks.create(bot_id=self.bot["id"], title=title, prompt=prompt, schedule=sch, by=self.bot["name"],
+                                   skill=skill)
         return ToolResult(json.dumps({"created": True, "task_id": tk["id"], "when": describe(sch), "next_run": tk["next_run"]}),
                           chip={"detail": f"{tk['title']} · {describe(sch)}"})
 
@@ -1272,7 +1294,7 @@ def label_for(name: str, args: dict) -> str:
     if name == "update_dashboard":
         ws = args.get("widgets") if isinstance(args.get("widgets"), list) else []
         return shorten(", ".join(str(w.get("title") or w.get("id") or "") for w in ws if isinstance(w, dict)), 80)
-    for key in ("query", "url", "title", "name", "project", "session_id", "path", "question", "text"):
+    for key in ("query", "url", "title", "name", "project", "session_id", "path", "question", "text", "person", "item"):
         v = args.get(key)
         if isinstance(v, str) and v.strip():
             # Cut at the end with "…", never in the middle: the label also reaches the model in a [SnapLab record]

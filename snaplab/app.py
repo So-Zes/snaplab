@@ -153,6 +153,10 @@ class App:
         from .facts import MemoryFacts
         self.ledger = StateLedger(self)
         self.facts = MemoryFacts(self)
+        from .skills import SkillLibrary                  # skills, people cards (1.3; teamwork.py needs no object)
+        from .people import People
+        self.skills = SkillLibrary(self)
+        self.people = People(self)
         self.store.on_state = self.ledger.record
         from . import migrate
         self.migration_notes = migrate.run(self)
@@ -1112,7 +1116,7 @@ class App:
                 return "note.plugin", {"tool": label, "result": text[:600]}
             if a.get("type") == "schedule_task":
                 t = self.tasks.create(bot_id=a["bot"], title=a.get("title", ""), prompt=a.get("prompt", ""),
-                                      schedule=a.get("schedule") or {}, by=proposer)
+                                      schedule=a.get("schedule") or {}, by=proposer, skill=a.get("skill") or "")
                 return "note.task_added", {"title": t["title"]}
             if a.get("type") == "create_bot":
                 b = self.create_bot(name=a["name"], role=a.get("role", ""), color=a.get("color", ""),

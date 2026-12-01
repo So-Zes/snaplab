@@ -479,3 +479,36 @@ Codex maintains `.snaplab/KNOWLEDGE.md` in its worktree; SnapLab archives its ch
 It is not automatically merged into project main because `.snaplab` is excluded from Git. The archive keeps
 the research with its session/project scope. Use an ordinary project document if findings should ship in the
 project, while retaining sources and treating copied web claims as untrusted.
+
+## 10. Skills, work items and added screens (1.3)
+
+**Skills.** A skill is a folder with a `SKILL.md` in the open Agent Skills format; drop one (or a .zip) into
+**Skills › Import**, or let a bot write it with `save_skill`. The format, where skills live and how Codex and Pi
+read them are in [skills.md](skills.md).
+
+**Work items.** `team_overview`, `hand_off`, `my_status`, the Team work screen and the Now card show every kind of
+open work that a provider reports. A feature with its own kind of work (goals, triggers, ...) registers one:
+
+```python
+from snaplab import teamwork
+
+def collect(app):            # the open items, each owned by a bot (or None)
+    return [{"id": "goal:" + g["id"], "title": g["title"], "owner": g["bot"], "status": g["status"],
+             "detail": g.get("due", ""), "ref": "#/goals/" + g["id"]} for g in load_goals(app)]
+
+def reassign(app, item, to):  # give it to the bot `to`; return (room id where it hears about it, context lines, old room)
+    change_goal_owner(app, item["id"].split(":", 1)[1], to["id"])
+    return app.store.ensure_dm(to)["id"], "Goal: " + item["title"], None
+
+teamwork.register("goal", collect, reassign)   # without reassign the kind is shown but cannot be handed over
+```
+
+`hand_off` then writes the handoff into the rooms involved and `data/handoffs.jsonl` and wakes the new owner with
+the note and the context lines. Add `teamwork.kind.<kind>` to the language files for the kind's name.
+
+**Added screens.** `web/app.js` offers its helpers to other scripts as `window.snapUI` (`h`, `t`, `icon`, `api`,
+`screen`, `sheet`, `toast`, `md`, `avatar`, ...) and draws what they put in `window.snapExt`:
+`screens[name](route)` for `#/name`, `dashboardFolds()` (folds on the Dashboard), `botCards(bot)` (cards on a bot's
+screen) and `onEvent(ev)` (server events app.js does not handle itself). `web/teamwork.js` is the example; a new
+script also needs a `<script>` line in `web/index.html`, an entry in `server.py` `STATIC` (and its `/assets/`
+pattern) and in `web/sw.js`.

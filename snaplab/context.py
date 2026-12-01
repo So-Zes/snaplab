@@ -21,6 +21,8 @@ import json
 
 from . import mcp_client
 from . import prompts
+from . import people as people_mod
+from . import skills as skills_mod
 
 DEFAULTS = {
     "target_tokens": 16000,      # measured: first token ~2.6 s for a new 16K context
@@ -129,6 +131,8 @@ def budgets(cfg: dict, limit: int, *, memory_chars: int = 4000, user_chars: int 
     out["summarize_tokens"] = max(1024, min(int(cfg["summarize_tokens"]), int(max(room, 1280) * .8)))
     out["reserve_tokens"] = min(2000, max(300, int(cap * .15)))    # the state block added after the history
     out["recall_tokens"] = min(3000, max(0, int(cap * .08)))        # lines found by auto_recall
+    out["skills_tokens"] = min(4000, max(0, int(cap * .1)))         # the skill list and pinned skills (skills.py)
+    out["teamwork_tokens"] = min(3000, max(0, int(cap * .08)))      # people named and a matching skill (people.py)
     return out
 
 
@@ -246,6 +250,7 @@ class ContextBuilder:
             "tools": "\n\n".join(x for x in (prompts.tools_hint(lang, self.app.cfg),
                                               mcp_client.prompt_block(chat_mcp),
                                               mcp_client.chat_note(getattr(self.app, "plugin_tools", None) or {})) if x),
+            "skills": skills_mod.context_block(self.app, bot, int(cfg["skills_tokens"])),
             "room": prompts.room_block(lang=lang, call_user=bot.get("call_user") or settings.get("user_name", ""),
                                        bot=bot, room=room, members=members, model=model),
             "memory": ("# Your memory (" + (f"{len(memory)}/{mem_limit} characters used" if mem_cap != float("inf")
@@ -301,8 +306,15 @@ class ContextBuilder:
             if record:
                 hist.append({"role": "user", "content": record, "record": True})
         recall_budget = int(cfg.get("recall_tokens") or 0)
+        # The people the latest message names and the skill it is clearly about (people.py, skills.py); they join
+        # the latest message below, so the history leaves room for what they really take.
+        latest_text = next((m.get("text") or "" for m in reversed(recent)
+                            if m.get("role") == "user" and (m.get("text") or "").strip()), "")
+        team_budget = int(cfg.get("teamwork_tokens") or 0)
+        people_found = people_mod.context_block(self.app, bot, latest_text, team_budget // 3)
+        skill_found = skills_mod.auto_block(self.app, bot, latest_text, team_budget - estimate_tokens(people_found))
         budget = min(int(cfg["recent_tokens"]), int(cfg["max_tokens"]) - estimate_tokens(system) - int(cfg["reserve_tokens"])
-                     - recall_budget)
+                     - recall_budget - estimate_tokens(people_found + skill_found))
         total, kept = 0, []
         for h in reversed(hist):
             total += estimate_tokens(h["content"])
@@ -343,10 +355,15 @@ class ContextBuilder:
         if latest and recall_budget:
             since = min((str(m.get("ts") or "") for m in recent if m.get("ts")), default=None)
             found, found_ids = auto_recall(self.app, room, bot, latest.get("text") or "", recall_budget, since)
-        merged[-1] = {**merged[-1], "content": state + "\n\n" + (found + "\n\n" if found else "") + merged[-1]["content"]}
+        extra = "".join(x + "\n\n" for x in (found, people_found, skill_found) if x)
+        merged[-1] = {**merged[-1], "content": state + "\n\n" + extra + merged[-1]["content"]}
         sections["state"] = state
         if found:
             sections["recall"] = found
+        if people_found:
+            sections["people"] = people_found
+        if skill_found:
+            sections["skill"] = skill_found
         messages = [{"role": "system", "content": system}] + merged
         report = {k: estimate_tokens(v) for k, v in sections.items()}
         report["history"] = sum(estimate_tokens(m["content"]) for m in merged)

@@ -37,6 +37,10 @@ def launch(req, home, folder, config_dir):
     Path(config_dir, 'mcp.json').write_text(json.dumps({'mcpServers': {'snaplab_web': {
         'url': req['mcp_url'], 'headers': {'Authorization': 'Bearer ${SNAPLAB_WEB_TOKEN}'},
         'exposure': 'direct', 'timeout': NO_TIMEOUT_S}}}), encoding='utf-8')
+    # Skills (2026-12, SnapLab 1.3): Pi loads project skills in .agents/skills only for a trusted project, and the job
+    # runs with --no-approve, so each skill folder of the workspace (SnapLab's library is in .agents/skills/snaplab)
+    # is named with --skill; explicit paths load without project trust.
+    skills = [arg for d in skill_dirs(folder) for arg in ('--skill', d)]
     binary = req.get('pi_bin', '.local/bin/pi')
     binary = str(home / binary) if not binary.startswith('/') else binary
     package = home / '.local/lib/node_modules/@earendil-works/pi-coding-agent/dist/index.js'
@@ -52,10 +56,26 @@ export default function(pi) {
 """
     Path(config_dir, 'pi-safety.mjs').write_text(safety, encoding='utf-8')
     return [binary, '--offline', '--no-approve', '-e', '/codex-config/pi-safety.mjs', '--mode' , 'json', '--print', '--provider', 'snaplab', '--model', req['model'],
-            '--thinking', req['effort'], '--no-session', '--no-extensions', '--no-skills',
+            '--thinking', req['effort'], '--no-session', '--no-extensions', *skills,
             '--no-prompt-templates', '-e', 'builtin:mcp',
             '--tools', 'read,bash,edit,write,mcp__snaplab_web__*',
             '--append-system-prompt', req['instructions']]
+
+
+def skill_dirs(folder, depth=6):
+    """Folders with a SKILL.md under the job's .agents/skills (not hidden, not links), for Pi's --skill."""
+    import os
+    from pathlib import Path
+    root = Path(folder, '.agents', 'skills')
+    if root.is_symlink() or not root.is_dir() or Path(folder, '.agents').is_symlink():
+        return []
+    out = []
+    for here, dirs, names in os.walk(root):
+        level = len(Path(here).relative_to(root).parts)
+        dirs[:] = sorted(d for d in dirs if not d.startswith('.') and not Path(here, d).is_symlink()) if level < depth else []
+        if level and 'SKILL.md' in names and not Path(here, 'SKILL.md').is_symlink():
+            out.append(str(here))
+    return out
 
 
 _PI_CALLS = {}   # toolCallId -> what was started, so the finished record says which command it was

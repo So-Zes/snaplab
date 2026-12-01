@@ -329,3 +329,22 @@ do-not-use feature. The synthetic evaluation runner does not load the live confi
 - Uploaded images are served with their detected MIME type, `nosniff` and `no-store`. They are excluded
   from service-worker caching. A revoked pairing cannot fetch them again. Images already visible on a
   device stay visible until that page is replaced, as with other displayed app content.
+
+## Skills, people cards and handoffs (1.3)
+
+- **Skills are instructions that bots follow.** Each skill records who wrote it and where from (a bot, a room, a
+  SnapCode session, an import), and whether web material had been read before it was written; a skill written by
+  SnapCode (which has the Internet) says so in every bot's skill list. No card is asked for by default, as with
+  memory; text files of a skill are cleaned of secret values, and a binary file holding one is refused. Every
+  version is kept in the archive, and a deleted skill is kept aside in `data/skills-deleted/`.
+- **SnapCode and skills.** The library is copied into the job's workspace (`.agents/skills/snaplab/`), like any
+  workspace file: the transfer checks for secret values and private words still apply. Pi loads exactly the skill
+  folders SnapLab names with `--skill`; project trust stays off (`--no-approve`). Codex on the Linux workspace sees
+  only the job's files. Codex on Windows (`codex.backend` "local") also reads the skills in the PC user's own
+  `~/.agents/skills`, if any, because Codex reads that folder itself.
+- **People cards** keep what the user and bots wrote about people. Contact details stay on the card: the compact
+  lines put into a bot's context when a person is named leave them out; `find_person` shows the whole card.
+  "Forget" hides a card from every bot and its records from recall; nothing is deleted, and the user can show it
+  again.
+- **Handoffs** change who owns a session's follow-up, a task or a project; they never run anything by themselves.
+  Each one is written into the rooms involved and `data/handoffs.jsonl`.
