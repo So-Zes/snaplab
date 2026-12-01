@@ -2,6 +2,47 @@
 
 Newest first. Each entry: the date, what changed, and why.
 
+## Unreleased
+
+### Telegram channel (2026-12-01)
+
+Why: the owner and the people he works with live in Telegram. After comparing SnapLab with other bot products the
+owner asked for Telegram as a first-class way to reach the bots ("mandatory"), without exposing the PC to the internet.
+
+- Settings > Telegram (`#/telegram`, `GET/POST /api/telegram`): paste a bot token from @BotFather; SnapLab checks it
+  with getMe, keeps it in the OS credential store and shows the bot's @username. On/off switch, "Use another bot",
+  "Disconnect".
+- Long polling from the PC (`telegram_in.py`): no webhook, no open port. The update offset is saved after each update
+  and every post carries its update id, so restarts and update holds (polling starts with the background work, after
+  `deploy.py` releases the hold) neither repeat nor drop messages. Network trouble is waited out (1 s doubling to
+  60 s, never giving up); Telegram's "retry after" is obeyed; a webhook left by another tool is removed.
+- Linking: a one-time code (QR code, `t.me/<bot>?start=<code>` or `/start <code>`, 15 minutes). Only linked Telegram
+  accounts reach SnapLab and they act as the owner; strangers get one short polite reply. Unlink in Settings or with
+  `/unlink`.
+- Conversations: a private chat starts on the lead bot's own chat; `/rooms`, `/room <name>`, `/bots` (buttons) switch
+  it; `/new` starts afresh, `/stop` stops, `/retry` tries a failed reply again, `/help`. A Telegram group gets a new
+  SnapLab group room with every bot on the first message of a linked person (or `/room` connects it elsewhere); group
+  rules (@mentions, [SILENT]) apply and replies carry the bot's name and answer the Telegram message. Settings lists
+  connected chats and can change their room.
+- Replies (`telegram_out.py`): "typing…" while a reply is written, then the finished reply as Telegram HTML
+  (`telegram_format.py`: everything escaped, only Telegram's tags produced), split under 4096 characters; plain text
+  when Telegram refuses the formatting. Messages typed in the app are not echoed unless "Also send what I write in
+  the app" is on. Messages written in Telegram show a small Telegram mark in the app (with the sender's name when
+  several people are linked).
+- Files: photos, documents, voice notes, audio and video from Telegram become uploads of the room; files and pictures
+  bots deliver (and SnapCode results) go to Telegram as photos or documents.
+- Cards: question and approval cards arrive with buttons after the reply that asked; a button or a reply to the card
+  answers it in SnapLab, and a card answered anywhere shows its answer in every Telegram copy.
+- Notifications: "Notifications in Telegram" also sends SnapLab's push notifications to linked people's private
+  chats (not for the room that chat already shows). `push.py` gained `also`, a list of hooks for other channels.
+- Bots: when the latest message came from Telegram, the bot's latest message carries one line asking for short replies
+  without wide tables (`telegram.context_note`; shown as "Writing from Telegram" in "What this bot saw"); with several
+  linked people the history names the sender.
+- Every text sent to Telegram passes the exit guard. Docs: [telegram.md](telegram.md) (setup for everyone), MAP,
+  security, extending. Tests: `tests/test_telegram_channel.py` against a fake Bot API server
+  (`tests/fake_telegram.py`), `tests/test_telegram_format.py`, `node tests/telegram_ui.mjs`; `tests/ui_harness.mjs`
+  can expose extra names per test file (`makeUI([...])`).
+
 ## 2026-12-01 Version 1.2.2: the warning band no longer hides the page
 
 Why: found while the 1.2.1 fixes were checked on a copy of the owner's own SnapLab. When something needs attention (for

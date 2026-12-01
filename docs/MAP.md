@@ -25,6 +25,7 @@ flowchart LR
     end
   end
   app -- "OpenAI-compatible API" --> model["Snapscribe 1<br/>(or another provider)"]
+  app -- "HTTPS long polling, outgoing only<br/>(telegram*.py, optional)" --> tgapi["Telegram Bot API"]
   worker -- "model calls through a per-turn forward" --> tr
 ```
 
@@ -71,6 +72,31 @@ flowchart LR
 - `mcp_admin.py`: MCP servers added in Settings (`data/mcp_servers.json`, secrets in the OS credential store);
   each is tested before it is saved, and `app.reload_mcp(only=name)` applies a change without a restart, restarting
   only that server.
+
+### Telegram channel
+Bots reachable from Telegram ([telegram.md](telegram.md)); bots themselves know nothing of it.
+- `telegram.py`: Settings > Telegram (`GET/POST /api/telegram`, `view` / `action`): the bot token (checked with getMe,
+  kept in the OS credential store under a name per data folder, added to the exit guard, never sent back), on/off,
+  one-time link codes (`t.me/<bot>?start=<code>`, 15 minutes, only the hash is saved), linked people, chat → room
+  mappings and the options `mirror` and `notify`. State in `data/telegram.json`. Polling starts with the other
+  background work (`server.serve_forever` → `background()`), so nothing is read during an update hold (`deploy.py`).
+  `context_note` adds one line to a bot's latest message when the user wrote from Telegram; `history_text` names the
+  sender when several people are linked.
+- `telegram_in.py`: long polling (`getUpdates`, offset saved after each update; network trouble leaves the update
+  unconfirmed and backs off 1 s → 60 s without giving up; a post carries `tg.update`, so a redelivered update is not
+  posted twice). Only linked users get through; strangers get one polite reply. Commands `/rooms`, `/room`, `/bots`,
+  `/new`, `/stop`, `/retry`, `/help`, `/unlink`; card buttons and replies to card messages answer cards
+  (`chat.answer` / `chat.dismiss`). Photos, documents, voice and video become uploads (`uploads.receive`); messages are
+  posted with `chat.post(..., extra={"source": "telegram", "tg": {...}})`. A private chat starts on the lead bot's own
+  chat; a group gets a new group room with every bot.
+- `telegram_out.py`: one thread reads the bus and queues jobs, another sends. Finished bot replies (with the bot's
+  name in groups), files bots deliver, SnapCode results and start notes go to every chat mapped to the room;
+  "typing…" while a reply is written; question cards with buttons after the reply of the turn that asked, edited
+  when answered anywhere. App messages are echoed only with `mirror`; push notifications (`push.also`) only with
+  `notify`. What was sent is in `data/telegram_out.json`, and the last messages of each room are looked at again at
+  start, so a restart neither repeats nor drops a reply. Every text passes `guard.clean`.
+- `telegram_format.py`: Markdown to Telegram HTML (everything else escaped), split under 4096 characters; the
+  plain form is sent when Telegram refuses the formatting. `telegram_api.py`: the Bot API client (standard library).
 
 ### SnapCode (background work)
 - `sessions.py`: creating a session, running a turn, result cards, merging. A session works in its own git worktree
@@ -206,6 +232,8 @@ flowchart LR
 
 ### A bot's turn
 1. The user's message reaches `chat.post`. Files were uploaded first (`/api/rooms/<id>/files`) and are attached by id.
+   From Telegram, `telegram_in.py` does both (the message carries `source: "telegram"`), and `telegram_out.py` sends
+   the finished reply back.
 2. `context.py` builds the instructions, the state and the history; `uploads.expand` turns file lines into images
    and text.
 3. `agent.py` calls the model and the tools of `Toolbox` until the reply is done.
@@ -245,6 +273,7 @@ sequenceDiagram
 | `dashboard.json`, `settings.json`, `questions.json` | Dashboard, settings, question cards |
 | `archive/` | The raw archive and its search index |
 | `attachments/<id>/` | Files bots delivered and files the user sent |
+| `telegram.json`, `telegram_out.json` | The Telegram channel: switch, bot name, update offset, linked people, chats; what was sent (the token is in the OS credential store) |
 
 ## 5. Settings (config.json)
 

@@ -225,6 +225,27 @@ Web Push payloads are encrypted (RFC 8291) and signed with VAPID (RFC 8292). Onl
 browser push services are accepted. Three kinds (needs you, ready for review, failed), each can be switched
 off, and the same notice is sent once.
 
+## Telegram
+
+The Telegram channel ([telegram.md](telegram.md), `snaplab/telegram*.py`) opens nothing on the PC: SnapLab asks
+Telegram for updates over outgoing HTTPS (long polling); there is no webhook and no listening port.
+
+- The bot token is checked with `getMe`, kept in the OS credential store (one name per data folder) and added to the
+  exit guard; it is never sent to the phone, logged or put in a file. It is part of every Bot API address, so the
+  client never logs addresses and removes it from Telegram's error texts. `telegram.api_base` accepts https, or
+  http only on this PC (tests).
+- Only linked Telegram user ids reach SnapLab. Linking needs a one-time code from Settings (12 random characters,
+  15 minutes, only its SHA-256 is saved) sent from that account. Strangers get one short reply at most every ten
+  minutes in a private chat; in a group their messages and button presses are ignored.
+- **A linked person acts as the owner.** SnapLab has one user, so a linked account can talk in any room, switch to
+  any room, read what the bots answer there and answer question and approval cards. In a connected group, every
+  member can read the bots' replies.
+- Messages and replies pass through Telegram's servers like any Telegram chat. Everything sent there passes the exit
+  guard (`guard.clean`); a delivered file goes through the same checks as a download from the app, and a file the
+  user sent that holds a secret SnapLab keeps is not forwarded.
+- Telegram text is escaped before formatting is applied; only Telegram's own tags (bold, italic, code, links to
+  http(s), tg: and mailto:) are produced.
+
 ## What the phone shows of the PC
 
 Session timelines, last replies and errors pass through a display step before they are stored or sent:

@@ -284,6 +284,9 @@ class ContextBuilder:
             if m["role"] == "user" and m.get("attachments"):     # files the user sent; chat.py expands them (uploads.py)
                 from .uploads import lines
                 text = (lines(m) + "\n" + text).strip()
+            if m["role"] == "user" and m.get("source") == "telegram":   # who wrote, when several people are linked
+                from .telegram import history_text
+                text = history_text(m, text)
             mine = m["role"] == "bot" and m.get("bot") == bot["id"]
             # What the bot did besides writing (tools, cards, a cut-off reply) follows its reply as a SnapLab line on
             # the user side, so the bot never sees such notes inside its own words and does not copy them.
@@ -343,10 +346,15 @@ class ContextBuilder:
         if latest and recall_budget:
             since = min((str(m.get("ts") or "") for m in recent if m.get("ts")), default=None)
             found, found_ids = auto_recall(self.app, room, bot, latest.get("text") or "", recall_budget, since)
-        merged[-1] = {**merged[-1], "content": state + "\n\n" + (found + "\n\n" if found else "") + merged[-1]["content"]}
+        from .telegram import context_note                # the user writes from Telegram: short replies read best
+        channel = context_note(recent)
+        merged[-1] = {**merged[-1], "content": state + "\n\n" + (found + "\n\n" if found else "") + merged[-1]["content"]
+                      + ("\n\n" + channel if channel else "")}
         sections["state"] = state
         if found:
             sections["recall"] = found
+        if channel:
+            sections["telegram"] = channel
         messages = [{"role": "system", "content": system}] + merged
         report = {k: estimate_tokens(v) for k, v in sections.items()}
         report["history"] = sum(estimate_tokens(m["content"]) for m in merged)
