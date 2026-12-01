@@ -247,12 +247,8 @@ class Updater:
     # ------------------------------------------------------------------ what the screens show
     def busy(self) -> dict | None:
         """The update in progress: the runner's step, or this process preparing one."""
-        lock = self.dir / "runner.lock"
-        try:
-            pid = int(lock.read_text(encoding="utf-8").strip() or 0)
-        except (OSError, ValueError):
-            pid = 0
-        if pid and ur.alive(pid):
+        pid = ur.lock_owner(self.dir / "runner.lock")
+        if pid:
             try:
                 p = json.loads((self.dir / "progress.json").read_text(encoding="utf-8"))
             except (OSError, ValueError):

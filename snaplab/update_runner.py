@@ -530,6 +530,21 @@ def spawn(argv, cwd=None, log: Path | None = None) -> subprocess.Popen:
             out.close()
 
 
+LOCK_STALE_S = 4 * 3600          # a runner never takes this long (the workspace setup is the longest part)
+
+
+def lock_owner(lock: Path) -> int | None:
+    """The pid of the runner that holds data/updates/runner.lock, or None. A lock left by a runner that ended without
+    cleaning up (the PC was switched off) is not held, even when Windows has given its pid to another process."""
+    try:
+        if time.time() - lock.stat().st_mtime > LOCK_STALE_S:
+            return None
+        pid = int(lock.read_text(encoding="utf-8").strip() or 0)
+    except (OSError, ValueError):
+        return None
+    return pid if pid and alive(pid) else None
+
+
 def write_json(path: Path, data) -> None:
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -550,11 +565,7 @@ def main(argv=None) -> int:
     try:
         fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     except FileExistsError:
-        try:
-            other = int(lock.read_text(encoding="utf-8").strip() or 0)
-        except (OSError, ValueError):
-            other = 0
-        if alive(other):
+        if lock_owner(lock):
             return 3                      # another update is running
         lock.unlink(missing_ok=True)
         fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)

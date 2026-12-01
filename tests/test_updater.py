@@ -224,6 +224,17 @@ class VersionsAndAddressesTest(unittest.TestCase):
             self.assertFalse(ur.same_repo(url, up.OFFICIAL_REPO), url)
 
 
+class RunnerLockTest(unittest.TestCase):
+    def test_a_lock_left_by_a_runner_that_died_long_ago_is_not_held(self):
+        lock = Path(tempfile.mkdtemp(prefix="snaplab-lock-")) / "runner.lock"
+        self.assertIsNone(ur.lock_owner(lock))
+        lock.write_text(str(os.getpid()))
+        self.assertEqual(ur.lock_owner(lock), os.getpid())
+        old = time.time() - ur.LOCK_STALE_S - 60
+        os.utime(lock, (old, old))
+        self.assertIsNone(ur.lock_owner(lock), "a pid Windows gave to another process later does not hold it")
+
+
 class QuietTimeRuleTest(unittest.TestCase):
     def rule(self, **kw):
         args = dict(quiet_looks=0, need_looks=2, waiting_since=None, now=100 * 3600, wait_hours=24,
