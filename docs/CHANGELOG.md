@@ -44,6 +44,10 @@ failed with "Chromium is not installed here", and Linux had been tried only on U
   SnapCode off, as the message has always said.
 - **32-bit systems**: the workspace setup says that Codex and Chrome need 64-bit; RustXNG is not downloaded on a
   32-bit system with a 64-bit kernel (32-bit Raspberry Pi OS on a Pi 4 or 5, where `uname` says aarch64).
+- **CI** (`tools/ci/install-and-test.yml`): a `linux-arm64` job on GitHub's `ubuntu-24.04-arm` runner installs
+  everything with `install.sh`, runs `tools/ci/worker-checks.sh` (also used by the x86-64 job: the workspace's
+  sandbox, Node.js, Pi, Codex and Chrome versions, Chrome inside a job sandbox in a limited systemd scope through
+  `tools/ci/sandbox_check.py`, search by meaning with the pinned model) and the unit tests.
 
 ## 2026-12-01 Version 1.2.2: the warning band no longer hides the page
 
