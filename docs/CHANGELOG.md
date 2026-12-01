@@ -18,6 +18,10 @@ and layout faults where the seven workstreams meet.
   plan) and the Team work screen and the Now card say them in the user's language ("毎日 19:00 · 次：明日 19:00"
   instead of "every day at 19:00, next 2026-12-02T19:00:00+09:00"; states such as "active" in words). Bots still get
   the English lines; `teamwork.lean` leaves `ui` out of `team_overview` and `my_status`.
+- "Bot conversation" marks only a reply to another bot's message (`chat.latest_input`). After a handoff the user wrote
+  to the receiving bot at once; the turn the handoff woke answered both and was labelled a bot conversation. A turn
+  whose newest input is the user's message now answers the user (streamed, no [SILENT]); a handoff's own wake-up is
+  not labelled either.
 
 ### Putting the 1.3 workstreams together (2026-12-01)
 

@@ -84,6 +84,42 @@ class GoalAndTriggerWorkItemsTest(unittest.TestCase):
         note = [m for m in self.app.store.messages(room["id"]) if m.get("key") == "teamwork.handoff.received"][-1]
         self.assertNotIn("teamwork.kind", note["text"])
 
+    def test_a_reply_to_the_user_after_a_handoff_is_not_a_bot_conversation(self):
+        """Review 2026-12-01: the lead handed work to Sora, the user wrote to Sora at once, and Sora's reply (the turn the
+        handoff woke, which answered both) was labelled "Bot conversation"."""
+        from unittest.mock import patch
+        from snaplab import teamwork
+        lead_room = self.app.store.dm_room(self.lead["id"])
+        room = self.app.store.ensure_dm(self.wi)
+        with patch.object(self.app.chat, "_enqueue"):        # the turns run below, in the order the review saw
+            teamwork.handoff(self.app, "goal:" + self.goal["id"], "Wi", note="Coach this one.", actor=self.lead,
+                             source_room=lead_room["id"], origin="o-handoff")
+            self.app.chat.post(room["id"], "What should I keep in mind for Kenji?")
+        saved = self.app.chat.run_turn(room["id"], self.wi["id"], 2, origin="o-handoff")
+        self.assertEqual(saved["status"], "done")
+        self.assertFalse(saved.get("bot_conversation"))
+        # the handoff's own wake-up (no message from the user since) is the bot talking to the user too
+        with patch.object(self.app.chat, "_enqueue"):
+            teamwork.handoff(self.app, "trigger:" + self.trigger["id"], "Wi", actor=self.lead,
+                             source_room=lead_room["id"], origin="o-handoff-2")
+        saved = self.app.chat.run_turn(room["id"], self.wi["id"], 2, origin="o-handoff-2")
+        self.assertFalse(saved.get("bot_conversation"))
+
+    def test_a_reply_to_another_bot_is_still_a_bot_conversation(self):
+        from unittest.mock import patch
+        group = self.app.create_group("Team", [self.lead["id"], self.wi["id"]])
+        with patch.object(self.app.chat, "_enqueue"):
+            self.app.chat.post(group["id"], "Plan the trip together.")
+        first = self.app.chat.run_turn(group["id"], self.lead["id"], 1)
+        self.assertFalse(first.get("bot_conversation"))
+        second = self.app.chat.run_turn(group["id"], self.wi["id"], 2, origin=first["origin"])
+        self.assertTrue(second.get("bot_conversation"))
+        with patch.object(self.app.chat, "_enqueue"):
+            out = self.app.chat.message_bot(self.lead, [self.wi["id"]], "Can you check the hotel?",
+                                            source_room=self.app.store.dm_room(self.lead["id"])["id"])
+        third = self.app.chat.run_turn(out["room"], self.wi["id"], 2, origin=self.app.store.messages(out["room"])[-1]["origin"])
+        self.assertTrue(third.get("bot_conversation"))
+
     def test_work_items_carry_raw_values_for_the_screen_but_not_for_bots(self):
         self.app.goals.set_checkin(self.goal["id"], {"kind": "daily", "time": "19:00"})
         from snaplab import teamwork

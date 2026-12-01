@@ -357,6 +357,17 @@ class ChatManager:
         queued = any(item[1] == origin for item in list(self.queues[room_id].queue))
         return not queued and after and all(m.get("role") == "bot" and m.get("status") == "silent" for m in after)
 
+    def latest_input(self, room_id: str, bot_id: str) -> dict | None:
+        """The newest message this bot's turn answers: not its own, not a hint, not a hidden or unfinished reply."""
+        for m in reversed(self.store.messages(room_id, 60)):
+            role = m.get("role")
+            if role == "bot" and (m.get("bot") == bot_id or m.get("status") not in ("done",) or m.get("quiet")):
+                continue
+            if role == "system" and (m.get("hint") or m.get("work_notice")):
+                continue
+            return m
+        return None
+
     def already_answered(self, room_id: str, bot_id: str) -> bool:
         """True when this bot's latest finished reply comes after every user message and note in the room."""
         last_input = last_reply = -1
@@ -504,7 +515,15 @@ class ChatManager:
         msg = {"id": new_id("m"), "room": room_id, "role": "bot", "bot": bot_id, "ts": now_iso(), "text": "",
                "thinking": "", "tools": [], "status": "streaming", "_t0": time.perf_counter(), "_sep": False}
         msg["origin"] = origin
-        msg["bot_conversation"] = round_ > 1 or room.get("bot_only", False)
+        # A later round (a bot's message, a handoff by a bot, an assignment) is a follow-up: no streaming, [SILENT]
+        # allowed. It is labelled a bot conversation only when it answers another bot's message; a turn whose newest
+        # input is the user's message answers the user (review 2026-12-01: the user wrote right after a handoff and
+        # the reply that answered both was labelled "Bot conversation").
+        latest = self.latest_input(room_id, bot_id)
+        answers_user = bool(latest and latest.get("role") == "user")
+        followup = (round_ > 1 or bool(room.get("bot_only"))) and not answers_user
+        msg["bot_conversation"] = bool(room.get("bot_only")) or (
+            round_ > 1 and bool(latest and latest.get("role") == "bot" and latest.get("bot") != bot_id))
         gate = getattr(app, "changes", None) if scheduled else None      # 1.3: shown only when the result changed
         quiet = bool(gate and gate.quiet(origin))
         if quiet:
@@ -539,7 +558,7 @@ class ChatManager:
                     piece = "\n\n" + piece.lstrip()
                 msg["_sep"] = False
             msg["text"] += piece
-            if room.get("kind") != "group" and not msg["bot_conversation"] and not quiet:
+            if room.get("kind") != "group" and not followup and not quiet:
                 batch.add(text=piece)
             keep_draft()
 
@@ -627,7 +646,7 @@ class ChatManager:
                            max_steps=step_cap(cfg["chat"].get("max_steps")), max_tokens=reply_tokens(cfg),
                            source="chat", caller_id=room_id, bot_id=bot_id, cancel=cancel.is_set, on_reasoning=on_reasoning, on_content=on_content,
                            on_step=on_step, kind="session" if scheduled else
-                           ("followup" if msg["bot_conversation"] else "chat"),
+                           ("followup" if followup else "chat"),
                            on_wait=on_wait,
                            effort_after_tools=bot.get("after_tools_effort", cfg["api"].get("after_tools_effort")) or None, check_claims=True,
                            extra_claims=mcp_client.claim_rules(getattr(app, "plugin_tools", None)),
@@ -677,7 +696,7 @@ class ChatManager:
         if cancel.is_set() or not self.dialogue.active(origin, room_id):
             final["status"] = "stopped"
         # A scheduled run or a wake-up may also end in [SILENT] (its note says so), also in a one-to-one chat.
-        if (room.get("kind") == "group" or msg["bot_conversation"] or scheduled) and final["status"] == "done":
+        if (room.get("kind") == "group" or followup or scheduled) and final["status"] == "done":
             text = final.get("text") or ""
             if text.strip() == SILENT or (text.strip().startswith(SILENT) and len(text.strip()) < len(SILENT) + 3):
                 final["status"] = "silent"          # the bot chose to stay quiet; the phone hides it
