@@ -3165,8 +3165,9 @@
       dashboardFold("tasks", "calendar", t("task.title"), h("div", {}, tasksCard(null) || h("p", {}, t("task.empty")),
         EXT.taskCards.map((fn) => fn(null)))),
       EXT.dash.map((fn) => fn(dashboardFold)),
-      dashboardFold("team", "users", t("dash.team"), teamCard()),
-      ext("dashboardFolds") ? ext("dashboardFolds")() : null,        // Team work, Skills, People (teamwork.js)
+      // one Team fold: the bots, then Team work, Skills and People (teamwork.js teamLinks)
+      dashboardFold("team", "users", t("dash.team"), h("div", { class: "team-fold" }, teamCard(), ext("teamLinks") ? ext("teamLinks")() : null)),
+      ext("dashboardFolds") ? ext("dashboardFolds")() : null,        // folds other added scripts may give
       dashboardFold("activity", "clock", t("dash.activity"), h("div", { id: "activity-card" }, activityCard())));
     screen({ title: t("dash.title") }, body);
     renderUsageCard();

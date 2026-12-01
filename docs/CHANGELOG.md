@@ -66,6 +66,9 @@ and layout faults where the seven workstreams meet.
   - Browser panel: the View sheet's three layout buttons keep one height when a label wraps. On an upright phone the
     back, forward, reload and tabs buttons are compact, the address shows without "https://" and "www.", and while it
     is being edited it takes the whole bar and the whole address.
+- Dashboard: one "Team" fold holds the bots and then Team work, Skills and People, each with a line saying what it is
+  for (teamwork.js gives `teamLinks` instead of a second fold, "Team work, skills and people", that started with the
+  same icon).
 
 ### Putting the 1.3 workstreams together (2026-12-01)
 

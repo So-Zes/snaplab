@@ -2084,6 +2084,9 @@ h2.goal-title { font-size: 22px; line-height: 1.25; }
 .teamwork-links { display: flex; flex-direction: column; gap: 4px; }
 .teamwork-link { color: var(--ink); border-radius: 12px; }
 .teamwork-link > span:not(.ic) { flex: 1; font-weight: 650; text-align: left; }
+.teamwork-link-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.teamwork-link-text .muted { font-weight: 400; font-size: 14px; }
+.team-fold { display: flex; flex-direction: column; gap: 10px; }
 .teamwork-link > .ic { flex: none; }
 .teamwork-link + .teamwork-link::before { left: 14px; }
 /* Connectors (Settings > Connectors and the Connect card in chats; app.js connectorsCard, connectorsMsgCard). */

@@ -301,7 +301,8 @@ flowchart LR
   look, `web/sw.js` and `web/update.js` updates and draft protection. Other files can add screens and cards through
   `EXT` (routes, events, Home, the bot screen, Settings, task cards, chat cards); `web/auto.js` does so for triggers,
   goals and suggestions. `web/teamwork.js` adds the Skills, People and
-  Team work screens through `window.snapExt` (screens, dashboard folds, bot-screen cards, events).
+  Team work screens through `window.snapExt` (screens, the links under the Dashboard's Team fold `teamLinks`,
+  bot-screen cards, events).
 - `usage.py`: API usage views. `dashboard.py`: widgets bots write (list items with `done` are a checklist the user ticks: `POST /api/dashboard/tick`). `push.py`: Web Push. `avatars.py`, `icons.py`:
   faces and icons. `i18n.py`: language files for the server.
 

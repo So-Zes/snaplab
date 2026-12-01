@@ -27,18 +27,21 @@ const byText = (root, tag, text) => root.querySelectorAll(tag).find((x) => x.tex
   const { ext } = load();
   assert.deepEqual(Object.keys(ext.screens).sort(), ["people", "skills", "teamwork"]);
   assert.equal(typeof ext.botCards, "function");
-  assert.equal(typeof ext.dashboardFolds, "function");
+  assert.equal(typeof ext.teamLinks, "function");
   assert.equal(typeof ext.onEvent, "function");
 }
 
-{ // the dashboard links to Team work, Skills and People (reachable on the phone's dashboard tab and the PC's rail)
+{ // the dashboard's one Team fold: the bots, then Team work, Skills and People (review 2026-12-01: two folds started
+  // with the same icon). Reachable on the phone's dashboard tab and the PC's rail.
   const { ui } = load();
   ui.S.sessions = []; ui.S.projects = []; ui.S.tasks = []; ui.S.activity = [];
   const body = ui.dashboard();
-  const fold = body.querySelectorAll("details").find((d) => d.attrs["data-section"] === "teamwork");
-  assert.ok(fold, "a Team work fold on the dashboard");
-  const links = fold.querySelectorAll("a").map((a) => a.attrs.href);
-  assert.deepEqual(links, ["#/teamwork", "#/skills", "#/people"]);
+  const folds = body.querySelectorAll("details").filter((d) => ["team", "teamwork"].includes(d.attrs["data-section"]));
+  assert.equal(folds.length, 1, "one fold for the team");
+  const links = folds[0].querySelectorAll("a").map((a) => a.attrs.href);
+  assert.ok(links.includes("#/bot/b-00000001") && links.includes("#/bots"), "the bots are there");
+  assert.deepEqual(links.filter((x) => ["#/teamwork", "#/skills", "#/people"].includes(x)), ["#/teamwork", "#/skills", "#/people"]);
+  assert.ok(folds[0].textContent.includes("teamwork.link.work"), "each link says what it is for");
 }
 
 { // Skills: the list, the search, a skill's page, pinning, and importing a file
