@@ -20,8 +20,9 @@ const settle = () => new Promise((r) => setImmediate(r));
     .map((r) => JSON.parse(r.options.body)).filter((p) => p.action === "input").flatMap((p) => p.events);
   assert.equal(stopped, false, "Ctrl+V is left to the browser so the paste event fires");
   assert.deepEqual(events, [{ t: "text", text: "copied from the PC" }]);
-  // other shortcuts still go to the page
+  // other shortcuts still go to the page (since 1.3 the key goes up when it is released, as on a keyboard)
   await typing.emit("keydown", { key: "a", code: "KeyA", ctrlKey: true, keyCode: 65 });
+  await typing.emit("keyup", { key: "a", code: "KeyA", ctrlKey: true, keyCode: 65 });
   await settle(); await settle();
   const keys = requests.filter((r) => r.options.method === "POST").map((r) => JSON.parse(r.options.body))
     .filter((p) => p.action === "input").flatMap((p) => p.events).filter((e) => e.t === "key");

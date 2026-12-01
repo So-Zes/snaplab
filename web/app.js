@@ -400,6 +400,8 @@
         break;
       }
       case "state.reload": load().then(redraw).catch(() => {}); break;
+      case "outbound.blocked": outboundNotice(ev.decision); if (S.outboundPaint && r.name === "settings") api("/api/outbound").then((j) => S.outboundPaint(j.decisions || [])).catch(() => {}); break;
+      case "outbound.updated": if (S.outboundPaint && r.name === "settings") api("/api/outbound").then((j) => S.outboundPaint(j.decisions || [])).catch(() => {}); break;
     }
   }
   // Redraw the current screen with new data. A room or a SnapCode page only updates its content, never its
@@ -842,50 +844,159 @@
 
 
   // ------------------------------------------------------------------ browser panel (the session's live browser)
+  // 1.3: on a phone the picture zooms and pans (two fingers), a double tap zooms into a small page, one finger scrolls
+  // the page, a tap clicks where the ring shows, a long press opens a small menu, and text is written in a bar and sent
+  // with Enter or Send (Japanese input finishes there first). A key row has Enter, Tab, arrows, copy and paste. On a PC
+  // every key goes to the page (shortcuts too), Ctrl+C copies the page's selection to this PC, the wheel scrolls and
+  // Ctrl+wheel zooms, and the page can be laid out at the panel's size. "Fill login" types a saved login.
 
-  let browserLive = null;
-  function closeBrowserStream() { if (browserLive) { browserLive.close(); browserLive = null; } }
+  let browserLive = null, bpCleanup = null;
+  function closeBrowserStream() {
+    if (browserLive) { browserLive.close(); browserLive = null; }
+    if (bpCleanup) { const f = bpCleanup; bpCleanup = null; try { f(); } catch (e) { /* the page is gone */ } }
+  }
 
-  // Special keys go to the page as key presses; text (and finished IME text) goes as inserted text.
+  // Keys that go to the page as key presses; text (and finished IME text) goes as inserted text.
   const BP_KEYS = { Enter: 13, Backspace: 8, Tab: 9, Escape: 27, Delete: 46, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39,
-    ArrowDown: 40, Home: 36, End: 35, PageUp: 33, PageDown: 34 };
+    ArrowDown: 40, Home: 36, End: 35, PageUp: 33, PageDown: 34, Insert: 45, " ": 32, Shift: 16, Control: 17, Alt: 18,
+    Meta: 91, ContextMenu: 93, CapsLock: 20 };
+  for (let i = 1; i <= 12; i++) BP_KEYS["F" + i] = 111 + i;
   const bpMods = (e) => (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0);
+  const bpCode = (key) => ({ " ": "Space", Shift: "ShiftLeft", Control: "ControlLeft", Alt: "AltLeft", Meta: "MetaLeft" }[key]
+    || (/^[a-z]$/i.test(key) ? "Key" + key.toUpperCase() : /^[0-9]$/.test(key) ? "Digit" + key : key));
+  const bpPrefs = () => { try { return JSON.parse(localStorage.getItem("snaplab.browser") || "{}") || {}; } catch (e) { return {}; } };
+  const bpKeep = (p) => { try { localStorage.setItem("snaplab.browser", JSON.stringify(p)); } catch (e) { /* private mode */ } };
+  const bpTouch = () => !!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
+  // The phone's key row: [label key, what it sends]
+  const BP_ROW = [["browser.k.enter", "Enter"], ["browser.k.tab", "Tab"], ["browser.k.back", "Backspace"], ["browser.k.esc", "Escape"],
+    ["←", "ArrowLeft"], ["↑", "ArrowUp"], ["↓", "ArrowDown"], ["→", "ArrowRight"], ["browser.k.paste", "@paste"],
+    ["browser.k.copy", "@copy"], ["browser.k.all", "@all"], ["browser.k.undo", "@undo"], ["browser.k.shifttab", "@shifttab"],
+    ["browser.k.del", "Delete"], ["Home", "Home"], ["End", "End"], ["PgUp", "PageUp"], ["PgDn", "PageDown"], ["browser.k.space", " "]];
 
   function renderBrowser(sid) {
     closeBrowserStream();
     const sess = S.sessions.find((x) => x.id === sid) || S.sessionDetail[sid] || {};
+    const touch = bpTouch();
+    const conn = navigator.connection || {};
+    const prefs = Object.assign({ fit: "fit", keys: touch, layout: touch ? "phone" : "panel",
+      quality: touch ? (/^(wifi|ethernet)$/.test(conn.type || "") && !conn.saveData ? "balanced" : "data") : "sharp" }, bpPrefs());
     let state = { status: "starting", tabs: [], holder: "agent", mode: null }, size = { w: 1024, h: 768 }, dialogSheet = null;
+    let focusInfo = null, sentLayout = "", closed = false;
+    const view = { s: 1, X: 0, Y: 0 };           // local zoom and the picture's offset in the stage (CSS pixels)
     const canvas = h("canvas", { class: "bp-canvas", width: 1024, height: 640, "aria-label": t("browser.page") });
     const ctx = canvas.getContext("2d");
+    const pane = h("div", { class: "bp-pane" }, canvas);
+    const marker = h("div", { class: "bp-marker" });
+    const zoomTag = h("button", { class: "bp-zoomtag hide", type: "button", "aria-label": t("browser.zoom.reset"), onclick: () => zoomTo(1) });
     const veil = h("div", { class: "bp-veil" }, h("span", { class: "spinner" }), h("span", { class: "bp-veil-text" }, t("browser.starting")));
-    const chip = h("span", { class: "chip bp-chip" });
+    const watching = h("div", { class: "bp-watching hide" }, h("span", {}, t("browser.watching")));
+    const menu = h("div", { class: "bp-menu hide", role: "menu" });
+    const stage = h("div", { class: "bp-stage" }, pane, marker, zoomTag, menu, watching, veil);
+    const chip = h("span", { class: "bp-drive" }, h("span", { class: "bp-dot" }), h("span", { class: "bp-drive-text" }));
     const url = h("input", { class: "input bp-url", type: "text", inputmode: "url", autocomplete: "off", autocapitalize: "off",
       spellcheck: "false", placeholder: t("browser.url.ph"), enterkeyhint: "go" });
+    // PC: keys go to the page as they are pressed (the field only holds IME text while it is composed)
     const typing = h("textarea", { class: "input bp-type", rows: "1", autocomplete: "off", autocapitalize: "off", spellcheck: "false",
       placeholder: t("browser.type.ph"), "aria-label": t("browser.keyboard") });
+    // Phone: text is written here and sent with Enter or Send
+    const compose = h("input", { class: "input bp-compose", type: "text", autocomplete: "off", autocapitalize: "off", spellcheck: "false",
+      enterkeyhint: "send", placeholder: t("browser.compose.ph"), "aria-label": t("browser.keyboard") });
+    const composeLabel = h("span", { class: "bp-compose-label" });
     const post = (body) => api("/api/browser/" + sid, body);
-    let queue = [], sending = false;
+    let queue = [], sending = false, wantFocus = false;
     const flush = async () => {
       if (sending || !queue.length) return;
       sending = true;
-      const events = queue.splice(0, 100);
-      try { await post({ action: "input", events }); } catch (e) { if (!/take over/.test(e.message || "")) fail(e); }
+      const events = queue.splice(0, 120), focus = wantFocus;
+      wantFocus = false;
+      try {
+        const j = await post({ action: "input", events, ...(focus ? { focus: true } : {}) });
+        if (j && "focus" in j) onFocus(j.focus);
+      } catch (e) { if (!/take over/.test(e.message || "")) fail(e); }
       sending = false;
       if (queue.length) flush();
     };
-    const send = (ev) => { if (!state.can_input) return; queue.push(ev); flush(); };
+    const send = (ev, focus) => {
+      if (!state.can_input) return;
+      const last = queue[queue.length - 1];
+      if (ev.t === "wheel" && last && last.t === "wheel" && Math.abs(last.x - ev.x) < 0.02 && Math.abs(last.y - ev.y) < 0.02) {
+        last.dx = (last.dx || 0) + (ev.dx || 0); last.dy = (last.dy || 0) + (ev.dy || 0);   // wheel steps travel together
+      } else queue.push(ev);
+      if (focus) wantFocus = true;
+      flush();
+    };
+    const pressKey = (key, mods, extra) => {
+      const k = { key, code: bpCode(key), vk: BP_KEYS[key] || (/^[a-z]$/i.test(key) ? key.toUpperCase().charCodeAt(0) : 0), mods: mods || 0 };
+      send({ t: "key", type: "down", ...k, ...(key === "Enter" ? { text: "\r" } : key === " " ? { text: " " } : {}), ...(extra || {}) });
+      send({ t: "key", type: "up", ...k });
+    };
     const point = (e) => {
       const r = canvas.getBoundingClientRect(), fit = (v) => (v >= 0 && v <= 1 ? v : v > 1 ? 1 : 0);
       return { x: fit((e.clientX - (r.left || 0)) / (r.width || 1)), y: fit((e.clientY - (r.top || 0)) / (r.height || 1)) };
     };
     const btn = (ic, label, fn) => h("button", { class: "icon-btn", type: "button", "aria-label": label, title: label, onclick: fn }, icon(ic));
     const nav = (to, extra) => post({ action: "nav", to, ...(extra || {}) }).catch(fail);
-    const tabsBtn = h("button", { class: "btn ghost small bp-tabs", type: "button", onclick: () => tabsSheet() }, icon("layers"), h("span", { class: "bp-tab-n" }, "0"));
+    const tabsBtn = h("button", { class: "btn ghost small bp-tabs", type: "button", "aria-label": t("browser.tabs"), onclick: () => tabsSheet() }, icon("layers"), h("span", { class: "bp-tab-n" }, "0"));
     const navButtons = [btn("back", t("browser.back"), () => nav("back")), btn("right", t("browser.forward"), () => nav("forward")),
       btn("refresh", t("browser.reload"), () => nav("reload"))];
-    const control = h("button", { class: "btn primary", type: "button", onclick: async () => {
+    const control = h("button", { class: "btn primary small bp-control", type: "button", onclick: async () => {
       try { await post({ action: "control", holder: state.holder === "user" ? "agent" : "user" }); } catch (e) { fail(e); }
     } });
+    const fillBtn = h("button", { class: "btn ghost small bp-fill", type: "button", onclick: () => loginSheet() }, icon("shield"), h("span", {}, t("browser.fill")));
+    const moreBtn = btn("more", t("browser.options"), () => optionsSheet());
+    moreBtn.classList.add("bp-more");
+
+    // ---------------------------------------------------------------- the picture: size, zoom and pan
+    const base = () => {
+      const r = stage.getBoundingClientRect(), sw = r.width || 1, sh = r.height || 1;
+      const fw = size.w || canvas.width || 1, fh = size.h || canvas.height || 1;
+      const k = prefs.fit === "fill" || !(r.height > 0) ? sw / fw : Math.min(sw / fw, sh / fh);
+      return { k, w: fw * k, h: fh * k, sw, sh };
+    };
+    const effScale = () => base().k * view.s;      // screen pixels per page pixel
+    const applyView = () => {
+      const b = base(), w = b.w * view.s, hh = b.h * view.s;
+      view.X = w <= b.sw ? (b.sw - w) / 2 : Math.min(0, Math.max(b.sw - w, view.X));
+      view.Y = hh <= b.sh ? (prefs.fit === "fill" ? 0 : (b.sh - hh) / 2) : Math.min(0, Math.max(b.sh - hh, view.Y));
+      canvas.style.width = b.w + "px"; canvas.style.height = b.h + "px";
+      pane.style.transform = "translate(" + view.X + "px," + view.Y + "px) scale(" + view.s + ")";
+      zoomTag.textContent = Math.round(effScale() * 100) + "%";
+      zoomTag.classList.toggle("hide", Math.abs(view.s - 1) < 0.01);
+      stage.classList.toggle("zoomed", view.s > 1.01);
+    };
+    // Zoom to scale s keeping the stage point (px, py) where it is.
+    const zoomTo = (s, px, py) => {
+      const b = base(), ns = Math.max(1, Math.min(8, s));
+      if (px === undefined) { px = b.sw / 2; py = b.sh / 2; }
+      const cx = (px - view.X) / view.s, cy = (py - view.Y) / view.s;
+      view.s = ns; view.X = px - cx * ns; view.Y = py - cy * ns;
+      applyView();
+    };
+    const stagePoint = (e) => { const r = stage.getBoundingClientRect(); return [e.clientX - (r.left || 0), e.clientY - (r.top || 0)]; };
+    const showMarker = (e) => {
+      const [x, y] = stagePoint(e);
+      marker.style.left = x + "px"; marker.style.top = y + "px";
+      marker.classList.remove("on"); void marker.offsetWidth; marker.classList.add("on");
+    };
+
+    // ---------------------------------------------------------------- state from the PC
+    const onFocus = (f) => {
+      focusInfo = f || null;
+      const editable = !!(f && f.editable);
+      const secret = !!(f && f.type === "password");
+      compose.type = secret ? "password" : "text";
+      compose.setAttribute("inputmode", f && /email/.test(f.type + f.inputmode) ? "email" : f && /tel/.test(f.type + f.inputmode) ? "tel"
+        : f && /number|numeric/.test(f.type + f.inputmode) ? "numeric" : "text");
+      composeLabel.textContent = editable ? t(secret ? "browser.compose.secret" : "browser.compose.into", { field: f.label || f.type || f.tag }) : "";
+      if (f && f.tag === "select" && Array.isArray(f.options) && f.options.length) selectSheet(f);
+      else if (touch && editable && prefs.autofocus !== false && document.activeElement !== compose) compose.focus({ preventScroll: true });
+    };
+    const selectSheet = (f) => {
+      let sh = null;
+      const list = h("div", { class: "bp-options" }, f.options.map((o) => h("button", { type: "button", class: "bp-option" + (o.selected ? " on" : ""),
+        disabled: !!o.disabled, onclick: async () => { sh.close(); try { await post({ action: "pick", index: o.i }); } catch (e) { fail(e); } } }, o.text || "—")));
+      sh = sheet(f.label || t("browser.choose"), [list]);
+    };
     const tabsSheet = () => {
       let sh = null;
       const list = h("div", { class: "bp-tablist" }, state.tabs.map((tb) => h("div", { class: "bp-tabrow" + (tb.active ? " on" : "") },
@@ -904,6 +1015,18 @@
         h("div", { class: "qcard-actions" }, d.type !== "alert" ? h("button", { class: "btn ghost", type: "button", onclick: () => reply(false) }, t("common.cancel")) : null,
           h("button", { class: "btn primary", type: "button", onclick: () => reply(true) }, t("common.ok")))]);
     };
+    // The page's layout while the user drives: for this phone, at this panel's size, or the window's own (desktop).
+    const sendLayout = (force) => {
+      if (!state.can_input || closed) return;
+      const r = stage.getBoundingClientRect();
+      const w = Math.round(r.width || 0), hh = Math.round(r.height || 0);
+      if (!(w > 100 && hh > 100) && prefs.layout !== "desktop") return;
+      const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+      const key = [prefs.layout, w, hh, dpr].join(":");
+      if (!force && key === sentLayout) return;
+      sentLayout = key;
+      post({ action: "view", layout: prefs.layout, w, h: hh, dpr }).catch(() => { sentLayout = ""; });
+    };
     const paintState = () => {
       const active = state.tabs.find((x) => x.active) || {};
       if (document.activeElement !== url) url.value = active.url && active.url !== "about:blank" ? active.url : "";
@@ -911,13 +1034,20 @@
       const ready = state.status === "ready";
       veil.classList.toggle("hide", ready);
       $(".bp-veil-text", veil).textContent = state.error ? state.error : t(state.status === "waiting" ? "browser.waiting" : "browser.starting");
-      chip.className = "chip bp-chip " + (state.holder === "user" ? "good" : "");
-      chip.textContent = !ready ? t("browser.connecting") : state.mode === "host" ? t("browser.host") : state.holder === "user" ? t("browser.you") : t("browser.agent");
+      const who = !ready ? "wait" : state.mode === "host" ? "host" : state.holder === "user" ? "user" : "agent";
+      chip.className = "bp-drive " + who;
+      $(".bp-drive-text", chip).textContent = !ready ? t("browser.connecting") : who === "host" ? t("browser.host") : who === "user" ? t("browser.you") : t("browser.agent");
+      stage.className = "bp-stage drive-" + who + (view.s > 1.01 ? " zoomed" : "");
+      watching.classList.toggle("hide", who !== "agent");
       control.textContent = state.holder === "user" ? t("browser.handback") : t("browser.takeover");
-      control.className = "btn " + (state.holder === "user" ? "ghost" : "primary");
+      control.className = "btn small bp-control " + (state.holder === "user" ? "ghost" : "primary");
       control.classList.toggle("hide", state.mode !== "turn" || !ready);     // no agent between turns
+      fillBtn.classList.toggle("hide", !state.can_input);
       canvas.classList.toggle("can-input", !!state.can_input);
-      [...navButtons, url, tabsBtn, typing].forEach((el) => (el.disabled = !state.can_input));
+      [...navButtons, url, tabsBtn, typing, compose].forEach((el) => (el.disabled = !state.can_input));
+      $$(".bp-key", keyRow).forEach((el) => (el.disabled = !state.can_input));
+      if (!state.can_input) sentLayout = "";
+      else sendLayout();
       showDialog();
     };
     // Only the newest frame is drawn; a frame that arrives while one is decoding replaces the waiting one.
@@ -926,6 +1056,7 @@
       if (decoding) { waiting = f; return; }
       decoding = true;
       const img = new Image();
+      img.decoding = "async";
       img.onload = () => {
         if (canvas.width !== img.naturalWidth || canvas.height !== img.naturalHeight) { canvas.width = img.naturalWidth; canvas.height = img.naturalHeight; }
         ctx.drawImage(img, 0, 0);
@@ -934,47 +1065,202 @@
       };
       img.onerror = () => { decoding = false; };
       img.src = "data:image/jpeg;base64," + f.jpeg;
-      if (f.w && f.h) size = { w: f.w, h: f.h };
+      if (f.w && f.h && (f.w !== size.w || f.h !== size.h)) { size = { w: f.w, h: f.h }; applyView(); }
     };
-    // Mouse: presses, releases and moves (moves at most every 50 ms); touch: a tap clicks, a drag scrolls.
-    let lastMove = 0, touch = null;
+
+    // ---------------------------------------------------------------- mouse (PC)
+    let moveTimer = null, pendingMove = null;
     canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+    const mouseDown = (e) => {
+      typing.focus({ preventScroll: true });
+      if (canvas.setPointerCapture && e.pointerId !== undefined) { try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* old browsers */ } }
+      send({ t: "down", ...point(e), button: ["left", "middle", "right"][e.button] || "left", buttons: e.buttons, count: e.detail || 1, mods: bpMods(e) }, true);
+    };
+    const mouseMove = (e) => {
+      pendingMove = { t: "move", ...point(e), buttons: e.buttons, mods: bpMods(e) };
+      if (moveTimer) return;
+      moveTimer = requestAnimationFrame(() => { moveTimer = null; if (pendingMove) { const m = pendingMove; pendingMove = null; send(m); } });
+    };
+    const mouseUp = (e) => {
+      if (pendingMove) { const m = pendingMove; pendingMove = null; send(m); }
+      send({ t: "up", ...point(e), button: ["left", "middle", "right"][e.button] || "left", buttons: e.buttons, count: e.detail || 1, mods: bpMods(e) }, true);
+    };
+
+    // ---------------------------------------------------------------- touch (phone): tap, double tap, swipe, pinch, long press
+    const pts = new Map();
+    let g = null, lastTap = null, tapTimer = null, lpTimer = null, glide = null, hinted = false;
+    const stopGlide = () => { if (glide) { cancelAnimationFrame(glide); glide = null; } };
+    const click = (p) => send({ t: "tap", ...p }, true);
+    const zoomIn = (e) => {
+      const [x, y] = stagePoint(e), k = base().k;
+      zoomTo(Math.max(2, Math.min(8, 1.25 / (k || 1))), x, y);
+      if (!hinted) { hinted = true; toast(t("browser.zoomed")); }
+    };
+    const tapAt = (e) => {
+      const p = point(e), now = Date.now();
+      showMarker(e);
+      const near = lastTap && now - lastTap.t < 320 && Math.hypot(e.clientX - lastTap.cx, e.clientY - lastTap.cy) < 32;
+      if (effScale() < 0.75) {
+        // A small page: a double tap zooms in; a single tap clicks after a moment (to tell the two apart).
+        if (near) { clearTimeout(tapTimer); tapTimer = null; lastTap = null; zoomIn(e); return; }
+        lastTap = { t: now, cx: e.clientX, cy: e.clientY };
+        tapTimer = setTimeout(() => { tapTimer = null; lastTap = null; click(p); }, 260);
+        return;
+      }
+      if (near) { lastTap = null; send({ t: "tap", ...p, count: 2, last: true }, true); return; }    // a double click
+      lastTap = { t: now, cx: e.clientX, cy: e.clientY };
+      click(p);
+    };
+    let menuAt = 0;
+    const openMenu = (e) => {
+      const p = point(e), [x, y] = stagePoint(e);
+      // The finger is still down when the menu opens: lifting it must not choose the item under it.
+      const item = (key, fn) => h("button", { type: "button", role: "menuitem", class: "bp-menu-item", onclick: () => {
+        if (Date.now() - menuAt < 400) return;
+        closeMenu(); fn();
+      } }, t(key));
+      menu.replaceChildren(item("browser.m.right", () => send({ t: "tap", ...p, button: "right" }, true)),
+        item("browser.m.double", () => send({ t: "tap", ...p, count: 2 }, true)),
+        item("browser.m.copy", () => copyOut()),
+        item("browser.m.paste", () => { click(p); pasteIn(); }),
+        item(view.s > 1.01 ? "browser.m.zoomout" : "browser.m.zoomin", () => (view.s > 1.01 ? zoomTo(1) : zoomIn(e))));
+      const r = stage.getBoundingClientRect(), sw = r.width || 300, sh = r.height || 300;
+      menu.style.left = Math.max(8, Math.min(x + 18, sw - 208)) + "px";             // beside the finger, not under it
+      menu.style.top = Math.max(8, Math.min(y + 18, sh - 250)) + "px";
+      menuAt = Date.now();
+      menu.classList.remove("hide");
+      if (navigator.vibrate) { try { navigator.vibrate(10); } catch (err) { /* not allowed */ } }
+    };
+    const closeMenu = () => menu.classList.add("hide");
+    const touchDown = (e) => {
+      stopGlide();
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pts.size === 1) {
+        g = { kind: "one", x0: e.clientX, y0: e.clientY, lx: e.clientX, ly: e.clientY, lt: Date.now(), vx: 0, vy: 0, moved: false, long: false };
+        clearTimeout(lpTimer);
+        lpTimer = setTimeout(() => { if (g && g.kind === "one" && !g.moved) { g.long = true; openMenu(e); } }, 550);
+      } else if (pts.size === 2) {
+        clearTimeout(lpTimer);
+        const [a, b] = [...pts.values()];
+        g = { kind: "two", d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, s0: view.s, m0: [(a.x + b.x) / 2, (a.y + b.y) / 2], X0: view.X, Y0: view.Y };
+      }
+    };
+    const touchMove = (e) => {
+      if (!pts.has(e.pointerId)) return;
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (!g) return;
+      if (g.kind === "one") {
+        if (!g.moved && Math.hypot(e.clientX - g.x0, e.clientY - g.y0) > 10) { g.moved = true; clearTimeout(lpTimer); }
+        if (!g.moved || g.long) return;
+        const now = Date.now(), dt = Math.max(1, now - g.lt), k = effScale() || 1;
+        const dx = (g.lx - e.clientX) / k, dy = (g.ly - e.clientY) / k;
+        g.vx = 0.7 * (dx / dt) + 0.3 * g.vx; g.vy = 0.7 * (dy / dt) + 0.3 * g.vy;
+        g.lx = e.clientX; g.ly = e.clientY; g.lt = now;
+        send({ t: "wheel", ...point(e), dx, dy });
+        g.at = point(e);
+      } else if (g.kind === "two" && pts.size >= 2) {
+        const [a, b] = [...pts.values()];
+        const d = Math.hypot(a.x - b.x, a.y - b.y) || 1, m = [(a.x + b.x) / 2, (a.y + b.y) / 2];
+        const r = stage.getBoundingClientRect(), s = Math.max(1, Math.min(8, g.s0 * d / g.d0));
+        const fx = g.m0[0] - (r.left || 0), fy = g.m0[1] - (r.top || 0);
+        const cx = (fx - g.X0) / g.s0, cy = (fy - g.Y0) / g.s0;
+        view.s = s; view.X = fx - cx * s + (m[0] - g.m0[0]); view.Y = fy - cy * s + (m[1] - g.m0[1]);
+        applyView();
+      }
+    };
+    const touchUp = (e) => {
+      if (!pts.has(e.pointerId)) return;
+      pts.delete(e.pointerId);
+      clearTimeout(lpTimer);
+      if (!g) return;
+      if (g.kind === "one") {
+        if (!g.moved && !g.long) { if (!menu.classList.contains("hide")) closeMenu(); else tapAt(e); }
+        else if (g.moved && !g.long && (Math.abs(g.vx) > 0.15 || Math.abs(g.vy) > 0.15) && Date.now() - g.lt < 80) {
+          // the page keeps gliding a little after a quick swipe
+          let vx = g.vx, vy = g.vy, last = Date.now();
+          const at = g.at || point(e);
+          const step = () => {
+            const now = Date.now(), dt = now - last; last = now;
+            vx *= Math.pow(0.94, dt / 16); vy *= Math.pow(0.94, dt / 16);
+            if (Math.abs(vx) < 0.03 && Math.abs(vy) < 0.03) { glide = null; return; }
+            send({ t: "wheel", ...at, dx: vx * dt, dy: vy * dt });
+            glide = requestAnimationFrame(step);
+          };
+          glide = requestAnimationFrame(step);
+        }
+        g = null;
+      } else if (pts.size === 0) g = null;
+      else g = { kind: "done" };           // one finger of a pinch is still down: nothing until both are up
+    };
     canvas.addEventListener("pointerdown", (e) => {
       if (!state.can_input) return;
       e.preventDefault();
-      if (e.pointerType === "mouse") {
-        typing.focus({ preventScroll: true });
-        send({ t: "down", ...point(e), button: ["left", "middle", "right"][e.button] || "left", buttons: e.buttons, count: e.detail || 1, mods: bpMods(e) });
-      } else touch = { x: e.clientX, y: e.clientY, t: Date.now(), moved: false, last: point(e), lastY: e.clientY, lastX: e.clientX };
+      if (e.pointerType === "mouse") mouseDown(e); else touchDown(e);
     });
     canvas.addEventListener("pointermove", (e) => {
       if (!state.can_input) return;
-      if (e.pointerType === "mouse") {
-        if (Date.now() - lastMove < 50) return;
-        lastMove = Date.now();
-        send({ t: "move", ...point(e), buttons: e.buttons, mods: bpMods(e) });
-      } else if (touch) {
-        if (Math.hypot(e.clientX - touch.x, e.clientY - touch.y) > 8) touch.moved = true;
-        if (touch.moved && Date.now() - lastMove > 60) {
-          const r = canvas.getBoundingClientRect(), k = size.w / r.width;
-          send({ t: "wheel", ...point(e), dx: (touch.lastX - e.clientX) * k, dy: (touch.lastY - e.clientY) * k });
-          touch.lastX = e.clientX; touch.lastY = e.clientY; lastMove = Date.now();
-        }
-      }
+      if (e.pointerType === "mouse") mouseMove(e); else touchMove(e);
     });
     canvas.addEventListener("pointerup", (e) => {
       if (!state.can_input) return;
-      if (e.pointerType === "mouse") send({ t: "up", ...point(e), button: ["left", "middle", "right"][e.button] || "left", buttons: e.buttons, count: e.detail || 1, mods: bpMods(e) });
-      else if (touch && !touch.moved) { send({ t: "tap", ...point(e) }); typing.focus({ preventScroll: true }); }
-      touch = null;
+      if (e.pointerType === "mouse") mouseUp(e); else touchUp(e);
     });
+    canvas.addEventListener("pointercancel", (e) => { pts.delete(e.pointerId); clearTimeout(lpTimer); if (!pts.size) g = null; });
+    // Two fingers also zoom while the bot drives (watching closely needs no control).
+    stage.addEventListener("pointerdown", (e) => { if (!state.can_input && e.pointerType !== "mouse") touchDown(e); });
+    stage.addEventListener("pointermove", (e) => { if (!state.can_input && e.pointerType !== "mouse") touchMove(e); });
+    stage.addEventListener("pointerup", (e) => { if (!state.can_input && e.pointerType !== "mouse" && pts.has(e.pointerId)) { pts.delete(e.pointerId); if (!pts.size) g = null; } });
     canvas.addEventListener("wheel", (e) => {
-      if (!state.can_input) return;
       e.preventDefault();
+      if (e.ctrlKey) {               // a trackpad pinch or Ctrl+wheel zooms the picture here
+        const [x, y] = stagePoint(e);
+        zoomTo(view.s * Math.exp(-e.deltaY / 300), x, y);
+        return;
+      }
+      if (!state.can_input) return;
       const k = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1;
       send({ t: "wheel", ...point(e), dx: e.deltaX * k, dy: e.deltaY * k, mods: bpMods(e) });
     }, { passive: false });
-    // Typing: the bar at the bottom holds what is being composed (IME); finished text goes to the page at once.
+
+    // ---------------------------------------------------------------- copy and paste
+    const copyOut = async () => {
+      let text = "";
+      try { text = (await post({ action: "copy" })).text || ""; } catch (e) { fail(e); return; }
+      if (!text) { toast(t("browser.copy.none")); return; }
+      try { await navigator.clipboard.writeText(text); toast(t("browser.copied")); }
+      catch (e) {     // no clipboard access here: show it to copy by hand
+        const box = h("textarea", { class: "input bp-copybox", rows: "6", readonly: true }, text);
+        sheet(t("browser.copy.title"), [box]);
+        try { box.select(); } catch (err) { /* old browsers */ }
+      }
+    };
+    const pasteIn = async () => {
+      try {
+        const text = await navigator.clipboard.readText();
+        if (text) { send({ t: "text", text: text.slice(0, 4000) }); toast(t("browser.pasted")); return; }
+      } catch (e) { /* not allowed: paste into the bar instead */ }
+      if (touch) { compose.focus(); toast(t("browser.paste.bar")); }
+    };
+
+    // ---------------------------------------------------------------- keyboard (PC): every key goes to the page
+    const held = new Map();
+    const localKey = (e) => {
+      const c = (e.ctrlKey || e.metaKey) && !e.altKey;
+      const k = (e.key || "").toLowerCase();
+      if (c && k === "l") { url.focus(); if (url.select) url.select(); return true; }
+      if (e.key === "F5" || (c && k === "r")) { nav("reload"); return true; }
+      if (e.altKey && e.key === "ArrowLeft") { nav("back"); return true; }
+      if (e.altKey && e.key === "ArrowRight") { nav("forward"); return true; }
+      if (c && k === "c") { copyOut(); return true; }
+      if (c && k === "x") copyOut();          // copied here, and the page cuts it
+      return false;
+    };
+    // Ctrl+V (Cmd+V, Shift+Insert or the menu's Paste) pastes this PC's clipboard into the page as typed text.
+    typing.addEventListener("paste", (e) => {
+      const text = e.clipboardData && e.clipboardData.getData("text/plain");
+      e.preventDefault();
+      if (text) send({ t: "text", text: text.slice(0, 4000) });
+    });
     let composing = false, committed = null;
     typing.addEventListener("compositionstart", () => { composing = true; });
     typing.addEventListener("compositionend", (e) => {
@@ -986,44 +1272,137 @@
       if (composing || e.isComposing) return;
       if (e.inputType === "insertCompositionText" || (committed !== null && e.data === committed)) { committed = null; typing.value = ""; return; }
       committed = null;
-      if (e.inputType === "deleteContentBackward") { send({ t: "key", type: "down", key: "Backspace", code: "Backspace", vk: 8 }); send({ t: "key", type: "up", key: "Backspace", code: "Backspace", vk: 8 }); }
-      else if (e.inputType === "insertLineBreak") { send({ t: "key", type: "down", key: "Enter", code: "Enter", vk: 13, text: "\r" }); send({ t: "key", type: "up", key: "Enter", code: "Enter", vk: 13 }); }
+      if (e.inputType === "deleteContentBackward") pressKey("Backspace");
+      else if (e.inputType === "insertLineBreak") pressKey("Enter");
       else if (typing.value) send({ t: "text", text: typing.value });
       typing.value = "";
-    });
-    // Ctrl+V (Cmd+V, Shift+Insert or the menu's Paste) pastes this PC's clipboard into the page as typed text.
-    typing.addEventListener("paste", (e) => {
-      const text = e.clipboardData && e.clipboardData.getData("text/plain");
-      e.preventDefault();
-      if (text) send({ t: "text", text });
     });
     typing.addEventListener("keydown", (e) => {
       if (e.isComposing || e.keyCode === 229 || composing) return;
       if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === "v" || e.key === "V")) return;   // the paste event sends it
-      const vk = BP_KEYS[e.key];
-      const combo = (e.ctrlKey || e.metaKey) && e.key.length === 1;
-      if (!vk && !combo) return;                 // ordinary characters arrive as input
+      if (localKey(e)) { e.preventDefault(); return; }
+      const printable = (e.key || "").length === 1;
+      const vk = BP_KEYS[e.key] || e.keyCode || (/^[a-z0-9]$/i.test(e.key || "") ? e.key.toUpperCase().charCodeAt(0) : 0);
+      if (!printable && !(e.key in BP_KEYS)) return;          // Dead, Process, Unidentified: the input event sends the text
       e.preventDefault();
-      const key = { key: e.key, code: e.code, vk: vk || e.key.toUpperCase().charCodeAt(0), mods: bpMods(e) };
-      send({ t: "key", type: "down", ...key, ...(e.key === "Enter" ? { text: "\r" } : {}) });
-      send({ t: "key", type: "up", ...key });
+      const mods = bpMods(e);
+      const text = e.key === "Enter" ? "\r" : printable ? e.key : "";
+      const key = { key: e.key, code: e.code || bpCode(e.key), vk, mods };
+      held.set(e.code || e.key, key);
+      send({ t: "key", type: "down", ...key, ...(text ? { text } : {}), ...(e.repeat ? { repeat: true } : {}) });
+      if (!e.code) { held.delete(e.key); send({ t: "key", type: "up", ...key }); }      // no keyup will name it
     });
+    typing.addEventListener("keyup", (e) => {
+      const key = held.get(e.code || e.key);
+      if (!key) return;
+      held.delete(e.code || e.key);
+      e.preventDefault();
+      send({ t: "key", type: "up", ...key, mods: bpMods(e) });
+    });
+    typing.addEventListener("blur", () => { for (const key of held.values()) send({ t: "key", type: "up", ...key }); held.clear(); });
+
+    // ---------------------------------------------------------------- the phone's typing bar and key row
+    const sendCompose = () => {
+      const v = compose.value;
+      if (!v) return;
+      for (let i = 0; i < v.length; i += 4000) send({ t: "text", text: v.slice(i, i + 4000) });
+      compose.value = "";
+    };
+    compose.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" || imeEnter(e)) return;          // Enter that only finishes a Japanese conversion stays here
+      e.preventDefault();
+      if (compose.value) sendCompose(); else pressKey("Enter");
+    });
+    const sendBtn = h("button", { class: "btn primary bp-send", type: "button", "aria-label": t("browser.send"), onpointerdown: (e) => e.preventDefault(),
+      onclick: () => (compose.value ? sendCompose() : pressKey("Enter")) }, icon("send"));
+    const special = { "@paste": () => pasteIn(), "@copy": () => copyOut(), "@all": () => pressKey("a", 2), "@undo": () => pressKey("z", 2),
+      "@shifttab": () => pressKey("Tab", 8) };
+    const keyRow = h("div", { class: "bp-keys", role: "toolbar", "aria-label": t("browser.keys") }, BP_ROW.map(([label, key]) =>
+      h("button", { type: "button", class: "bp-key", "data-key": key, onpointerdown: (e) => e.preventDefault(),
+        onclick: () => (special[key] ? special[key]() : pressKey(key)) }, label.startsWith("browser.") ? t(label) : label)));
+    const composeBar = h("div", { class: "bp-composebar" }, composeLabel, h("div", { class: "bp-composerow" }, compose, sendBtn));
+
+    // ---------------------------------------------------------------- saved logins and the panel's options
+    const loginSheet = async () => {
+      let rows = [];
+      try { rows = (await post({ action: "logins" })).logins || []; } catch (e) { fail(e); return; }
+      let sh = null;
+      const submit = h("input", { type: "checkbox" });
+      const fill = async (row) => {
+        sh.close();
+        try { const j = await post({ action: "login", login: row.id, submit: submit.checked }); toast(t("browser.filled", { site: j.filled.site })); }
+        catch (e) { fail(e); }
+      };
+      const item = (row) => h("button", { type: "button", class: "bp-login" + (row.here ? " here" : ""), onclick: () => fill(row) },
+        icon("shield"), h("span", { class: "bp-login-main" }, h("b", {}, row.site), h("span", { class: "muted" }, (row.username || "") + (row.has_totp ? " · " + t("logins.totp.short") : ""))),
+        row.here ? h("span", { class: "tag good" }, t("browser.fill.here")) : null);
+      const here = rows.filter((r) => r.here), other = rows.filter((r) => !r.here);
+      sh = sheet(t("browser.fill"), rows.length ? [
+        here.length ? h("div", { class: "bp-logins" }, here.map(item)) : h("p", { class: "hint" }, t("browser.fill.nomatch")),
+        other.length ? h("details", { class: "bp-other" }, h("summary", {}, t("browser.fill.other", { n: other.length })), h("div", { class: "bp-logins" }, other.map(item))) : null,
+        h("label", { class: "toggle-row" }, h("span", {}, t("browser.fill.submit")), h("span", { class: "switch" }, submit, h("span", { class: "knob" }))),
+        h("p", { class: "hint" }, t("browser.fill.note")),
+        h("a", { class: "btn ghost small", href: "#/settings/logins" }, icon("gear"), t("logins.manage"))]
+        : [h("p", { class: "hint" }, t("browser.fill.none")), h("a", { class: "btn primary", href: "#/settings/logins" }, icon("plus"), t("logins.add"))]);
+    };
+    const optionsSheet = () => {
+      const seg = (key, values, labels) => {
+        const box = h("div", { class: "seg" + (values.length === 3 ? " three" : "") }, values.map((v, i) => h("button", { type: "button", class: prefs[key] === v ? "on" : "",
+          "aria-pressed": String(prefs[key] === v), onclick: (e) => {
+            prefs[key] = v; bpKeep(prefs);
+            $$("button", box).forEach((b) => { b.classList.toggle("on", b === e.currentTarget); b.setAttribute("aria-pressed", String(b === e.currentTarget)); });
+            changed(key);
+          } }, t(labels[i]))));
+        return box;
+      };
+      const keysBox = h("input", { type: "checkbox", checked: !!prefs.keys, onchange: () => { prefs.keys = keysBox.checked; bpKeep(prefs); changed("keys"); } });
+      sheet(t("browser.options"), [
+        h("div", { class: "bp-opt" }, h("b", {}, t("browser.opt.layout")), seg("layout", ["phone", "panel", "desktop"], ["browser.layout.phone", "browser.layout.panel", "browser.layout.desktop"]),
+          h("p", { class: "hint" }, t("browser.opt.layout.note"))),
+        h("div", { class: "bp-opt" }, h("b", {}, t("browser.opt.picture")), seg("quality", ["data", "balanced", "sharp"], ["browser.q.data", "browser.q.balanced", "browser.q.sharp"])),
+        h("div", { class: "bp-opt" }, h("b", {}, t("browser.opt.fit")), seg("fit", ["fit", "fill"], ["browser.fit.fit", "browser.fit.fill"])),
+        h("label", { class: "toggle-row" }, h("span", {}, t("browser.opt.keys")), h("span", { class: "switch" }, keysBox, h("span", { class: "knob" }))),
+        h("p", { class: "hint" }, t(touch ? "browser.help.touch" : "browser.help.pc")),
+        touch ? h("p", { class: "hint" }, t("browser.note.touch")) : null]);
+    };
+    const changed = (key) => {
+      if (key === "quality") post({ action: "view", quality: prefs.quality }).catch(fail);
+      if (key === "layout") sendLayout(true);
+      if (key === "fit") { view.s = 1; applyView(); }
+      if (key === "keys") keyRow.classList.toggle("hide", !prefs.keys);
+    };
+
+    // ---------------------------------------------------------------- the screen
     const form = h("form", { class: "bp-bar", onsubmit: (e) => { e.preventDefault(); if (url.value.trim()) nav("go", { url: url.value.trim() }); url.blur(); } },
-      ...navButtons, url, tabsBtn);
-    const body = h("div", { class: "bp" },
+      ...navButtons, url, tabsBtn, moreBtn);
+    keyRow.classList.toggle("hide", !prefs.keys);
+    const body = h("div", { class: "bp" + (touch ? " touch" : " pc") },
       form,
-      h("div", { class: "bp-row" }, chip, control),
-      h("div", { class: "bp-stage" }, canvas, veil),
-      typing,
-      h("p", { class: "hint bp-note" }, t("browser.note")));
+      h("div", { class: "bp-row" }, chip, h("div", { class: "bp-actions" }, fillBtn, control)),
+      stage,
+      touch ? composeBar : typing,
+      keyRow,
+      touch ? null : h("p", { class: "hint bp-note" }, t("browser.note")));     // a phone shows it under View options
     screen({ back: "#/session/" + sid, title: t("browser.title") + (sess.title ? " · " + sess.title : ""), cls: "browser", noTabs: true }, body);
     paintState();
-    // A phone gets pages laid out for its screen while it holds the browser.
-    const narrow = (window.innerWidth || 1024) < 700;
-    const es = new EventSource("/api/browser/" + sid + "/live" + (narrow ? "?phone=1&vw=" + Math.round(window.innerWidth) + "&vh=" + Math.round((window.innerHeight || 800) * 0.62) : ""));
+    applyView();
+    // Resizing the window or turning the phone changes the picture's size and, while the user drives, the page's layout.
+    let resizeTimer = null;
+    const onResize = () => { applyView(); clearTimeout(resizeTimer); resizeTimer = setTimeout(() => sendLayout(), 300); };
+    window.addEventListener("resize", onResize);
+    window.addEventListener("orientationchange", onResize);
+    let observer = null;
+    if (window.ResizeObserver) { observer = new window.ResizeObserver(onResize); observer.observe(stage); }
+    const es = new EventSource("/api/browser/" + sid + "/live?q=" + encodeURIComponent(prefs.quality));
     es.addEventListener("frame", (e) => { try { draw(JSON.parse(e.data)); } catch (err) { /* a broken frame is skipped */ } });
     es.addEventListener("state", (e) => { try { state = JSON.parse(e.data); paintState(); } catch (err) { /* ignored */ } });
     browserLive = es;
+    bpCleanup = () => {
+      closed = true; stopGlide(); clearTimeout(lpTimer); clearTimeout(tapTimer);
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("orientationchange", onResize);
+      if (observer) observer.disconnect();
+    };
   }
 
   // ------------------------------------------------------------------ first-run tour and phone access
@@ -3466,7 +3845,8 @@
     const body = h("div", { class: "page settings-page" },
       h("nav", { class: "settings-jump", "aria-label": t("settings.jump") },
         jump("set-look", "settings.jump.look"), jump("set-you", "settings.you"), jump("set-notify", "settings.notify"),
-        jump("set-models", "settings.models"), jump("set-mcp", "mcp.title"), jump("set-search", "settings.search"), jump("set-advanced", "adv.title")),
+        jump("set-models", "settings.models"), jump("set-mcp", "mcp.title"), jump("set-logins", "logins.title"), jump("set-outbound", "outbound.title"),
+        jump("set-search", "settings.search"), jump("set-advanced", "adv.title")),
       h("div", { class: "card form", id: "set-look" }, h("h3", { class: "card-h" }, icon("globe"), t("settings.lang")), langSeg),
       h("div", { class: "card form" }, h("h3", { class: "card-h" }, icon("sun"), t("settings.theme")), themeSeg),
       h("div", { class: "card form" }, h("h3", { class: "card-h" }, icon("spark"), t("settings.icons")), iconSeg),
@@ -3477,6 +3857,8 @@
       h("div", { class: "card form" }, h("h3", { class: "card-h" }, icon("sail"), t("settings.install")), h("p", { class: "hint" }, t("settings.install.body")), installBtn()),
       modelsCard(),
       mcpCard(),
+      loginsCard(),
+      outboundCard(),
       searchCard(),
       backgroundCard(),
       advancedCard(),
@@ -3487,6 +3869,136 @@
         h("div", { class: "kv" }, h("span", {}, t("settings.device")), h("code", {}, (S.device.label || "") + " · " + (S.device.id || "")))));
     screen({ back: S.settingsFrom || "#/chats", title: t("settings.title"), tab: "settings" }, body);
     paintPushState(pushState, pushOn);
+    // #/settings/logins, #/settings/outbound (from the browser panel and the outbound notice) open at that card
+    if (["logins", "outbound"].includes(S.route.id)) setTimeout(() => { const el = document.getElementById("set-" + S.route.id); if (el && el.scrollIntoView) el.scrollIntoView({ block: "start" }); }, 60);
+  }
+
+  // ------------------------------------------------------------------ saved logins and outbound checks (Settings, 1.3)
+  // A saved login's password and authenticator secret go to this PC's credential store and never come back to a
+  // screen; bots and SnapCode ask SnapLab to type them (fill_login). The outbound check's decisions are listed with
+  // "Allow" for a send it stopped.
+
+  function loginsCard() {
+    const list = h("div", { class: "logins-list" }, h("p", { class: "hint" }, h("span", { class: "spinner" })));
+    let paint = null;
+    const remove = async (lg) => {
+      if (!(await confirmSheet(t("logins.remove.title", { site: lg.site }), t("logins.remove.body"), t("logins.remove")))) return;
+      try { paint((await api("/api/logins", { action: "remove", id: lg.id })).logins || []); } catch (e) { fail(e); }
+    };
+    const row = (lg) => h("div", { class: "logins-row" },
+      h("div", { class: "logins-main" }, h("b", {}, lg.site),
+        h("span", { class: "muted" }, (lg.username || t("logins.nouser")) + " · " + (lg.patterns || []).join(", ")),
+        h("span", { class: "logins-tags" }, h("span", { class: "tag" }, icon("shield"), t("logins.saved")),
+          lg.has_totp ? h("span", { class: "tag good" }, t("logins.totp.short")) : null,
+          lg.used ? h("span", { class: "tag" }, t("logins.used", { when: relTime(lg.used) })) : null)),
+      h("div", { class: "qcard-actions" },
+        lg.has_totp ? h("button", { class: "btn ghost small", type: "button", onclick: () => loginCodeSheet(lg) }, icon("clock"), t("logins.code")) : null,
+        h("button", { class: "btn ghost small", type: "button", onclick: () => loginEditSheet(lg, paint) }, icon("edit"), t("logins.edit")),
+        h("button", { class: "btn ghost small", type: "button", onclick: () => remove(lg) }, icon("trash"), t("logins.remove"))));
+    paint = (rows) => list.replaceChildren(...(rows.length ? rows.map(row) : [h("p", { class: "hint" }, t("logins.none"))]));
+    api("/api/logins").then((j) => paint(j.logins || [])).catch(() => paint([]));
+    return h("div", { class: "card form", id: "set-logins" }, h("h3", { class: "card-h" }, icon("shield"), t("logins.title")),
+      h("p", { class: "hint" }, t("logins.body")), list,
+      h("button", { class: "btn ghost logins-add", type: "button", onclick: () => loginEditSheet(null, paint) }, icon("plus"), t("logins.add")));
+  }
+
+  function loginEditSheet(lg, paint) {
+    let sh = null;
+    const site = h("input", { class: "input", maxlength: "80", autocomplete: "off", value: lg ? lg.site : "", placeholder: t("logins.site.ph") });
+    const patterns = h("textarea", { class: "input mono", rows: "2", spellcheck: "false", autocapitalize: "off", placeholder: "example.com" },
+      lg ? (lg.patterns || []).join("\n") : "");
+    const loginUrl = h("input", { class: "input mono", type: "url", autocomplete: "off", autocapitalize: "off", spellcheck: "false",
+      value: lg ? lg.login_url || "" : "", placeholder: "https://example.com/login" });
+    // autocomplete off/new-password: the browser of this device should not offer to save these
+    const user = h("input", { class: "input", autocomplete: "off", autocapitalize: "off", spellcheck: "false", value: lg ? lg.username || "" : "",
+      placeholder: t("logins.user.ph") });
+    const pass = h("input", { class: "input", type: "password", autocomplete: "new-password", spellcheck: "false",
+      placeholder: t(lg ? "logins.pass.keep" : "logins.pass.ph") });
+    const totp = h("input", { class: "input mono", type: "password", autocomplete: "off", spellcheck: "false",
+      placeholder: t(lg && lg.has_totp ? "logins.pass.keep" : "logins.totp.ph") });
+    const clearTotp = h("input", { type: "checkbox" });
+    const status = h("p", { class: "hint mcp-status", role: "status" });
+    const save = h("button", { class: "btn primary", type: "button", onclick: async () => {
+      status.textContent = ""; status.classList.remove("bad-text");
+      const body = { action: "save", site: site.value, patterns: patterns.value.split(/[\s,]+/).filter(Boolean), login_url: loginUrl.value.trim(),
+        username: user.value, ...(lg ? { id: lg.id } : {}), ...(pass.value ? { password: pass.value } : {}),
+        ...(totp.value.trim() ? { totp: totp.value.trim() } : {}), ...(clearTotp.checked ? { clear_totp: true } : {}) };
+      save.disabled = true;
+      try {
+        const j = await api("/api/logins", body);
+        pass.value = ""; totp.value = "";
+        paint(j.logins || []);
+        sh.close();
+        toast(t("logins.saved.toast", { site: j.login.site }));
+      } catch (e) { status.textContent = e.message || t("err.generic"); status.classList.add("bad-text"); }
+      save.disabled = false;
+    } }, icon("check"), t("common.save"));
+    sh = sheet(t(lg ? "logins.edit.title" : "logins.add"), [
+      field(t("logins.site"), site), field(t("logins.patterns"), patterns, t("logins.patterns.note")),
+      field(t("logins.user"), user), field(t("logins.pass"), pass),
+      h("details", { class: "logins-more" + (lg && (lg.login_url || lg.has_totp) ? " open" : ""), ...(lg && (lg.login_url || lg.has_totp) ? { open: true } : {}) },
+        h("summary", {}, t("logins.more")),
+        field(t("logins.loginurl"), loginUrl, t("logins.loginurl.note")),
+        field(t("logins.totp"), totp, t("logins.totp.note")),
+        lg && lg.has_totp ? h("label", { class: "toggle-row" }, h("span", {}, t("logins.totp.clear")), h("span", { class: "switch" }, clearTotp, h("span", { class: "knob" }))) : null),
+      h("p", { class: "hint" }, icon("shield"), " ", t("logins.where")), status,
+      h("div", { class: "qcard-actions" }, h("button", { class: "btn ghost", type: "button", onclick: () => sh.close() }, t("common.cancel")), save)],
+      () => { pass.value = ""; totp.value = ""; });
+  }
+
+  async function loginCodeSheet(lg) {
+    let j;
+    try { j = await api("/api/logins", { action: "code", id: lg.id }); } catch (e) { fail(e); return; }
+    sheet(t("logins.code.title", { site: lg.site }), [h("p", { class: "logins-code mono" }, j.code),
+      h("p", { class: "hint" }, t("logins.code.note", { n: j.left }))]);
+  }
+
+  const OB_KINDS = ["form", "navigate", "fetch", "search", "mcp", "message", "email", "post", "command", "tool"];
+  function outboundCard() {
+    const list = h("div", { class: "obc-list" }, h("p", { class: "hint" }, h("span", { class: "spinner" })));
+    const paint = (rows) => list.replaceChildren(...(rows.length ? rows.slice(0, 30).map((d) => outboundRow(d, () => load()))
+      : [h("p", { class: "hint" }, t("outbound.none"))]));
+    const load = () => api("/api/outbound").then((j) => paint(j.decisions || [])).catch(() => paint([]));
+    load();
+    S.outboundPaint = paint;
+    return h("div", { class: "card form", id: "set-outbound" }, h("h3", { class: "card-h" }, icon("send"), t("outbound.title")),
+      h("p", { class: "hint" }, t("outbound.body")), list);
+  }
+
+  function outboundRow(d, after) {
+    const kind = OB_KINDS.includes(d.kind) ? t("outbound.kind." + d.kind) : d.kind;
+    const allow = d.status === "blocked" && d.overridable ? h("button", { class: "btn primary small", type: "button", onclick: async () => {
+      allow.disabled = true;
+      try { await api("/api/outbound", { action: "allow", id: d.id }); toast(t("outbound.allowed")); if (after) after(); }
+      catch (e) { fail(e); allow.disabled = false; }
+    } }, icon("check"), t("outbound.allow")) : null;
+    return h("div", { class: "obc-row " + (d.status || "") },
+      h("div", { class: "obc-main" },
+        h("b", {}, kind + " → " + (d.destination || "-")),
+        h("span", { class: "muted" }, [d.who, relTime(d.at), t("outbound.by." + (d.by || "rule"))].filter(Boolean).join(" · ")),
+        d.reason ? h("span", {}, d.reason) : null,
+        (d.findings || []).length ? h("span", { class: "obc-tags" }, (d.findings || []).slice(0, 4).map((f) => h("span", { class: "tag" }, f.label))) : null),
+      h("div", { class: "obc-side" }, h("span", { class: "tag " + (d.status === "blocked" ? "bad" : d.status === "allowed" ? "good" : "") },
+        t("outbound.status." + (d.status || "passed"))), allow));
+  }
+
+  // A send the outbound check stopped: a notice with Allow, wherever the user is.
+  function outboundNotice(d) {
+    if (!d || d.status !== "blocked") return;
+    const kind = OB_KINDS.includes(d.kind) ? t("outbound.kind." + d.kind) : d.kind;
+    const box = h("div", { class: "obc-notice", role: "alert" });
+    const close = () => { box.classList.remove("in"); setTimeout(() => box.remove(), 250); };
+    const allow = d.overridable ? h("button", { class: "btn primary small", type: "button", onclick: async () => {
+      allow.disabled = true;
+      try { await api("/api/outbound", { action: "allow", id: d.id }); toast(t("outbound.allowed")); close(); }
+      catch (e) { fail(e); allow.disabled = false; }
+    } }, t("outbound.allow")) : null;
+    box.append(h("div", { class: "obc-notice-text" }, h("b", {}, t("outbound.notice", { who: d.who || "SnapLab", kind, where: d.destination || "-" })),
+      h("span", {}, d.reason || "")),
+      h("div", { class: "qcard-actions" }, h("a", { class: "btn ghost small", href: "#/settings/outbound", onclick: close }, t("outbound.details")),
+        allow, h("button", { class: "icon-btn", type: "button", "aria-label": t("common.close"), onclick: close }, icon("x"))));
+    document.body.appendChild(box);
+    requestAnimationFrame(() => box.classList.add("in"));
   }
 
   // ------------------------------------------------------------------ MCP servers (Settings)
