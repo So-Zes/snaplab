@@ -96,6 +96,8 @@ def measure(delay_ms: float, runs: int) -> dict:
         server.shutdown()
         server.server_close()
         app.archive.close()
+    import shutil
+    shutil.rmtree(tmp, ignore_errors=True)            # a throwaway installation: nothing is left behind
     return out
 
 
