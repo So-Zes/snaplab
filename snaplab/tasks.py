@@ -12,6 +12,8 @@
   wake-up always runs once.
 - An "every" task may use any interval above 0 minutes; the scheduler looks every `check_s` (20) seconds.
 - data/tasks.json holds the tasks; every run is also in the raw archive through the messages of the chat.
+- only_changes (1.3, changes.py): a run is posted quietly and its result shows (with a push) only when it differs in a
+  way that matters from the result the user last saw.
 """
 from __future__ import annotations
 
@@ -200,7 +202,7 @@ class Scheduler:
     # ------------------------------------------------------------ changes
 
     def create(self, *, bot_id: str, title: str, prompt: str, schedule: dict, by: str = "you",
-               room_id: str | None = None) -> dict:
+               room_id: str | None = None, only_changes: bool = False) -> dict:
         """room_id: the chat a run is posted to (default: the bot's own chat)."""
         b = self.app.store.bot(bot_id)
         if not b:
@@ -224,6 +226,8 @@ class Scheduler:
             t = {"id": new_id("t"), "bot": bot_id, "room": room["id"], "title": title or prompt[:60], "prompt": prompt,
                  "schedule": sch, "status": "active", "created": now_iso(), "created_by": by, "runs": 0,
                  "last_run": None, "next_run": next_run(sch, _now()).isoformat(timespec="seconds")}
+            if only_changes and sch["kind"] != "once":
+                t["only_changes"] = True
             tasks.append(t)
             self._save_all(tasks)
         self.app.act("task", "act.task_added", ref=t["id"], bot=b["name"], title=t["title"])
@@ -251,6 +255,26 @@ class Scheduler:
                 t["next_run"] = next_run(t["schedule"], _now()).isoformat(timespec="seconds")
             else:
                 raise ValueError("action must be pause, resume or delete")
+            self._save_all(tasks)
+        self._publish()
+        return t
+
+    OPTIONS = ("only_changes", "goal")
+
+    def set_options(self, tid: str, **fields) -> dict:
+        """1.3: change a task's options: only_changes (report only a meaningful change) and goal (the goal it serves)."""
+        with self.lock:
+            tasks = self.all()
+            t = next((x for x in tasks if x["id"] == tid), None)
+            if not t:
+                raise LookupError("no such task")
+            for k, v in fields.items():
+                if k not in self.OPTIONS:
+                    raise ValueError(f"unknown task option {k}")
+                if v in (None, False, ""):
+                    t.pop(k, None)
+                else:
+                    t[k] = bool(v) if k == "only_changes" else str(v)
             self._save_all(tasks)
         self._publish()
         return t
@@ -321,10 +345,21 @@ class Scheduler:
             text = (f"[Scheduled task \"{t['title']}\" ({describe(t['schedule'])})] {t['prompt']}\n"
                     "Do it now and report the result in a few short lines. Use ask_user only if the user must decide "
                     "something; otherwise do not ask anything.")
-        m = st.add_message(room["id"], {"role": "system", "text": self.app.guard.clean(text), "task": tid,
-                                        "key": "srv.task.run", "vars": vars})
+        quiet = bool(t.get("only_changes")) and t["schedule"]["kind"] != "once"
+        if quiet:                                  # 1.3: shown only when the result changed (changes.py)
+            text += ("\nSnapLab compares your report with the previous one and shows it to the user only when something "
+                     "meaningful changed, so state the current result plainly every time (the same facts in the same form).")
+        mid = new_id("m")
+        changes = getattr(self.app, "changes", None)
+        if changes is not None and quiet:
+            changes.arm(mid, {"kind": "task", "id": tid, "title": t["title"], "prompt": t["prompt"], "only_changes": True,
+                              "notify": True})
+        m = st.add_message(room["id"], {"id": mid, "role": "system", "text": self.app.guard.clean(text), "task": tid,
+                                        "key": "srv.task.run", "vars": vars, **({"quiet": True} if quiet else {})},
+                           touch_room=not quiet)
         self.app.bus.publish("message.new", {"room": room["id"], "message": m})
-        self.app.bus.publish("room.updated", {"room": st.room(room["id"])})
+        if not quiet:
+            self.app.bus.publish("room.updated", {"room": st.room(room["id"])})
         st.event("task.run", actor="snaplab", where=b["id"], data={"task": tid, "message": m["id"]})
         chat.task_origins.add(m["id"])
         chat._enqueue(room["id"], b["id"], m["id"], 1)

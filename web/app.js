@@ -39,6 +39,8 @@
     dashboard: { widgets: [] }, usage: null, activity: [], push: {}, device: {}, busy: new Set(), tasks: [],
     msgs: {}, live: {}, fetching: {}, sessionDetail: {}, connected: false, route: { name: "boot" }, ob: null, version: "",
   };
+  // Screens and cards kept in other files (web/auto.js: triggers, goals, suggestions) register here (1.3).
+  const EXT = { routes: {}, events: {}, load: [], home: [], bot: [], settings: [], dash: [], taskCards: [], taskRow: [], message: [], decorate: [] };
   const t = (key, vars) => window.snapT(S.lang, key, vars);
   const loc = () => window.snapT(S.lang, "lang.locale");
   // a stored line (activity, note, timeline event) in the language the phone uses now: "@key" values are looked up too
@@ -275,6 +277,7 @@
     S.archivedBots = j.archived_bots || [];
     if (window.SnapSpaces) window.SnapSpaces.setList(j.spaces || []);
     S.busy = new Set(j.busy_rooms || []);
+    EXT.load.forEach((fn) => fn(j));
     applyTheme();
     if (S.settings.lang) S.lang = S.settings.lang;
     // Before onboarding, keep the language chosen on the setup page (or the browser's), so it is not asked twice.
@@ -402,6 +405,7 @@
         break;
       }
       case "state.reload": load().then(redraw).catch(() => {}); break;
+      default: if (EXT.events[ev.type]) EXT.events[ev.type](ev);
     }
   }
   // Redraw the current screen with new data. A room or a SnapCode page only updates its content, never its
@@ -411,7 +415,7 @@
     if (n === "room") { if (roomEls && roomEls.id === S.route.id) refreshRoom(S.route.id); else render(); return; }
     if (n === "session") { if (sessEls && sessEls.id === S.route.id) refreshSession(S.route.id); else render(); return; }
     if (typingIn($("#app"))) return;
-    if (["chats", "home", "dashboard", "usage", "projects", "project", "bots"].includes(n)) render();
+    if (["chats", "home", "dashboard", "usage", "projects", "project", "bots"].includes(n) || EXT.routes[n]) render();
   }
   function typingIn(root) {
     const el = document.activeElement;
@@ -842,7 +846,7 @@
       case "phone": return renderPhone();
       case "telegram": return renderTelegram();
       case "browser": return renderBrowser(r.id);
-      default: return renderChats();
+      default: return EXT.routes[r.name] ? EXT.routes[r.name](r) : renderChats();
     }
   }
 
@@ -1641,6 +1645,7 @@
     if (!roomEls) return;
     const el = $('[data-mid="' + m.id + '"]', roomEls.log);
     if (!el) { roomUpsert(m, false); return; }
+    if (/\bsilent\b/.test(el.className)) return;          // a hidden reply (a quiet run) stays hidden while it is written
     const stick = nearBottom();
     if (tools) { const tw = $(".tools", el); tw.replaceWith(toolsEl(m)); }
     const th = $(".think", el);
@@ -1764,6 +1769,12 @@
 
   function messageEl(m) {
     if (m.status === "silent") return h("div", { class: "msg silent", "data-mid": m.id });
+    for (const fn of EXT.message) { const el = fn(m); if (el) return el; }
+    const el = messageBody(m);
+    EXT.decorate.forEach((fn) => fn(m, el));
+    return el;
+  }
+  function messageBody(m) {
     if (m.role === "user") {
       return h("div", { class: "msg me", "data-mid": m.id },
         m.answer_to ? h("div", { class: "answer-to" }, icon("help"), h("span", {}, m.answer_to)) : null, myFilesEl(m),
@@ -2616,6 +2627,7 @@
         icon(n ? "inbox" : "check"), h("span", { class: "home-attention-number" }, String(n)),
         h("span", {}, t(n ? "home.decisions" : "home.clear")), icon("right")),
       window.SnapSpaces ? window.SnapSpaces.homeSection() : null,          // spaces pinned to Home
+      EXT.home.map((fn) => fn()),
       h("section", {}, h("div", { class: "home-heading-row" }, h("h2", { class: "home-heading" }, t("home.work")), browserBtn),
         work.length ? cards : h("div", { class: "home-empty" }, icon("sail"), h("p", {}, t("home.work.empty")))),
       homeAgenda(), h("section", {}, h("h2", { class: "home-heading" }, t("home.api")), h("div", { id: "home-usage" })));
@@ -2711,7 +2723,9 @@
         h("div", { class: "sess-list" }, work.length ? work.map(sessionRow) : h("p", {}, t("dash.work.empty")))),
       dashboardFold("history", "archive", t("dash.history", { n: history.length }),
         h("div", { class: "sess-list" }, history.length ? history.map(sessionRow) : h("p", {}, t("dash.history.empty")))),
-      dashboardFold("tasks", "calendar", t("task.title"), tasksCard(null) || h("p", {}, t("task.empty"))),
+      dashboardFold("tasks", "calendar", t("task.title"), h("div", {}, tasksCard(null) || h("p", {}, t("task.empty")),
+        EXT.taskCards.map((fn) => fn(null)))),
+      EXT.dash.map((fn) => fn(dashboardFold)),
       dashboardFold("team", "users", t("dash.team"), teamCard()),
       dashboardFold("activity", "clock", t("dash.activity"), h("div", { id: "activity-card" }, activityCard())));
     screen({ title: t("dash.title") }, body);
@@ -2756,7 +2770,8 @@
       h("div", { class: "task-main" }, h("b", {}, tk.title),
         h("span", { class: "task-when" }, icon("repeat"), whenText(tk.schedule)),
         h("span", { class: "task-next" }, tk.status === "paused" ? t("task.paused") : t("task.next", { when: tk.next_run ? relDay(tk.next_run) : "-" }),
-          b ? h("span", { class: "who" }, avatar(b, "xs"), b.name) : null)),
+          b ? h("span", { class: "who" }, avatar(b, "xs"), b.name) : null),
+        EXT.taskRow.map((fn) => fn(tk, onChange))),
       h("div", { class: "task-acts" },
         tk.status === "paused" ? h("button", { class: "btn ghost small", type: "button", onclick: () => act("resume") }, icon("play"), t("task.resume"))
           : h("button", { class: "btn ghost small", type: "button", onclick: () => act("pause") }, icon("pause"), t("task.pause")),
@@ -3266,9 +3281,10 @@
     const body = h("div", { class: "page inside" }, hero, ctxHost, freshHost, projHost, workHost, taskHost, mem.el, search.el);
     screen({ back: roomId ? "#/room/" + roomId : "#/chats", title: b.name, tab: "chats", cls: "bot" }, body);
     mem.load();
-    const paintTasks = () => { taskHost.innerHTML = ""; taskHost.appendChild(tasksCard(b.id)); };
+    const paintTasks = () => { taskHost.innerHTML = ""; taskHost.appendChild(tasksCard(b.id)); append(taskHost, EXT.taskCards.map((fn) => fn(b.id))); };
     S.insideTasks = paintTasks;
     paintTasks();
+    append(body, EXT.bot.map((fn) => fn(b)));
     api("/api/bots/" + b.id + "/inside" + (roomId ? "?room=" + roomId : "")).then((j) => {
       if (S.route.name !== "bot" || S.route.id !== b.id) return;
       ctxHost.innerHTML = "";
@@ -3601,6 +3617,7 @@
       modelsCard(),
       mcpCard(),
       searchCard(),
+      EXT.settings.map((fn) => fn()),
       backgroundCard(),
       advancedCard(),
       watchCard(),
@@ -3970,6 +3987,14 @@
       if (m && !m.text) el.textContent = m._wait ? t("msg.queued", { n: m._wait }) : t("msg.thinking") + " · " + dur((Date.now() - m._t0) / 1000);
     });
   }, 1000);
+
+  // What web/auto.js (loaded after this file) uses to draw its screens and cards (1.3).
+  window.SnapLabUI = {
+    S, EXT, h, t, tv, api, icon, toast, fail, go, md, plain, append, upsert, avatar, bot, relTime, relDay, clockTime, loc, field,
+    autosize, fab, whenText, typingIn, $, $$, activeSheets, keptOpen: (...a) => keptOpen(...a),
+    screen: (...a) => screen(...a), sheet: (...a) => sheet(...a), confirmSheet: (...a) => confirmSheet(...a),
+    render: () => render(), progressRing: (p) => progressRing(p), refreshInside: () => S.insideTasks && S.insideTasks(),
+  };
 
   // ------------------------------------------------------------------ start
 

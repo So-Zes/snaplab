@@ -505,6 +505,10 @@ class ChatManager:
                "thinking": "", "tools": [], "status": "streaming", "_t0": time.perf_counter(), "_sep": False}
         msg["origin"] = origin
         msg["bot_conversation"] = round_ > 1 or room.get("bot_only", False)
+        gate = getattr(app, "changes", None) if scheduled else None      # 1.3: shown only when the result changed
+        quiet = bool(gate and gate.quiet(origin))
+        if quiet:
+            msg["quiet"] = True
         self.live[msg["id"]] = msg
         st.add_message(room_id, {k: v for k, v in self._public(msg).items() if k != "room"}, touch_room=False)
         app.bus.publish("message.start", {"room": room_id, "message": self._public(msg)})
@@ -535,7 +539,7 @@ class ChatManager:
                     piece = "\n\n" + piece.lstrip()
                 msg["_sep"] = False
             msg["text"] += piece
-            if room.get("kind") != "group" and not msg["bot_conversation"]:
+            if room.get("kind") != "group" and not msg["bot_conversation"] and not quiet:
                 batch.add(text=piece)
             keep_draft()
 
@@ -688,6 +692,12 @@ class ChatManager:
                 st.event("waiting.in_text", actor=bot_id, where=room_id, data={"message": final["id"]})
         if final["status"] == "error" and not (final.get("text") or "").strip():
             final["preview"] = app.t("err.code." + (final.get("error_code") or "internal"))
+        if gate is not None:
+            try:
+                gate.settle(origin, final, bot, room)    # a quiet run without a meaningful change stays hidden
+            except Exception as e:  # noqa: BLE001 - the reply is saved either way
+                app.log(f"change check: {e!r}")
+                final.pop("quiet", None)
         # Keep the latest card snapshot and its notification in the same order as
         # answers and membership changes. A cancelled card must never reopen on the phone.
         with self.answer_lock, st.lock:

@@ -16,6 +16,14 @@
 - State-changing requests must be JSON, carry `X-SnapLab: 1`, and come from the app's own origin.
   Responses carry a strict Content-Security-Policy (`script-src 'self'`), `nosniff`, `no-referrer`.
 - Static files come from a fixed table; URLs never become file paths.
+- Webhook triggers (1.3): `POST /hook/<token>` wakes one trigger's bot. Other programs call it, so it needs no paired
+  device, no `X-SnapLab` header and any content type; gate 1 (the tailnet owner) or, in local mode, a request on this
+  PC itself still applies. The token is 32 random URL-safe characters per trigger, compared in constant time; "New
+  address" replaces it. Only the paired phone sees it (the bots' views of a trigger leave it out). The body reaches
+  the bot as outside material; only a few harmless headers (content type, user agent, the event name) go with it.
+- Triggers that watch web pages, feeds and GitHub read public addresses only, with the same checks as `read_page`
+  (every redirect hop, no local, private or tailnet addresses). The optional GitHub token is kept in the OS credential
+  store (`GITHUB_TOKEN`) and is a protected value like the API key.
 - **Known limit — other services on the same name.** Cookies are not separated by port, so the browser also
   sends the pairing cookie to other services published under the same `<pc>.<tailnet>.ts.net` name (other
   `tailscale serve` ports). Only run services you trust under that name, or give SnapLab a name of its own

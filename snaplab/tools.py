@@ -136,11 +136,13 @@ CHAT_TOOLS = WEB_TOOLS + [
     fn("schedule_task", "Make a scheduled task for yourself, for something to be done regularly "
                         "(\"every morning at 8, check ...\"). It runs inside SnapLab; each run arrives in your "
                         "chat and you report there. kind daily (time HH:MM), weekly (time and days like [\"mon\"]) or "
-                        "every (every_minutes). Configured approvals apply.",
+                        "every (every_minutes). only_changes: each report is compared with the last one the user saw and "
+                        "shown (with a notification) only when something meaningful changed. Configured approvals apply.",
        {"title": S, "prompt": {"type": "string", "description": "what to do on each run, as an instruction to yourself"},
         "kind": {"type": "string", "enum": ["daily", "weekly", "every"]}, "time": S,
         "days": {"type": "array", "items": {"type": "string", "enum": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]}},
-        "every_minutes": {"type": "number", "description": "minutes between runs, any number above 0"}}, ["title", "prompt", "kind"]),
+        "every_minutes": {"type": "number", "description": "minutes between runs, any number above 0"},
+        "only_changes": {"type": "boolean"}}, ["title", "prompt", "kind"]),
     fn("list_tasks", "List the scheduled tasks of every bot.", {}, []),
     fn("stop_task", "Pause, resume or delete a scheduled task.",
        {"task_id": S, "action": {"type": "string", "enum": ["pause", "resume", "delete"]}}, ["task_id", "action"]),
@@ -156,6 +158,9 @@ CHAT_TOOLS = WEB_TOOLS + [
         "known_at": {"type": "string", "description": "only evidence recorded by this ISO time"}}, []),
 ]
 CHAT_TOOLS += SPACE_TOOLS          # Spaces (space_tools.py)
+# 1.3: triggers and goals (auto_tools.py)
+from . import auto_tools  # noqa: E402
+CHAT_TOOLS += auto_tools.schemas()
 # Tools the lead bot had alone until 2026-11-21; every bot has them now.
 ORCHESTRATOR_TOOLS = [
     fn("read_memory", "Read another bot's long-term memory.",
@@ -359,6 +364,8 @@ class Toolbox(SpaceTools):
                 chip["status"] = "error"
             elif hasattr(self, "t_" + name):
                 res = getattr(self, "t_" + name)(**args)
+            elif name in auto_tools.NAMES:
+                res = auto_tools.run(self, name, args)
             else:
                 res = self.run_plugin(name, args)
         except TypeError as e:
@@ -958,19 +965,21 @@ class Toolbox(SpaceTools):
         return ToolResult(f"{b['name']}'s memory:\n{mem or '(empty)'}", chip={"detail": b["name"]})
 
     def t_schedule_task(self, title: str, prompt: str, kind: str, time: str = "", days: list | None = None,
-                        every_minutes: int = 0) -> ToolResult:
+                        every_minutes: int = 0, only_changes: bool = False) -> ToolResult:
         from .tasks import clean_schedule, describe
         sch = clean_schedule({"kind": kind, "time": time, "days": days or [], "every_minutes": every_minutes})
         if self.app.redactor.contains_private(prompt):
             prompt = self.app.redactor.clean(prompt)
         ask = self._propose({"type": "schedule_task", "title": title, "prompt": prompt, "schedule": sch,
-                             "bot": self.bot["id"]}, "prop.schedule_task",
+                             "bot": self.bot["id"], "only_changes": bool(only_changes)}, "prop.schedule_task",
                             [["prop.f.title", title], ["prop.f.when", "@" + describe_key(sch)], ["prop.f.instruction", prompt]],
                             detail=prompt)
         if ask:
             return ask
-        tk = self.app.tasks.create(bot_id=self.bot["id"], title=title, prompt=prompt, schedule=sch, by=self.bot["name"])
-        return ToolResult(json.dumps({"created": True, "task_id": tk["id"], "when": describe(sch), "next_run": tk["next_run"]}),
+        tk = self.app.tasks.create(bot_id=self.bot["id"], title=title, prompt=prompt, schedule=sch, by=self.bot["name"],
+                                   only_changes=bool(only_changes))
+        return ToolResult(json.dumps({"created": True, "task_id": tk["id"], "when": describe(sch), "next_run": tk["next_run"],
+                                      **({"only_changes": True} if tk.get("only_changes") else {})}),
                           chip={"detail": f"{tk['title']} · {describe(sch)}"})
 
     def t_start_fresh(self, keep: str) -> ToolResult:
@@ -1008,7 +1017,8 @@ class Toolbox(SpaceTools):
             return ToolResult("No scheduled tasks.")
         names = {b["id"]: b["name"] for b in self.app.store.bots()}
         rows = [{"id": x["id"], "title": x["title"], "bot": names.get(x["bot"], x["bot"]), "when": describe(x["schedule"]),
-                 "status": x["status"], "next_run": x.get("next_run"), "runs": x.get("runs", 0)} for x in ts]
+                 "status": x["status"], "next_run": x.get("next_run"), "runs": x.get("runs", 0),
+                 **({"only_changes": True} if x.get("only_changes") else {})} for x in ts]
         return ToolResult(json.dumps(rows, ensure_ascii=False), chip={"detail": f"{len(rows)} tasks"})
 
     def t_stop_task(self, task_id: str, action: str) -> ToolResult:
