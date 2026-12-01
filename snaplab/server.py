@@ -190,7 +190,7 @@ class Handler(BaseHTTPRequestHandler):
     def send_json(self, status: int, obj, extra=None):
         if status >= 400 and isinstance(obj, dict) and obj.get("error") and self.ui_language() == "ru":
             # Preserve machine-readable diagnostics separately; never render raw English exceptions in Russian UI.
-            obj = {**obj, "error_code": obj["error"], "error": i18n.text("ru", "err.request")}
+            obj = {**obj, "error_code": obj.get("error_code") or obj["error"], "error": i18n.text("ru", "err.request")}
         text = self.app.redact_log(json.dumps(obj, ensure_ascii=False, separators=(",", ":")))
         self.send_bytes(status, text.encode("utf-8"), "application/json; charset=utf-8", extra)
 
@@ -755,7 +755,8 @@ class Handler(BaseHTTPRequestHandler):
         except LookupError as e:
             self.send_json(404 if "no such" in str(e) else 409, {"ok": False, "error": str(e).strip("'\"")})
         except (ValueError, WidgetError) as e:
-            self.send_json(400, {"ok": False, "error": str(e), "error_code": getattr(e, "error_code", None)})
+            self.send_json(400, {"ok": False, "error": str(e), "error_code": getattr(e, "error_code", None),
+                                 **({"error_vars": e.error_vars} if getattr(e, "error_vars", None) else {})})
 
     def route_post(self, path: str, b: dict, dev: dict) -> dict | None:
         app = self.app

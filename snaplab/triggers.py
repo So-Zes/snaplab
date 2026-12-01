@@ -42,6 +42,7 @@ import threading
 import time
 import urllib.parse
 
+from .i18n import CodedError
 from .store import new_id, now_iso
 
 DEFAULTS = {"check_s": 10, "keep_events": 200, "github_api": "https://api.github.com"}
@@ -110,12 +111,14 @@ def safe_fetch(url: str, headers: dict | None = None, max_bytes: int = 5_000_000
     for _ in range(11):
         p = urllib.parse.urlparse(url)
         if p.scheme not in ("http", "https"):
-            raise ValueError("only http and https addresses can be watched")
+            raise CodedError("trigger.url", "only http and https addresses can be watched")
         where = host_status(p.hostname or "")
         if where == "unknown":
-            raise ValueError(f"{p.hostname} was not found: no such site, or the name could not be looked up")
+            raise CodedError("trigger.dns", f"{p.hostname} was not found: no such site, or the name could not be looked up",
+                             host=p.hostname)
         if where != "public":
-            raise ValueError("this address is local, private or on the tailnet; triggers watch public addresses only")
+            raise CodedError("trigger.private", "this address is local, private or on the tailnet; triggers watch public "
+                             "addresses only")
         try:
             status, hdrs, body, _ = _http(url, headers=headers, max_bytes=max_bytes)
         except SearchError as e:
@@ -126,6 +129,30 @@ def safe_fetch(url: str, headers: dict | None = None, max_bytes: int = 5_000_000
             continue
         return status, hdrs, body[:max_bytes], url
     raise ValueError("the address redirected too many times")
+
+
+ERROR_KINDS = [(re.compile(p, re.I), k) for p, k in (
+    (r"certificate|CERTIFICATE_VERIFY_FAILED|\bSSL\b", "cert"),
+    (r"^(?P<host>\S+) was not found", "dns"),
+    (r"local, private or on the tailnet", "private"),
+    (r"timed out|timeout", "timeout"),
+    (r"answered HTTP (?P<status>\d{3})", "http"),
+    (r"readable RSS or Atom", "feed"),
+    (r"redirected too many|too many redirects", "redirects"),
+    (r"rate limit|Retry-After", "rate"),
+    (r"bot of this trigger is gone", "bot_gone"),
+    (r"could not connect|refused|unreachable|reset by peer|getaddrinfo", "network"))]
+
+
+def error_kind(text: str) -> tuple[str, dict]:
+    """What a failed check means, for people: a kind the screens say in plain words (trigger.fail.<kind>) and its
+    values. The technical text stays on the trigger as last_error, shown under "Details"."""
+    text = str(text or "")
+    for pattern, kind in ERROR_KINDS:
+        m = pattern.search(text)
+        if m:
+            return kind, {k: v for k, v in m.groupdict().items() if v}
+    return "other", {}
 
 
 def wait_hint(status: int, headers: dict) -> float:
@@ -219,6 +246,8 @@ class Triggers:
         """For the phone (paired devices): everything, with the webhook address."""
         b = self.app.store.bot(t["bot"]) or {}
         out = {**t, "bot_name": b.get("name"), "what": self.describe(t)}
+        if t.get("last_error"):
+            out["last_error_kind"], out["last_error_vars"] = error_kind(t["last_error"])
         if t.get("hook"):
             out["hook_path"] = "/hook/" + t["hook"]
             if self.app.cfg.get("local_mode"):
@@ -255,9 +284,9 @@ class Triggers:
         try:
             m = float(value) if value not in (None, "") else float(default)
         except (TypeError, ValueError):
-            raise ValueError("every_minutes must be a number above 0") from None
+            raise CodedError("trigger.every", "every_minutes must be a number above 0") from None
         if not m > 0 or m == float("inf"):
-            raise ValueError("every_minutes must be a number above 0")
+            raise CodedError("trigger.every", "every_minutes must be a number above 0")
         return int(m) if m.is_integer() else m
 
     def create(self, *, bot_id: str, title: str, prompt: str, source: dict, every_minutes=None,
@@ -267,7 +296,7 @@ class Triggers:
             raise LookupError("no such bot")
         prompt = (prompt or "").strip()[:4000]
         if not prompt:
-            raise ValueError("say what the bot should do when the trigger fires (prompt)")
+            raise CodedError("trigger.prompt", "say what the bot should do when the trigger fires (prompt)")
         src = self.clean_source(source)
         polled = SOURCES[src["kind"]].polled
         title = " ".join((title or "").split())[:80] or prompt[:60]
@@ -303,7 +332,7 @@ class Triggers:
             if "prompt" in fields:
                 p = str(fields["prompt"] or "").strip()[:4000]
                 if not p:
-                    raise ValueError("the prompt cannot be empty")
+                    raise CodedError("trigger.prompt", "the prompt cannot be empty")
                 t["prompt"] = p
             if fields.get("source") is not None:
                 src = dict(fields["source"])

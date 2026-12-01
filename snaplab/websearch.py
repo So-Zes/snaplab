@@ -222,8 +222,34 @@ class _SafeHTTPSHandler(urllib.request.HTTPSHandler):
         return self.do_open(_SafeHTTPSConnection, req, context=self._context)
 
 
+def tls_context():
+    """The certificate check for every page SnapLab reads (read_page, web search, triggers' safe_fetch): the operating
+    system's own verifier when the truststore package is there (Windows asks Microsoft for a missing root certificate,
+    as browsers do), otherwise Python's default check with certifi's bundle added. Verification is never turned off.
+
+    Why (review 2026-12-01): Python's default context on Windows only sees the root certificates already installed
+    in the PC's store. A fresh Windows may lack a root that browsers fetch when they first need it (SSL.com's for
+    example.com in 2026), so a trigger watching https://example.com/ failed with CERTIFICATE_VERIFY_FAILED."""
+    import ssl
+    for name in ("truststore", "pip._vendor.truststore"):
+        try:
+            mod = __import__(name, fromlist=["SSLContext"])
+            return mod.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        except Exception:  # noqa: BLE001 - not installed, or too old for this Python: try the next way
+            continue
+    ctx = ssl.create_default_context()
+    for name in ("certifi", "pip._vendor.certifi"):
+        try:
+            ctx.load_verify_locations(cafile=__import__(name, fromlist=["where"]).where())
+            break
+        except Exception:  # noqa: BLE001
+            continue
+    return ctx
+
+
 # no system proxies (the peer check must see the real server), no automatic redirects (each hop is checked)
-_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _SafeHTTPHandler, _SafeHTTPSHandler, _NoRedirect)
+_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _SafeHTTPHandler, _SafeHTTPSHandler(context=tls_context()),
+                                      _NoRedirect)
 
 
 def _http(url: str, *, data: bytes | None = None, headers: dict | None = None, timeout: float = 20,
@@ -236,7 +262,11 @@ def _http(url: str, *, data: bytes | None = None, headers: dict | None = None, t
         body = e.read(max_bytes) if e.fp else b""
         return e.code, dict(e.headers or {}), body, url
     except (urllib.error.URLError, TimeoutError, OSError) as e:
-        raise SearchError("network", f"could not connect: {getattr(e, 'reason', e)}") from None
+        import ssl
+        reason = getattr(e, "reason", e)
+        if isinstance(reason, ssl.SSLCertVerificationError):   # said the same whichever verifier answered (tls_context)
+            raise SearchError("network", f"could not verify the site's certificate: {reason}") from None
+        raise SearchError("network", f"could not connect: {reason}") from None
     with resp:
         body = resp.read(max_bytes + 1)
         return resp.status, dict(resp.headers), body, resp.geturl()

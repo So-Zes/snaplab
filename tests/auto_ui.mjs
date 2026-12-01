@@ -146,6 +146,14 @@ const GOAL = { id: "g-00000001", title: "Run a half marathon", bot: "b-00000001"
   await settle();
   const gh = body(requests.filter((r) => r.path === "/api/triggers").at(-1));
   assert.deepEqual(gh.source, { kind: "github", repo: "octo/app", events: ["issues", "pulls", "releases"], branch: "" });
+  // a webhook is called, not checked: no "check every N minutes" (review 2026-12-01)
+  auto.triggerSheet(null);
+  sheet = document.body.children.at(-1);
+  const k3 = sheet.querySelectorAll("select")[0];
+  const everyField = () => sheet.querySelectorAll("label").find((l) => text(l).includes("trigger.f.every"));
+  assert.equal(everyField().hidden, false);
+  k3.value = "webhook"; await k3.emit("change");
+  assert.equal(everyField().hidden, true);
   // a kind another part registered gets a JSON settings field
   auto.triggerSheet(null);
   sheet = document.body.children.at(-1);
@@ -167,13 +175,16 @@ const GOAL = { id: "g-00000001", title: "Run a half marathon", bot: "b-00000001"
     { id: "tr-00000001", bot: "b-00000001", title: "Deploys", status: "active", source: { kind: "webhook" }, hook_path: "/hook/abcdefghijklmnopqrstuvwxyz", fired: 2,
       last_fired: new Date().toISOString(), last_event: "Webhook call (push)" },
     { id: "tr-00000002", bot: "b-00000002", title: "Kettle", status: "active", source: { kind: "web", url: "https://example.com/k" }, every_minutes: 30,
-      last_error: "the address answered HTTP 500", only_changes: true }] };
+      last_error: "the address answered HTTP 500", last_error_kind: "http", last_error_vars: { status: "500" }, only_changes: true }] };
   const card = auto.triggersCard(null);
   const rows = find(card, "trg-row");
   assert.equal(rows.length, 2);
   assert.ok(text(rows[0]).includes("https://pc.example.ts.net/hook/abcdefghijklmnopqrstuvwxyz"));
   assert.ok(!text(rows[0]).includes("trigger.check"), "a webhook is not polled");
   assert.ok(text(rows[1]).includes("HTTP 500"));
+  // review 2026-12-01: the failure in plain words first, the technical message under Details; a webhook call in words
+  assert.ok(text(rows[1]).includes('trigger.fail.http{"status":"500"}') && rows[1].querySelector(".trg-error-more"));
+  assert.ok(text(rows[0]).includes('trigger.ev.webhook.kind{"kind":"push"}') && !text(rows[0]).includes("Webhook call"));
   assert.ok(text(rows[1]).includes("trigger.only_changes.short"));
   assert.equal(find(auto.triggersCard("b-00000002"), "trg-row").length, 1, "a bot's screen shows its own triggers");
   context.reply = () => ({ trigger: null });

@@ -281,8 +281,9 @@ class Goals:
             prompt = (f"Check in on the goal {gid} \"{g['title']}\": look at its steps and what happened since the last "
                       "check-in, update it with update_goal (mark steps done, add or change steps, set the status or "
                       "progress, add a short note), and tell the user the next step in one or two lines.")
-            t = self.app.tasks.create(bot_id=g["bot"], title=f"Check in: {g['title']}"[:80], prompt=prompt, schedule=sch,
-                                      by=by)
+            # the title is the user's to read: in the language SnapLab is set to (the prompt stays English for the bot)
+            t = self.app.tasks.create(bot_id=g["bot"], title=self.app.t("goal.checkin.title", title=g["title"])[:80],
+                                      prompt=prompt, schedule=sch, by=by)
             self.app.tasks.set_options(t["id"], goal=gid)
             tid = t["id"]
         with self.app.store.lock:

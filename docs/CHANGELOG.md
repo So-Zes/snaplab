@@ -36,6 +36,28 @@ and layout faults where the seven workstreams meet.
   are drawn as tables in a box that scrolls sideways on a phone, in light and dark (`md()` in app.js, `.md-table`).
   Everything stays escaped; a pipe inside inline code, a link or `\|` is not a column. Previews drop the table marks.
   Test: `node tests/review1201_ui.mjs`.
+- English left in the Japanese screens:
+  - Refusals the user can cause carry a code (`i18n.CodedError`; the server sends `error_code` and `error_vars`) and
+    the screens say them in the user's language (`err.req.<code>`, `errText` in app.js): the Telegram token, the
+    trigger address, interval, instruction, selector, pattern, feed, repository, events, tool and arguments. The
+    English sentence stays for bots and logs. A Russian screen keeps the code (it was replaced by the sentence).
+  - Settings > Connectors: every service's description (`connectors.about.<id>`) and the "Other (IMAP and SMTP)",
+    "Other (CalDAV)" and "iCal address (read only)" choices (`connectors.preset.*`) in en, ja and ru.
+  - A goal's check-in task is named in SnapLab's language (`goal.checkin.title`: "目標の確認：…", was "Check in: …").
+  - A webhook call shows as "Webhook の呼び出し" in the chat's trigger card and on the trigger.
+- Triggers:
+  - Choosing Webhook hides "check every N minutes" (the form set `hidden`, but `.field`'s `display: flex` won).
+  - A failed check is said in plain words first (`triggers.error_kind` → `last_error_kind`, strings
+    `trigger.fail.*`: certificate, site not found, timeout, HTTP error, not a feed, network, ...) with the technical
+    message under "Details".
+  - Certificates: pages SnapLab reads (read_page, web search, triggers) are checked with the operating system's
+    verifier when `truststore` is there (pip's own copy counts), otherwise Python's default plus certifi's bundle
+    (`websearch.tls_context`). Python's default on Windows sees only the root certificates already installed, and a
+    fresh Windows lacked the one for https://example.com/ (SSL.com's), so the review's web trigger failed with
+    CERTIFICATE_VERIFY_FAILED while browsers opened the page. Verification stays on: self-signed, expired, wrong-host
+    and untrusted-root sites are still refused (checked against badssl.com). A certificate failure now reads
+    "could not verify the site's certificate".
+  Tests: `tests/test_review_fixes_1201.py`, `node tests/auto_ui.mjs`.
 
 ### Putting the 1.3 workstreams together (2026-12-01)
 

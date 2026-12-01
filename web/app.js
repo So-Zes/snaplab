@@ -230,7 +230,7 @@
     try { j = await r.json(); } catch (e) { j = {}; }
     if (!r.ok || j.ok === false) {
       const err = new Error(j.error || ("HTTP " + r.status));
-      err.status = r.status; err.need = j.need; err.code = j.error_code;
+      err.status = r.status; err.need = j.need; err.code = j.error_code; err.vars = j.error_vars || {};
       throw err;
     }
     return j;
@@ -243,7 +243,10 @@
     requestAnimationFrame(() => el.classList.add("in"));
     setTimeout(() => { el.classList.remove("in"); setTimeout(() => el.remove(), 300); }, 2600);
   }
-  const fail = (e) => toast(e && e.message ? e.message : t("err.generic"), "bad");
+  // A refusal the server gave a code (i18n.CodedError) is said in the user's language; other messages as they came.
+  const hasText = (key) => { const all = window.SNAPLAB_I18N; return !!all && (key in (all[S.lang] || {}) || key in (all.en || {})); };
+  const errText = (e) => (e && e.code && hasText("err.req." + e.code) ? t("err.req." + e.code, e.vars || {}) : e && e.message ? e.message : t("err.generic"));
+  const fail = (e) => toast(errText(e), "bad");
 
   // ------------------------------------------------------------------ drafts
   // What the user is typing is kept on this device (localStorage), one entry per room or SnapCode, so a reload,
@@ -4444,7 +4447,7 @@
             field(t("connectors.acct.label"), f.label)];
     const box = h("div", { class: "connectors-fields" });
     const pick = h("select", { class: "input", onchange: (e) => { preset = e.target.value; fill(); } },
-      Object.entries(presets).map(([k, p]) => h("option", { value: k, selected: k === preset || null }, p.label || k)));
+      Object.entries(presets).map(([k, p]) => h("option", { value: k, selected: k === preset || null }, hasText("connectors.preset." + kind + "." + k) ? t("connectors.preset." + kind + "." + k) : p.label || k)));
     const status = h("p", { class: "hint", role: "status" });
     const go = h("button", { class: "btn primary", type: "button" }, icon("check"), t("connectors.acct.test"));
     let sh = null;
@@ -4486,7 +4489,7 @@
           if (await confirmSheet(t("connectors.disconnect.title", { name: cn.label }), t("connectors.disconnect.body"), t("connectors.disconnect"))) post({ action: "disconnect", name: cn.name });
         } }, icon("trash"), t("connectors.disconnect"))));
     const entryRow = (e) => h("div", { class: "connectors-row" }, ic(e),
-      h("div", { class: "connectors-main" }, h("b", {}, e.name), e.about ? h("span", { class: "muted" }, e.about) : null,
+      h("div", { class: "connectors-main" }, h("b", {}, e.name), e.about ? h("span", { class: "muted" }, hasText("connectors.about." + e.id) ? t("connectors.about." + e.id) : e.about) : null,
         e.auth === "client" && !e.client_saved ? h("span", { class: "tag" }, t("connectors.needs_client")) : null,
         e.auth === "metadata" ? h("span", { class: "tag" }, t("connectors.metadata")) : null,
         e.note ? h("span", { class: "hint" }, t("connectors.note." + e.note)) : null),
@@ -4831,7 +4834,7 @@
 
   // What web/auto.js (loaded after this file) uses to draw its screens and cards (1.3).
   window.SnapLabUI = {
-    S, EXT, h, t, tv, api, icon, toast, fail, go, md, plain, append, upsert, avatar, bot, relTime, whenAt, relDay, clockTime, loc, field,
+    S, EXT, h, t, tv, api, icon, toast, fail, errText, go, md, plain, append, upsert, avatar, bot, relTime, whenAt, relDay, clockTime, loc, field,
     autosize, fab, whenText, typingIn, $, $$, activeSheets, keptOpen: (...a) => keptOpen(...a),
     screen: (...a) => screen(...a), sheet: (...a) => sheet(...a), confirmSheet: (...a) => confirmSheet(...a),
     render: () => render(), progressRing: (p) => progressRing(p), refreshInside: () => S.insideTasks && S.insideTasks(),
@@ -4893,7 +4896,7 @@
     S, h, append, $, $$, t, tv, icon, api, go, render: () => render(), esc, md, plain, relTime, whenAt, clockTime, bot, avatar, whenText, relDay,
     screen: (opts, body, extra) => screen(opts, body, extra), sheet: (title, body, onClose) => sheet(title, body, onClose),
     confirmSheet: (title, body, ok) => confirmSheet(title, body, ok), toast: (text, kind) => toast(text, kind),
-    fail: (e) => fail(e), field, autosize, typingIn, statusPill, sessionRow, dashboardFold, fab,
+    fail: (e) => fail(e), errText, field, autosize, typingIn, statusPill, sessionRow, dashboardFold, fab,
   };
   start();
 })();

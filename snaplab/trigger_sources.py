@@ -17,6 +17,7 @@ import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
 from pathlib import Path
 
+from .i18n import CodedError
 from .triggers import Source, register_source, wait_hint
 
 UA = "SnapLab-trigger/1.3 (+https://github.com/So-Zes/snaplab)"
@@ -54,13 +55,13 @@ def decode(body: bytes, headers: dict) -> str:
 def _url(value) -> str:
     url = str(value or "").strip()
     if not re.match(r"^https?://[^\s/]+", url, re.I):
-        raise ValueError("url must be an http or https address")
+        raise CodedError("trigger.url", "url must be an http or https address")
     return url[:2000]
 
 
 def _status_error(status: int) -> None:
     if status >= 400:
-        raise ValueError(f"the address answered HTTP {status}")
+        raise CodedError("trigger.http", f"the address answered HTTP {status}", status=status)
 
 
 # ------------------------------------------------------------------ a small HTML tree for CSS-selector focus
@@ -144,7 +145,8 @@ SIMPLE = re.compile(r"([a-zA-Z][\w-]*|\*)?((?:[.#][\w-]+|\[[^\]]+\])*)")
 def _compound(sel: str):
     m = SIMPLE.fullmatch(sel)
     if not m or not sel:
-        raise ValueError(f"the selector part {sel!r} is not supported (use tag, .class, #id, [attr] or [attr=value])")
+        raise CodedError("trigger.selector", f"the selector part {sel!r} is not supported (use tag, .class, #id, [attr] or "
+                         "[attr=value])", part=sel)
     tag = (m.group(1) or "*").lower()
     tests = re.findall(r"[.#][\w-]+|\[[^\]]+\]", m.group(2) or "")
 
@@ -248,7 +250,7 @@ class WebPage(Source):
             try:
                 re.compile(pat)
             except re.error as e:
-                raise ValueError(f"pattern is not a valid regular expression: {e}") from None
+                raise CodedError("trigger.pattern", f"pattern is not a valid regular expression: {e}") from None
             out["pattern"] = pat
         return out
 
@@ -305,7 +307,7 @@ def parse_feed(body: str) -> tuple[str, list[dict]]:
     try:
         root = ET.fromstring(body.strip().encode("utf-8"))
     except ET.ParseError as e:
-        raise ValueError(f"the address did not return a readable RSS or Atom feed ({e})") from None
+        raise CodedError("trigger.feed", f"the address did not return a readable RSS or Atom feed ({e})") from None
     items, title = [], ""
     if _local(root.tag) == "feed":                                     # Atom
         title = _text_of(_child(root, "title"))
@@ -417,7 +419,7 @@ SKIP_DIRS = {".git", ".worktrees", "node_modules", "__pycache__", ".venv", ".sna
 def _project(app, ref):
     p = app.store.project(str(ref or ""))
     if not p:
-        raise ValueError("give project: a project id or name (list_projects shows them)")
+        raise CodedError("trigger.project", "give project: a project id or name (list_projects shows them)")
     return p
 
 
@@ -500,16 +502,16 @@ class McpResult(Source):
         tools = getattr(app, "plugin_tools", None) or {}
         if name not in tools:
             mcp = sorted(n for n, t in tools.items() if getattr(t, "mcp", None))
-            raise ValueError(f"no connected tool named {name!r}" + (f"; MCP tools now: {', '.join(mcp[:40])}" if mcp else
-                                                                   "; no MCP server is connected (Settings > MCP servers)"))
+            raise CodedError("trigger.tool", f"no connected tool named {name!r}" + (f"; MCP tools now: {', '.join(mcp[:40])}"
+                             if mcp else "; no MCP server is connected (Settings > MCP servers)"), name=name)
         args = s.get("args") or {}
         if isinstance(args, str):
             try:
                 args = json.loads(args) if args.strip() else {}
             except ValueError:
-                raise ValueError("args must be a JSON object") from None
+                raise CodedError("trigger.args", "args must be a JSON object") from None
         if not isinstance(args, dict):
-            raise ValueError("args must be an object")
+            raise CodedError("trigger.args", "args must be an object")
         return {"tool": name, "args": args}
 
     def describe(self, s):
@@ -554,7 +556,7 @@ class GitHubRepo(Source):
         if repo.endswith(".git"):
             repo = repo[:-4]
         if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
-            raise ValueError("repo must be owner/name, for example octocat/hello-world")
+            raise CodedError("trigger.repo", "repo must be owner/name, for example octocat/hello-world")
         ev = s.get("events") or list(GITHUB_EVENTS)
         if isinstance(ev, str):
             ev = [x.strip() for x in ev.split(",")]
@@ -562,7 +564,7 @@ class GitHubRepo(Source):
                "release": "releases"}.get(str(x).lower(), str(x).lower()) for x in ev]
         ev = [x for x in GITHUB_EVENTS if x in ev]
         if not ev:
-            raise ValueError("events must name issues, pulls, pushes or releases")
+            raise CodedError("trigger.events", "events must name issues, pulls, pushes or releases")
         out = {"repo": repo, "events": ev}
         if s.get("branch"):
             out["branch"] = str(s["branch"]).strip()[:200]

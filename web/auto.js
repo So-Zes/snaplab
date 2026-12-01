@@ -150,6 +150,11 @@
     }
     return null;
   });
+  // An event's title from SnapLab itself (a webhook call) in the user's language; titles from a page or feed as they are
+  function evTitle(title) {
+    const m = /^Webhook call(?: \((.+)\))?$/.exec(String(title || ""));
+    return m ? t(m[1] ? "trigger.ev.webhook.kind" : "trigger.ev.webhook", { kind: m[1] || "" }) : title;
+  }
   function triggerNote(m) {
     const tr = A().triggers.find((x) => x.id === m.trigger);
     const v = m.vars || {}, evs = m.events || [];
@@ -157,7 +162,7 @@
       h("div", { class: "trg-note-head" }, icon(kindIcon(tr && tr.source && tr.source.kind)), h("b", {}, t("trigger.note.fired", { title: v.title || (tr && tr.title) || "" })),
         h("span", { class: "sug-when" }, U.clockTime(m.ts))),
       evs.length ? h("ul", { class: "trg-events" }, evs.slice(0, 6).map((e) => h("li", {},
-        safeUrl(e.url) ? h("a", { href: safeUrl(e.url), target: "_blank", rel: "noopener noreferrer" }, e.title) : h("span", {}, e.title),
+        safeUrl(e.url) ? h("a", { href: safeUrl(e.url), target: "_blank", rel: "noopener noreferrer" }, evTitle(e.title)) : h("span", {}, evTitle(e.title)),
         e.what ? h("span", { class: "trg-what" }, e.what) : null))) : null,
       evs.length > 6 ? h("p", { class: "hint" }, t("trigger.note.more", { n: evs.length - 6 })) : null));
   }
@@ -214,6 +219,13 @@
       h("p", { class: "hint" }, t("trigger.hook.how")),
       h("button", { class: "btn ghost small", type: "button", onclick: again }, icon("refresh"), t("trigger.hook.new")));
   }
+  // A failed check in plain words first; the technical message stays one tap away (review 2026-12-01)
+  function errorBox(tr) {
+    const kind = tr.last_error_kind || "other";
+    return h("div", { class: "trg-error", role: "status" }, icon("alert"),
+      h("div", { class: "trg-error-main" }, h("span", {}, t("trigger.fail." + kind, tr.last_error_vars || {})),
+        h("details", { class: "trg-error-more" }, h("summary", {}, t("trigger.fail.details")), h("code", {}, tr.last_error))));
+  }
   function triggerRow(tr) {
     const b = bot(tr.bot);
     const kind = (tr.source || {}).kind;
@@ -232,8 +244,8 @@
         h("div", { class: "trg-title" }, h("span", { class: "trg-kind", title: kindLabel(kind) }, icon(kindIcon(kind))), h("b", {}, tr.title)),
         h("span", { class: "trg-what" }, sourceText(tr)),
         h("span", { class: "trg-meta" }, meta.join(" · "), b ? h("span", { class: "who" }, avatar(b, "xs"), b.name) : null),
-        tr.last_event && tr.last_fired ? h("span", { class: "trg-last" }, icon("right"), tr.last_event) : null,
-        tr.last_error ? h("span", { class: "trg-error", role: "status" }, icon("alert"), h("span", {}, t("trigger.error", { error: tr.last_error }))) : null,
+        tr.last_event && tr.last_fired ? h("span", { class: "trg-last" }, icon("right"), evTitle(tr.last_event)) : null,
+        tr.last_error ? errorBox(tr) : null,
         tr.hook_path ? hookBox(tr) : null),
       h("div", { class: "task-acts" },
         tr.status === "paused" ? btn("play", "task.resume", () => act("resume")) : btn("pause", "task.pause", () => act("pause")),

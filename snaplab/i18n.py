@@ -152,3 +152,13 @@ def all_values(key: str) -> set[str]:
     """`key` in every language (to accept an answer typed in any of them)."""
     _load()
     return {s[key] for s in _cache["strings"].values() if key in s}
+
+
+class CodedError(ValueError):
+    """A refusal the screens can say in the user's language: the string "err.req.<code>" with `values`. The English
+    message stays for bots, logs and screens without that string (server.py sends error_code and error_vars)."""
+
+    def __init__(self, code: str, message: str, **values):
+        super().__init__(message)
+        self.error_code = code
+        self.error_vars = {k: str(v) for k, v in values.items()}

@@ -24,6 +24,7 @@ import time
 from pathlib import Path
 
 from . import credentials
+from .i18n import CodedError
 from .store import now_iso
 from .telegram_api import API, TOKEN_RE, TelegramAPI, TelegramError
 
@@ -279,7 +280,7 @@ class Telegram:
             self.set_enabled(body.get("enabled") is True)
         elif action == "pair":
             if not self.token() or not (self.state().get("bot") or {}).get("username"):
-                raise ValueError("Connect a Telegram bot first.")
+                raise CodedError("telegram.no_bot", "Connect a Telegram bot first.")
             self.new_code()
         elif action == "unlink":
             self.unlink(str(body.get("user") or ""))
@@ -304,16 +305,17 @@ class Telegram:
         import re
         token = token.strip()
         if not re.fullmatch(TOKEN_RE, token):
-            raise ValueError("Paste the whole token from @BotFather (numbers, a colon, then letters).")
+            raise CodedError("telegram.token_format", "Paste the whole token from @BotFather (numbers, a colon, then letters).")
         self.app.guard.add(token)
         try:
             me = TelegramAPI(token, self.cfg["api_base"]).call("getMe", timeout=30)
         except TelegramError as e:
             if e.network:
-                raise ValueError("SnapLab could not reach Telegram. Check the internet connection and try again.") from None
-            raise ValueError("Telegram did not accept this token. Copy it again from @BotFather.") from None
+                raise CodedError("telegram.unreachable", "SnapLab could not reach Telegram. Check the internet connection and "
+                                 "try again.") from None
+            raise CodedError("telegram.token_refused", "Telegram did not accept this token. Copy it again from @BotFather.") from None
         if not isinstance(me, dict) or not me.get("is_bot"):
-            raise ValueError("Telegram did not accept this token. Copy it again from @BotFather.")
+            raise CodedError("telegram.token_refused", "Telegram did not accept this token. Copy it again from @BotFather.")
         credentials.write_credential(self.target(), token)
         with self.lock:
             self._token = token
@@ -347,7 +349,7 @@ class Telegram:
 
     def set_enabled(self, on: bool) -> None:
         if on and not self.token():
-            raise ValueError("Connect a Telegram bot first.")
+            raise CodedError("telegram.no_bot", "Connect a Telegram bot first.")
         with self.edit() as st:
             if on and not st.get("enabled"):
                 self._fresh(st)
