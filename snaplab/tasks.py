@@ -14,6 +14,7 @@
 - data/tasks.json holds the tasks; every run is also in the raw archive through the messages of the chat.
 - only_changes (1.3, changes.py): a run is posted quietly and its result shows (with a push) only when it differs in a
   way that matters from the result the user last saw.
+- A task may name a skill of the library (skills.py, `skill`); the note that starts each run then carries its text.
 """
 from __future__ import annotations
 
@@ -202,8 +203,9 @@ class Scheduler:
     # ------------------------------------------------------------ changes
 
     def create(self, *, bot_id: str, title: str, prompt: str, schedule: dict, by: str = "you",
-               room_id: str | None = None, only_changes: bool = False) -> dict:
-        """room_id: the chat a run is posted to (default: the bot's own chat)."""
+               room_id: str | None = None, only_changes: bool = False, skill: str = "") -> dict:
+        """room_id: the chat a run is posted to (default: the bot's own chat). skill: a skill of the library (skills.py)
+        that each run follows."""
         b = self.app.store.bot(bot_id)
         if not b:
             raise LookupError("no such bot")
@@ -228,6 +230,8 @@ class Scheduler:
                  "last_run": None, "next_run": next_run(sch, _now()).isoformat(timespec="seconds")}
             if only_changes and sch["kind"] != "once":
                 t["only_changes"] = True
+            if skill:
+                t["skill"] = str(skill)[:64]
             tasks.append(t)
             self._save_all(tasks)
         self.app.act("task", "act.task_added", ref=t["id"], bot=b["name"], title=t["title"])
@@ -345,6 +349,9 @@ class Scheduler:
             text = (f"[Scheduled task \"{t['title']}\" ({describe(t['schedule'])})] {t['prompt']}\n"
                     "Do it now and report the result in a few short lines. Use ask_user only if the user must decide "
                     "something; otherwise do not ask anything.")
+        if t.get("skill"):
+            from .skills import task_text
+            text += task_text(self.app, t["skill"])
         quiet = bool(t.get("only_changes")) and t["schedule"]["kind"] != "once"
         if quiet:                                  # 1.3: shown only when the result changed (changes.py)
             text += ("\nSnapLab compares your report with the previous one and shows it to the user only when something "

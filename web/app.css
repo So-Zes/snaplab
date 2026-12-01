@@ -1901,3 +1901,53 @@ h2.goal-title { font-size: 22px; line-height: 1.25; }
   .goals .goal-list:not(.compact) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .sug-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+/* ---- SnapLab 1.3: Skills, People, Team work and the Now card (web/teamwork.js) ---- */
+.skills-list, .people-list { display: flex; flex-direction: column; gap: 10px; }
+.skills-row, .people-row { display: flex; flex-direction: column; gap: 6px; color: var(--ink); text-align: left; width: 100%; }
+.skills-row-top, .people-row-top { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.skills-row-top .ic, .people-row-top .ic { width: 18px; height: 18px; color: var(--brand); }
+.skills-row-top b, .people-row-top b { overflow-wrap: anywhere; }
+.skills-desc, .people-facts { margin: 0; color: var(--ink-2); font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; }
+.skills-pins { margin-left: auto; display: inline-flex; gap: 2px; }
+.skills-from { font-size: 13px; }
+.skills-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.skills-import { display: flex; flex-wrap: wrap; gap: 8px; }
+.skills-raw { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 14px; line-height: 1.5; }
+.skills-file { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.5; margin: 8px 0 0;
+  max-height: 60dvh; overflow: auto; background: var(--surface-2); border-radius: 10px; padding: 10px; }
+.skills-md { line-height: 1.6; overflow-wrap: anywhere; }
+.skills-rawview summary, .people-hidden-list summary { cursor: pointer; font-weight: 650; }
+.skills-botcard .chips, .skills-head .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.skills-task-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--ink-2); }
+.skills-task-chip .ic { width: 14px; height: 14px; }
+.people-hidden { opacity: .72; }
+.people-hidden-list { display: flex; flex-direction: column; gap: 8px; }
+.people-facts-list { display: flex; flex-direction: column; }
+.people-fact { display: grid; grid-template-columns: minmax(80px, 30%) 1fr auto auto; gap: 8px; align-items: center;
+  padding: 8px 0; border-top: 1px solid var(--line); font-size: 15px; }
+.people-field { font-weight: 650; color: var(--ink-2); overflow-wrap: anywhere; }
+.people-value { overflow-wrap: anywhere; }
+.people-by { font-size: 13px; }
+.people-addfact { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.people-addfact .input { flex: 1 1 140px; min-width: 0; }
+.people-known { margin: 6px 0 0; font-size: 15px; overflow-wrap: anywhere; }
+.people-recent { display: flex; flex-direction: column; gap: 2px; padding: 8px 0; border-top: 1px solid var(--line); color: var(--ink); font-size: 15px; }
+.people-recent span { overflow-wrap: anywhere; }
+.teamwork-bot { display: flex; flex-direction: column; gap: 6px; }
+.teamwork-bot > .card-h { color: var(--ink); }
+.teamwork-item { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
+.teamwork-item-main { display: flex; align-items: flex-start; gap: 8px; flex: 1; min-width: 0; color: var(--ink); padding: 6px 0; }
+.teamwork-item-main .ic { width: 18px; height: 18px; color: var(--brand); flex: none; margin-top: 2px; }
+.teamwork-item-text { display: flex; flex-direction: column; min-width: 0; }
+.teamwork-item-text b, .teamwork-item-text span { overflow-wrap: anywhere; }
+.teamwork-item-text span { font-size: 14px; }
+.teamwork-live { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--brand); font-weight: 600; font-size: 15px; }
+.teamwork-handoff { margin: 6px 0 0; font-size: 15px; overflow-wrap: anywhere; }
+.teamwork-access { margin-top: 8px; }
+.teamwork-access summary { cursor: pointer; font-weight: 650; font-size: 15px; }
+.teamwork-access p { margin: 8px 0 0; overflow-wrap: anywhere; }
+.teamwork-tools { font-size: 13px; }
+.teamwork-links { display: flex; flex-direction: column; gap: 4px; }
+.teamwork-link { color: var(--ink); border-radius: 12px; }
+.teamwork-link > span { flex: 1; font-weight: 650; }
+.teamwork-link + .teamwork-link::before { left: 14px; }

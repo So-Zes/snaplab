@@ -277,6 +277,8 @@ stream_idle_timeout_ms = {adapters.NO_TIMEOUT_S * 1000}
 url = "http://127.0.0.1:{remote_port}/mcp/{sid}"
 bearer_token_env_var = "SNAPLAB_WEB_TOKEN"
 tool_timeout_sec = {adapters.NO_TIMEOUT_S}
+[skills]
+include_instructions = true
 [features]
 apply_patch_freeform = true
 multi_agent = false

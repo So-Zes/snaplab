@@ -205,6 +205,28 @@ flowchart LR
   phone when the lead itself is stuck). Nothing is stopped. Values are in config `decision_watch`; decisions are
   logged to `data/decision-watch.jsonl`.
 
+### Skills, people and teamwork (1.3)
+- `skills.py`: the shared skill library in the SKILL.md format (`data/skills/<name>/`, see [skills.md](skills.md)).
+  Every bot's instructions list the skills (`context_block`); pinned skills come in full, and a skill the latest
+  message is clearly about is loaded into it (`auto_block`). Tools `list_skills`, `read_skill`, `save_skill`,
+  `delete_skill`, `pin_skill` (the `SkillTools` mixin of `Toolbox`). Scheduled tasks name a skill (`skill`), and
+  `start_session` / `send_to_session` take `skills`. Before each Pi or Codex turn `sessions._turn` copies the library
+  to the workspace's `.agents/skills/snaplab/` (kept out of git) and adds a note to the instruction; after the turn
+  skills the agent added or changed there go into the library (`collect`). Pi gets each skill folder with `--skill`
+  (`adapters.skill_dirs`); Codex finds `.agents/skills` itself.
+- `people.py`: people cards (`data/people.json`): names and aliases, relationship, facts (preferences, contact
+  details), dates, notes. A bot's fact is also a source-backed fact (`facts.py`) citing the user's messages; every
+  version of a card is archived (key `person:<id>`). The people the latest message names come into the bot's
+  context as compact lines (`context_block`). A hidden ("forgotten") card leaves bots and recall
+  (`Archive.search` → `hidden_filter`); nothing is deleted. Tools `find_person`, `save_person`, `merge_people`.
+- `teamwork.py`: work items (sessions, tasks and wake-ups, projects, cards; other features `register` their own),
+  `team_overview`, `hand_off` (a session's follow-up owner and room, a task's bot and chat, a project's owner; the
+  receiver is woken in its chat; the handoff is written into the rooms involved and `data/handoffs.jsonl`) and
+  `my_status` / the Now card (`status`: what a bot is doing, its tools, MCP servers and permissions).
+- `teamwork_api.py`: the web API of the Skills, People and Team work screens (`/api/skills`, `/api/people`,
+  `/api/teamwork`). `web/teamwork.js` draws those screens and the Now and skills cards on a bot's screen through
+  `window.snapUI` and `window.snapExt`, which `web/app.js` offers to added scripts.
+
 ### Memory and records
 - `store.py`: all reads and writes of the data folder.
 - `archive.py`: the raw archive and the search behind `recall` (the index is replaceable with "recall.index").
@@ -255,7 +277,8 @@ flowchart LR
 - `web/app.js`: the whole UI (no framework, no build). `web/i18n/{en,ja,ru}.js` hold the text, `web/app.css` the
   look, `web/sw.js` and `web/update.js` updates and draft protection. Other files can add screens and cards through
   `EXT` (routes, events, Home, the bot screen, Settings, task cards, chat cards); `web/auto.js` does so for triggers,
-  goals and suggestions.
+  goals and suggestions. `web/teamwork.js` adds the Skills, People and
+  Team work screens through `window.snapExt` (screens, dashboard folds, bot-screen cards, events).
 - `usage.py`: API usage views. `dashboard.py`: widgets bots write (list items with `done` are a checklist the user ticks: `POST /api/dashboard/tick`). `push.py`: Web Push. `avatars.py`, `icons.py`:
   faces and icons. `i18n.py`: language files for the server.
 
@@ -326,6 +349,9 @@ sequenceDiagram
 | `usage.json`, `usage/<date>.json` | API usage |
 | `dashboard.json`, `settings.json`, `questions.json` | Dashboard, settings, question cards |
 | `archive/` | The raw archive and its search index |
+| `skills/<name>/`, `skills.json`, `skills-deleted/` | The skill library, who made each skill and the pins, deleted skills kept aside |
+| `people.json` | People cards (hidden and merged ones stay) |
+| `handoffs.jsonl` | Every handoff of a work item (who, what, to whom, when, the note) |
 | `attachments/<id>/` | Files bots delivered and files the user sent |
 | `telegram.json`, `telegram_out.json` | The Telegram channel: switch, bot name, update offset, linked people, chats; what was sent (the token is in the OS credential store) |
 | `spaces/<id>/` | A space: `space.json`, `versions/<n>.json`, `data.json`, `data-history/<rev>.json` (deleted ones in `spaces/.deleted/`) |

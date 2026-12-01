@@ -30,6 +30,7 @@ STATIC = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/spaces.js": ("spaces.js", "text/javascript; charset=utf-8"),     # Spaces screens and phone widgets (1.3)
     "/auto.js": ("auto.js", "text/javascript; charset=utf-8"),          # 1.3: triggers, goals, suggestions
+    "/teamwork.js": ("teamwork.js", "text/javascript; charset=utf-8"),
     "/update.js": ("update.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
     "/i18n.js": ("i18n/core.js", "text/javascript; charset=utf-8"),      # served as core + every language file
@@ -322,7 +323,7 @@ class Handler(BaseHTTPRequestHandler):
         u = urlsplit(self.path)
         path = u.path
         asset_version = None
-        if m := re.fullmatch(r"/assets/([a-zA-Z0-9_-]+)/(app\.js|auto\.js|app\.css|i18n\.js|update\.js|spaces\.js)", path):
+        if m := re.fullmatch(r"/assets/([a-zA-Z0-9_-]+)/(app\.js|auto\.js|app\.css|i18n\.js|update\.js|spaces\.js|teamwork\.js)", path):
             asset_version, path = m.group(1), "/" + m.group(2)
         if path == "/healthz":
             health = {"ok": True, "app": "snaplab", "version": self.app.version}
@@ -536,6 +537,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(200, {"ok": True, **out})
         elif path.startswith(("/api/spaces", "/api/widgets")):
             spaces_http.api_get(self, path, u.query)
+        elif path.startswith(("/api/skills", "/api/people", "/api/teamwork")):
+            from . import teamwork_api                 # the Skills, People and Team work screens
+            self.send_json(*teamwork_api.get(app, path, parse_qs(u.query)))
         else:
             from . import auto_api                  # 1.3: triggers, goals, suggestions
             try:
@@ -1006,6 +1010,9 @@ class Handler(BaseHTTPRequestHandler):
         out = auto_api.post(app, path, b, via_phone=self.via_phone)
         if out is not None:
             return out
+        if path.startswith(("/api/skills", "/api/people", "/api/teamwork")):
+            from . import teamwork_api                 # the Skills, People and Team work screens
+            return teamwork_api.post(app, path, b)
         raise LookupError("no such endpoint")
 
     def upload(self, room_id: str):

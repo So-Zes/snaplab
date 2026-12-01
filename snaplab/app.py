@@ -168,6 +168,10 @@ class App:
         from .facts import MemoryFacts
         self.ledger = StateLedger(self)
         self.facts = MemoryFacts(self)
+        from .skills import SkillLibrary                  # skills, people cards (1.3; teamwork.py needs no object)
+        from .people import People
+        self.skills = SkillLibrary(self)
+        self.people = People(self)
         self.store.on_state = self.ledger.record
         from . import migrate
         self.migration_notes = migrate.run(self)
@@ -1144,7 +1148,8 @@ class App:
             if a.get("type") == "schedule_task":
                 t = self.tasks.create(bot_id=a["bot"], title=a.get("title", ""), prompt=a.get("prompt", ""),
                                       schedule=a.get("schedule") or {}, by=proposer,
-                                      only_changes=bool(a.get("only_changes")))
+                                      only_changes=bool(a.get("only_changes")),
+                                      skill=a.get("skill") or "")
                 return "note.task_added", {"title": t["title"]}
             if a.get("type") == "create_trigger":
                 from .auto_tools import approved

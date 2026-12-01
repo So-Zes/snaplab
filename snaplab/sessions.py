@@ -548,6 +548,13 @@ class SessionManager:
                     (folder / planmod.FILE).unlink()
                 except OSError:
                     pass
+            skills_note = ""
+            if s["harness"] in ("codex", "pi") and getattr(app, "skills", None) is not None:
+                from .skills import session_note  # the skill library in .agents/skills/snaplab/ (skills.py)
+                try:
+                    skills_note = session_note(app.skills.to_workspace(s, folder))
+                except Exception as e:  # noqa: BLE001 - the turn goes on without the library
+                    app.log(f"skills for session {sid} not copied: {e!r}")
             before = snapshot(folder)
             # Only a turn on this PC uses the code fingerprint from before the turn (to report unchanged tests);
             # for a remote turn the worker runs the tests, and reading every file of a fresh worktree here was the
@@ -586,7 +593,7 @@ class SessionManager:
             t0 = time.monotonic()
             task = (remote_brief(prompt, s) if remote else
                     brief_prompt(prompt, project) if (first and s["harness"] == "codex") else prompt)
-            task += "\n\n" + (REMOTE_DELIVERY if remote else DELIVERY_INSTRUCTIONS)
+            task += "\n\n" + (REMOTE_DELIVERY if remote else DELIVERY_INSTRUCTIONS) + skills_note
             if not first and s["harness"] == "codex":
                 task += ("\n\n(Keep .snaplab/PLAN.md up to date: add the steps for this instruction and tick each one "
                          "when it is done.)")
@@ -641,6 +648,13 @@ class SessionManager:
                     archive_knowledge(app, s, folder)
                 except Exception:  # Keep the turn usable when a research file cannot be archived.
                     ctl.emit({"kind": "error", "text": app.t("ev.knowledge_failed"), "key": "ev.knowledge_failed"})
+                if getattr(app, "skills", None) is not None:
+                    try:                          # skills the agent wrote or changed go into the library (skills.py)
+                        for name in app.skills.collect(s, folder):
+                            ctl.emit({"kind": "note", "text": app.t("ev.skills.saved", name=name),
+                                      "key": "ev.skills.saved", "vars": {"name": name}})
+                    except Exception as e:  # noqa: BLE001
+                        app.log(f"skills from session {sid} not taken in: {e!r}")
             if secrets_found:
                 vars = {"n": str(len(secrets_found)), "files": ", ".join(secrets_found[:5])}
                 ctl.emit({"kind": "error", "text": app.t("ev.secret_removed", **vars), "key": "ev.secret_removed", "vars": vars})
