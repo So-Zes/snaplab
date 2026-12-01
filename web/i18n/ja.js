@@ -1219,6 +1219,8 @@ window.SNAPLAB_I18N.ja = {
   "connectors.flow.paste.ph": "http://127.0.0.1:…/connectors/callback?code=…",
   "connectors.flow.finish": "完了する",
   "connectors.flow.done": "{name} がつながりました",
+  "connectors.flow.pc": "このアドレスは使えないと表示されたときは、PC のアドレスでサインインしてください",
+  "connectors.flow.pc_wait": "開いたページでサインインしてください。最後のページはブラウザで開けないので、アドレス欄のアドレスをコピーして、下に貼り付けてください。",
   "connectors.accounts": "メールとカレンダー",
   "connectors.accounts.body": "メールのサービスで作ったアプリパスワードを使うので、アプリの登録はいりません。設定すると、ボットがメールを検索して読み、送ることができます。カレンダーの予定も読んで変えられます。",
   "connectors.mail.add": "メールのアカウントを追加する",

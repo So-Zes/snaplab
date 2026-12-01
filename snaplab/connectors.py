@@ -740,7 +740,10 @@ def api_post(app, body: dict, *, via_phone: bool = False) -> dict:
     s = lambda k: str(body.get(k) or "")  # noqa: E731
     out: dict = {}
     if action == "connect":
-        out = start(app, s("service"), via_phone=via_phone, url=s("url"), label=s("label"), client_id=s("client_id"),
+        # pc_redirect: a phone signs in with this PC's loopback address (for services that refuse the tailnet address);
+        # the browser then cannot open the last page, and the user pastes its address ("finish").
+        out = start(app, s("service"), via_phone=via_phone and not body.get("pc_redirect"), url=s("url"), label=s("label"),
+                    client_id=s("client_id"),
                     client_secret=s("client_secret"), room=s("room"), card=s("card"), bot=_card_bot(app, s("room"), s("card")),
                     chat=body.get("chat") is not False)
     elif action == "finish":

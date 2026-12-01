@@ -177,6 +177,14 @@ class ConnectFlowTest(AppMixin, unittest.TestCase):
         self.assertEqual(started["redirect_uri"], "https://pc.tailnet.ts.net:8445/connectors/callback")
         self.assertEqual(self.svc.registrations[-1]["application_type"], "web")
         self.assertEqual(self.svc.registrations[-1]["redirect_uris"], ["https://pc.tailnet.ts.net:8445/connectors/callback"])
+        # A service that refuses the tailnet address: the phone asks for this PC's address and pastes the last one.
+        self.app.cfg["local_mode"] = True
+        with patch.object(type(self.app.phone), "url", return_value="https://pc.tailnet.ts.net:8445"):
+            out = connectors.api_post(self.app, {"action": "connect", "service": self.svc.url, "url": self.svc.url,
+                                                 "pc_redirect": True}, via_phone=True)
+        self.assertTrue(out["redirect_uri"].startswith("http://127.0.0.1:"))
+        done = connectors.api_post(self.app, {"action": "finish", "url": follow_authorize(out["url"])["location"]}, via_phone=True)
+        self.assertTrue(done["tools"])
 
     def test_service_without_registration_needs_a_pasted_client(self):
         svc = self.fake(FakeOAuthMCP, dcr=False)

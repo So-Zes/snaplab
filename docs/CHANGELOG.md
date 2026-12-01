@@ -23,7 +23,8 @@ register their own tools, and mail and calendar for bots.
   `iss` (RFC 9207), tokens only in the credential store (split over entries for Windows' 1280-character limit) and in
   the exit guard, refresh before expiry and after a 401, "needs sign-in" when that fails (step-up scopes are asked
   for next time). The redirect address is this PC's loopback address on the PC and the tailnet's https address on a
-  phone; a pasted address also finishes a sign-in. `GET /connectors/callback` needs no device cookie (the one-time
+  phone; a pasted address also finishes a sign-in, so a phone can sign in with the PC's address when a service
+  refuses the tailnet one (`pc_redirect`, automatic for Atlassian). `GET /connectors/callback` needs no device cookie (the one-time
   state proves the sign-in), and its query is not logged.
 - Connected services become tools without a restart (`app.reload_mcp(only=name)`); `mcp_admin.merged` includes them,
   Settings > MCP lists them as "connector", and `data/mcp_tools.json` drops a server when it is removed

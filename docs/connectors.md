@@ -40,8 +40,11 @@ is what you want. Two things to know:
 
 - The service learns that address (it is part of the sign-in request), including your tailnet's name.
 - A few services accept only addresses on the PC itself, or addresses an admin allowed (Atlassian). Then either
-  connect on the PC, or, on the phone, let the last page fail, copy the address from the browser's address bar
-  (it contains `code=` and `state=`) and paste it in the sheet that is still open in SnapLab, then tap **Finish**.
+  connect on the PC, or use the PC's address from the phone: Atlassian does this by itself, and for any other
+  service the sign-in sheet has **The page says this address is not allowed? Sign in with the PC's address
+  instead**. The service then sends the browser to `http://127.0.0.1:...`, which the phone cannot open: copy that
+  address from the browser's address bar (it contains `code=` and `state=`), paste it in the sheet that is still
+  open in SnapLab, and tap **Finish**.
 
 ### When a bot needs a service
 

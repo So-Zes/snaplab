@@ -111,6 +111,31 @@ function setup(hostname) {
   const fin = requests.map((r) => r.options.body && JSON.parse(r.options.body)).find((b) => b && b.action === "finish");
   assert.equal(fin.url, "http://127.0.0.1:18445/connectors/callback?code=abc&state=xyz");
   assert.equal(ui.activeSheets.length, 0);
+  // A service that refuses the tailnet address: one tap signs in again with this PC's address.
+  await ui.connectorsStart("notion", {});
+  await settle();
+  const again = ui.activeSheets[0].panel;
+  await find(again, (b) => b.tag === "button" && /PC's address/.test(text(b))).emit("click");
+  await settle();
+  const connects = requests.map((r) => r.options.body && JSON.parse(r.options.body)).filter((b) => b && b.action === "connect");
+  assert.deepEqual(connects[connects.length - 1], { action: "connect", service: "notion", pc_redirect: true });
+  const pcSheet = ui.activeSheets[ui.activeSheets.length - 1].panel;
+  assert.match(text(pcSheet), /cannot open the last page/);
+  assert.ok(!find(pcSheet, (b) => b.tag === "button" && /PC's address/.test(text(b))), "no second offer once it uses the PC's address");
+}
+
+{ // Atlassian (a service that accepts only this PC's address) signs in with it from a phone straight away
+  const env = setup("pc.tailnet.ts.net");
+  const { ui, context, requests } = env;
+  ui.S.lang = "en";
+  const v = view({ catalog: [...view().catalog, { id: "atlassian", name: "Atlassian", category: "work", about: "", auth: "dynamic", note: "pc_signin",
+    docs: "", verified: "docs", token_ok: false, client_saved: false, provider: "", connection: null }] });
+  context.reply = (path, opt) => (opt.body ? { ok: true, url: "https://auth.atlassian.com/x", name: "atlassian", service: "atlassian", connectors: v } : { ok: true, connectors: v });
+  await ui.connectorsChanged(); await settle();
+  await ui.connectorsStart("atlassian", {});
+  await settle();
+  const body = requests.map((r) => r.options.body && JSON.parse(r.options.body)).find((b) => b && b.action === "connect");
+  assert.deepEqual(body, { action: "connect", service: "atlassian", pc_redirect: true });
 }
 
 { // a service that needs the user's own sign-in app: the client sheet comes first, then the sign-in

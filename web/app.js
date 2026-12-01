@@ -3616,6 +3616,8 @@
     if (!connectorsData) { try { await connectorsLoad(); } catch (e) { /* the server says what is missing */ } }
     const entry = connectorsEntry(service);
     if (needsApp(entry)) { if (win) win.close(); return connectorsClientSheet(entry, body); }
+    // A service that accepts only this PC's address (Atlassian): a phone signs in with it and pastes the last address.
+    if (viaPhone() && entry && entry.note === "pc_signin") body = Object.assign({}, body, { pc_redirect: true });
     const before = connectorsFind(connectorsData, service, null);
     let j;
     try { j = await api("/api/connectors", Object.assign({ action: "connect", service }, body || {})); }
@@ -3627,11 +3629,14 @@
     if (j.connectors) connectorsData = j.connectors;
     if (j.done) { if (win) win.close(); toast(t("connectors.flow.done", { name: j.label || service })); connectorsChanged(); return j; }
     if (win) { try { win.opener = null; win.location.href = j.url; } catch (e) { win = null; } }
-    connectorsWait(j, (entry && entry.name) || (before && before.label) || service, before ? before.connected_at : null);
+    const label = (entry && entry.name) || (before && before.label) || service;
+    // On a phone, a service may refuse the tailnet address; then sign in again with this PC's address and paste.
+    const viaPc = viaPhone() && !(body || {}).pc_redirect ? () => connectorsStart(service, Object.assign({}, body, { pc_redirect: true })).catch(fail) : null;
+    connectorsWait(j, label, before ? before.connected_at : null, viaPc, !!(body || {}).pc_redirect);
     return j;
   }
 
-  function connectorsWait(j, label, before) {
+  function connectorsWait(j, label, before, viaPc, pasteOnly) {
     const paste = h("input", { class: "input mono", autocomplete: "off", spellcheck: "false", placeholder: t("connectors.flow.paste.ph") });
     const status = h("p", { class: "hint", role: "status" });
     const finish = h("button", { class: "btn ghost", type: "button", onclick: async () => {
@@ -3640,10 +3645,12 @@
       try { const r = await api("/api/connectors", { action: "finish", url: paste.value.trim() }); connectorsData = r.connectors; connectorsPending = null; sh.close(); toast(t("connectors.flow.done", { name: r.label || label })); connectorsChanged(); }
       catch (e) { status.textContent = e.message || t("err.generic"); status.classList.add("bad-text"); finish.disabled = false; }
     } }, icon("check"), t("connectors.flow.finish"));
+    const other = viaPc ? h("button", { class: "btn ghost small", type: "button", onclick: () => { connectorsPending = null; sh.close(); viaPc(); } },
+      icon("pc"), t("connectors.flow.pc")) : null;
     const sh = sheet(t("connectors.flow.title", { name: label }), [
-      h("p", {}, h("span", { class: "spinner" }), " ", t("connectors.flow.wait", { name: label })),
+      h("p", {}, h("span", { class: "spinner" }), " ", t(pasteOnly ? "connectors.flow.pc_wait" : "connectors.flow.wait", { name: label })),
       h("a", { class: "btn primary connectors-open", href: j.url, target: "_blank", rel: "noopener noreferrer" }, icon("globe"), t("connectors.flow.open")),
-      h("p", { class: "hint" }, t("connectors.flow.paste")), paste, status, h("div", { class: "qcard-actions" }, finish)],
+      h("p", { class: "hint" }, t("connectors.flow.paste")), paste, status, h("div", { class: "qcard-actions" }, finish), other],
       () => { if (connectorsPending && connectorsPending.sheet === sh) connectorsPending = null; });
     connectorsPending = { service: j.service, name: j.name, before, sheet: sh };
     return sh;

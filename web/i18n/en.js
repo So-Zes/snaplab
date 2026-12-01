@@ -1222,6 +1222,8 @@ window.SNAPLAB_I18N.en = {
   "connectors.flow.paste.ph": "http://127.0.0.1:…/connectors/callback?code=…",
   "connectors.flow.finish": "Finish",
   "connectors.flow.done": "{name} is connected",
+  "connectors.flow.pc": "The page says this address is not allowed? Sign in with the PC's address instead",
+  "connectors.flow.pc_wait": "Sign in on the page that opened. Afterwards the browser cannot open the last page: copy its address from the address bar and paste it below.",
   "connectors.accounts": "Mail and calendar",
   "connectors.accounts.body": "Works with an app password from your mail provider, without registering any app. Bots can then search, read and send mail and read and change your calendar.",
   "connectors.mail.add": "Add a mail account",
