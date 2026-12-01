@@ -59,7 +59,9 @@ jobs:
         run: SNAPLAB_WORKER=yes SNAPLAB_NO_BROWSER=1 SNAPLAB_PORT=18500 sh install.sh
       - name: SnapLab answers; the workspace has its sandbox, Node.js, Pi, Codex and Chrome
         run: sh tools/ci/worker-checks.sh 18500
-      # The whole suite is run on Windows; on Linux some older tests still assume Windows paths.
+      # The whole suite runs on Windows. On Linux, 4 older tests fail as in 1.2.2 (checked on Debian 13 x86-64):
+      # test_browser_helper needs Node.js 22 on PATH (WebSocket), and test_claude_cli's npm wrapper test builds a
+      # Windows path.
       - name: Linux and ARM64 unit tests
         run: .venv/bin/python -m unittest tests.test_arm64 tests.test_linux -v
 

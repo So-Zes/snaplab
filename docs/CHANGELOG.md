@@ -44,10 +44,62 @@ failed with "Chromium is not installed here", and Linux had been tried only on U
   SnapCode off, as the message has always said.
 - **32-bit systems**: the workspace setup says that Codex and Chrome need 64-bit; RustXNG is not downloaded on a
   32-bit system with a 64-bit kernel (32-bit Raspberry Pi OS on a Pi 4 or 5, where `uname` says aarch64).
+- **Docs**: [raspberry-pi.md](raspberry-pi.md) (new: hardware, Raspberry Pi OS on an SSD, install, first sign-in over
+  SSH, phone access, moving the data folder from another computer), [linux.md](linux.md) (always on, without a
+  screen, the browser, memory), README, MAP, [computer-use.md](computer-use.md), [mac.md](mac.md).
 - **CI** (`tools/ci/install-and-test.yml`): a `linux-arm64` job on GitHub's `ubuntu-24.04-arm` runner installs
   everything with `install.sh`, runs `tools/ci/worker-checks.sh` (also used by the x86-64 job: the workspace's
   sandbox, Node.js, Pi, Codex and Chrome versions, Chrome inside a job sandbox in a limited systemd scope through
-  `tools/ci/sandbox_check.py`, search by meaning with the pinned model) and the unit tests.
+  `tools/ci/sandbox_check.py`, search by meaning with the pinned model) and the Linux and ARM64 unit tests.
+
+ARM64 audit (2026-12-01):
+- Codex 0.172.0 ships `linux-arm64` as an optional npm dependency (aarch64-unknown-linux-musl). Its jemalloc accepts
+  memory pages up to 64 KiB (its `pages_boot` compares `sysconf(_SC_PAGESIZE)` with 0x10000), so the Pi 5's 16 KB
+  pages are fine.
+- Pi 1.5.0 is JavaScript and WebAssembly only; it needs Node.js 22.19+, which the setup installs from npm
+  (`node-linux-arm64` 22.22.1 exists). `install.sh`'s own `node@22` resolves to `node-linux-arm64` 22.23.5.
+- Python: aarch64 wheels exist for CPython 3.11, 3.12 and 3.13 at manylinux 2.28 or older (glibc 2.36 of Debian 12
+  is enough): numpy, onnxruntime 1.32, tokenizers 0.23, cryptography 50, Pillow 13. On Raspberry Pi OS pip also
+  asks piwheels (its `/etc/pip.conf`), which only adds pure-Python wheels here.
+- Google Chrome arm64 ran on a Pi 5 with Raspberry Pi OS in CNX Software's test (that kernel uses 16 KB pages); its
+  package needs glibc 2.25+.
+- 16 KB pages: every aarch64 program and library the arm64 test system installed (Chrome, Node.js 22, Codex and Pi,
+  the Python wheels, the 1,383 files in `/usr/bin` and `/usr/lib/aarch64-linux-gnu`) aligns its loadable segments
+  to 64 KiB, so a 16 KB page kernel can load them. Codex is the only one with its own jemalloc (see above).
+- Bubblewrap, the desktop tools (Xvfb, xdotool, Openbox, scrot, xclip, xterm, Mousepad, LibreOffice Writer,
+  Tesseract with Japanese, Noto CJK) are all in Debian, Raspberry Pi OS and Ubuntu for arm64.
+- Found, not changed here: RustXNG's GitHub organization and releases answer 404 (2026-12-01; a mirror's note says
+  "upstream repo removed"). A new installation on any platform cannot download it until SnapLab gets another source;
+  web search falls back to the other sources.
+
+Tested on an x86-64 Windows PC (2026-12-01), in a throwaway WSL distribution (Debian 13):
+- Natively on x86-64: Chrome inside a job sandbox, 1.2.2 against now (above). The unit tests on Linux: 861 run, the
+  same 4 failures as 1.2.2 (852 run) and no new ones (`test_browser_helper` needs Node.js 22 for `WebSocket`, one
+  `test_claude_cli` test builds a Windows path). `sh -n` and shellcheck on the changed scripts (only notes on lines
+  older than this change).
+- arm64 under qemu-user (its binfmt handler in a private user namespace), in three systems built with mmdebstrap:
+  Debian 13 with Raspberry Pi's archive (what Raspberry Pi OS trixie is built from), Debian 12 with Raspberry Pi's
+  archive (bookworm) and Ubuntu 24.04. `install.sh` ran as an ordinary user with sudo:
+  - All three: the Python environment and every wheel (Python 3.13, 3.11, 3.12), Node.js 22 from npm, lingering
+    through sudo, the printed one-use link with its `ssh -L` line, and the SnapLab server answering `/healthz`.
+  - Debian 13 + Raspberry Pi archive and Ubuntu 24.04, `SNAPLAB_WORKER=yes`: `setup_linux_worker.sh` reached "The
+    SnapCode workspace is ready." with all desktop packages, Pi 1.5.0, Codex 0.172.0 and Google Chrome 158.0.8127.88
+    for arm64 with its dependencies from each system; `/usr/local/bin/chromium` links to it. As the `snaplab`
+    account: Node.js 22.22.1, Pi, Codex, Chrome, Tesseract and Xvfb start. Debian 12: Chrome's package with its 47
+    dependencies, its apt source added, a page rendered.
+  - numpy 2.5.5, onnxruntime 1.32.0 and tokenizers 0.23.3 with the pinned meaning model: 3 texts in 5.7 to 7.4 s under
+    emulation, related pair 0.92, unrelated 0.74.
+  - Chrome's zygote dies under qemu-user (signal 6); with `--no-zygote` (a wrapper for this test only) SnapCode's own
+    helpers worked on both systems: `browser.mjs open` headless with WebGL, `capture.py` (a 390x844 screenshot), and on
+    Xvfb with Openbox a Chrome window that opened the page and that xdotool found.
+  - Stand-ins, because qemu-user runs neither systemd nor namespaces: `systemctl` and `loginctl` only recorded their
+    calls (the account's limit came out as MemoryMax=14288M on this 15.8 GB machine); Bubblewrap's sandbox check was
+    passed by a stand-in (the real bwrap: "Creating new namespace failed"); Ubuntu's openssh-server needed the
+    `systemctl` stand-in to install; no SSH server ran, so SnapCode stayed off and the installer said so.
+- Not tested: a real Raspberry Pi; systemd, lingering and the service at boot; Bubblewrap and the job memory limits on
+  ARM; the `cmdline.txt` switch on a real Pi (a unit test runs it on copies); 16 KB pages at run time (checked from the
+  files, above); Chrome's zygote on real ARM hardware; Tailscale; the new CI job (it needs the workflow permission to
+  run).
 
 ## 2026-12-01 Version 1.2.2: the warning band no longer hides the page
 

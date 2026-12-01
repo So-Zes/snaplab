@@ -264,8 +264,11 @@ sequenceDiagram
 The Windows installer is `installer/SnapLabSetup.cs` (build with `installer/build.ps1`); see
 [installer.md](installer.md) for its steps, options and how it is tested. Linux and macOS use `install.sh`; on Linux
 `tools/setup_linux_worker.sh` makes the SnapCode workspace a separate `snaplab` account reached over SSH from the PC
-only (codex.backend "ssh" with host 127.0.0.1), see [linux.md](linux.md). On macOS `tools/setup_mac_worker.sh` puts
-the same account in a Lima VM, see [mac.md](mac.md).
+only (codex.backend "ssh" with host 127.0.0.1), see [linux.md](linux.md). The same script serves x86-64 and ARM64
+(Google Chrome from Google's repository for both; a Raspberry Pi's memory controller is switched on in
+`cmdline.txt`), and `install.sh` turns on lingering so the systemd user service runs from start-up; see
+[raspberry-pi.md](raspberry-pi.md). On macOS `tools/setup_mac_worker.sh` puts the same account in a Lima VM, see
+[mac.md](mac.md). CI for all of them (Windows, Linux x86-64 and ARM64, macOS) is in `tools/ci/`.
 
 1. Change the code. Files use LF line endings.
 2. Run the tests: `python -m unittest discover -s tests` (no API calls), and the UI checks `node tests/<name>_ui.mjs`.
