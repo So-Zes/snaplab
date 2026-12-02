@@ -2,6 +2,26 @@
 
 Newest first. Each entry: the date, what changed, and why.
 
+## 2026-12-02 Version 1.3.2: SearXNG's packages checked by SHA-256, RustXNG only as a backup
+
+Why: the owner's answers to the 1.3.0 questions about SearXNG: keep it running, raise its version with every
+SnapLab release, check its Python packages by hash, and start RustXNG only while SearXNG cannot be used.
+- **SearXNG's packages, checked by SHA-256:** `snaplab/searxng_lock/` lists every Python package SearXNG and Granian
+  need, with every dependency, its exact version and the SHA-256 of every file PyPI publishes for it, for every
+  platform and every Python from 3.10 (`uv pip compile --universal --generate-hashes`, written by
+  `tools/searxng_pin.py`). pip installs them with `--require-hashes --no-deps`, so a changed or substituted package
+  file stops the install. The pin records the SHA-256 of the requirements files the lists were made from; for a
+  source they were not made from, the old unchecked install is used and the install log says so. Tried for real:
+  the Windows path (a WSL distribution, Python 3.13) and a Linux install (Ubuntu 24.04, Python 3.12), both installed
+  every package by hash and answered searches.
+- **SearXNG 2026.12.1+21ec6283b:** pinned to the newest commit of its master branch (21ec6283b); from now on every SnapLab
+  release pins the newest SearXNG (`python tools/searxng_pin.py`, then a real install with
+  `tools/setup_searxng.py --search`).
+- **RustXNG only as a backup:** a RustXNG an earlier SnapLab downloaded is no longer started with SnapLab while
+  SearXNG is on; it waits (`standby`). A search that finds SearXNG not ready starts it and uses it; the next search
+  that finds SearXNG ready again stops it. Without SearXNG (turned off) or with RustXNG chosen as the only source,
+  it starts with SnapLab as before.
+
 ## 2026-12-02 Version 1.3.1: every SearXNG engine, the Update button, English first
 
 Why: the owner's answers to the 1.3.0 questions: "Bot" everywhere, English as the standard, every SearXNG restriction

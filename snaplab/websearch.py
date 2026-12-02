@@ -582,6 +582,13 @@ class Searcher:
         sx = self.searxng
         if sx is not None and sx.enabled and sx.state == "error":
             sx.revive(every_s=120)               # it failed earlier: try again in the background for later searches
+        rx = self.rustxng
+        if rx is not None and self.provider == "auto":
+            # RustXNG is SearXNG's backup (1.3.2): started when SearXNG cannot answer, stopped when it can again
+            if sx is not None and sx.usable():
+                rx.rest()
+            elif rx.state in ("standby", "error"):
+                rx.wake()
         chain = self.chain()
         if len(chain) == 1 and chain[0][0] in KEY_ENVS and not chain[0][1]:
             raise SearchError("config", f"{chain[0][0]} is selected but its API key is not set (Settings > Web search)")

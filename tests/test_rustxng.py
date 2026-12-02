@@ -155,6 +155,70 @@ class InstallTest(unittest.TestCase):
         self.assertFalse(rx.start())
         self.assertEqual(rx.view()["state"], "off")
 
+    def installed_copy(self):
+        with self.asset("0" * 64):
+            exe = rustxng.exe_path()
+        exe.parent.mkdir(parents=True, exist_ok=True)
+        exe.write_bytes(b"x")
+
+    def test_a_backup_while_searxng_is_on(self):
+        """1.3.2 (So, 2026-12-02): RustXNG starts only while SearXNG cannot be used."""
+        self.installed_copy()
+        rx = RustXNG({})
+        with self.asset("0" * 64), patch.object(rustxng, "healthy", return_value=False), \
+                patch.object(RustXNG, "start_in_background") as start:
+            rx.ensure_in_background(standby=True)
+        start.assert_not_called()
+        self.assertEqual(rx.state, "standby")
+
+        from snaplab.searxng import SearXNG
+        sx = SearXNG({})                              # being installed: not usable yet
+        sx.up = False
+        sx.usable = lambda: sx.up
+        s = Searcher({})
+        s.searxng, s.rustxng = sx, rx
+        up = iter([False, True])
+        with self.asset("0" * 64), no_keys(), \
+                patch.object(rustxng, "healthy", side_effect=lambda *a, **k: next(up, True)), \
+                patch.object(rustxng, "running_profile", return_value="full"), \
+                patch.object(rustxng.subprocess, "Popen") as popen, \
+                patch.object(websearch, "search_duckduckgo", side_effect=SearchError("captcha", "a check")), \
+                patch.object(websearch, "search_tavily", side_effect=SearchError("limit", "used up")), \
+                patch.object(websearch, "search_rustxng", return_value=RESULTS):
+            out = s.search("weather")
+        popen.assert_called_once()
+        self.assertEqual(out["provider"], "rustxng")
+        self.assertTrue(rx.started_here)
+        sx.up = True
+        with patch.object(rustxng, "stop_on_port") as stop, no_keys(), \
+                patch.object(websearch, "search_duckduckgo", side_effect=SearchError("captcha", "a check")), \
+                patch.object(websearch, "search_tavily", side_effect=SearchError("limit", "used up")), \
+                patch.object(websearch, "search_searxng", return_value=RESULTS):
+            s.search("weather")
+            for _ in range(50):
+                if stop.called:
+                    break
+                import time
+                time.sleep(0.02)
+        stop.assert_called_once_with("29483")
+        self.assertEqual((rx.state, rx.ready), ("standby", False))
+
+    def test_without_searxng_it_starts_with_snaplab_as_before(self):
+        self.installed_copy()
+        rx = RustXNG({})
+        with self.asset("0" * 64), patch.object(RustXNG, "start_in_background") as start:
+            rx.ensure_in_background(standby=False)
+        start.assert_called_once()
+
+    def test_a_backup_that_failed_is_tried_again_only_after_a_while(self):
+        self.installed_copy()
+        rx = RustXNG({})
+        rx.state = "error"
+        with self.asset("0" * 64), patch.object(RustXNG, "start", return_value=False) as start:
+            self.assertFalse(rx.wake(every_s=120))
+            self.assertFalse(rx.wake(every_s=120))
+        start.assert_called_once()
+
 
 class SettingsTest(unittest.TestCase):
     def test_the_old_settings_action_only_starts_it_again(self):

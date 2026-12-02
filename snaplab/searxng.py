@@ -22,7 +22,12 @@ What is installed: the source of one pinned commit (searxng_pin.json) as a tarba
 the commit hash: the pin holds the commit object, whose SHA-1 must be the commit id, and the git tree hash recomputed
 from the downloaded files must be the tree that commit names. Then the Python packages at the versions its
 requirements.txt pins (from PyPI), and Granian, the server SearXNG's own container uses (without it, SearXNG's
-built-in server). Settings: JSON output on, the limiter and bot detection off (SnapLab is its only client), a random
+built-in server). Since 1.3.2 (So, 2026-12-02) every package file is checked by SHA-256 too: snaplab/searxng_lock/
+holds the full package lists with every dependency, its version and the hashes PyPI publishes for it, for every
+platform and Python from 3.10 (tools/searxng_pin.py writes them with `uv pip compile --universal --generate-hashes`),
+and pip installs them with --require-hashes --no-deps. The pin records the SHA-256 of the requirements files the
+lists were made from; when the source's files differ (a pin without new lists), the old unchecked install is used and
+the log says so. Settings: JSON output on, the limiter and bot detection off (SnapLab is its only client), a random
 secret_key, image proxy off, and contact_url (Wikipedia, Wikidata and OpenStreetMap need contact details in the
 User-Agent; search.searxng.contact_url sets your own). The profile (Settings > Web search) chooses the engines:
 - full (default): every engine SearXNG has. Its own defaults plus the about 180 it ships turned off (Google, Bing,
@@ -60,6 +65,7 @@ from pathlib import Path
 
 PORT = 29484
 PIN_FILE = Path(__file__).with_name("searxng_pin.json")
+LOCK_DIR = Path(__file__).with_name("searxng_lock")    # the hash-checked package lists (1.3.2)
 PROFILES = ("full", "standard", "clean")
 FULL_EXTRA = ("google", "bing", "yahoo", "qwant")      # the full profile of a pin without "engines_off" (before 1.3.1)
 MAX_WAIT_S = 6.0                                       # the longest one search waits for its engines
@@ -363,6 +369,12 @@ def file_lock(path: Path):
                 fcntl.flock(f.fileno(), fcntl.LOCK_UN)
 
 
+def _note(log, line: str) -> None:
+    if log is not None:
+        log.write(("\n# " + line + "\n").encode())
+        log.flush()
+
+
 def _tail(text: str, limit: int = 400) -> str:
     lines = [ln for ln in (text or "").strip().splitlines() if ln.strip()]
     return " | ".join(lines[-3:])[-limit:]
@@ -427,11 +439,22 @@ class _Host:
         py = d / "venv" / "bin" / "python"
         self._run([sys.executable, "-m", "venv", str(d / "venv")], log, "could not make a Python environment "
                   "(on Debian or Ubuntu: sudo apt install python3-venv)")
-        self._run([str(py), "-m", "pip", "install", "--disable-pip-version-check", "--no-input", "-r",
-                   str(src / "requirements.txt")], log, "could not install SearXNG's Python packages")
+        pip = [str(py), "-m", "pip", "install", "--disable-pip-version-check", "--no-input"]
+        locks = locked_requirements(source)
+        if locks["requirements"]:
+            (src / "requirements-locked.txt").write_bytes(locks["requirements"])
+            self._run([*pip, *PIP_LOCKED, "-r", str(src / "requirements-locked.txt")], log,
+                      "could not install SearXNG's Python packages (checked by SHA-256)")
+            (d / "hashes.ok").write_text("requirements\n", encoding="utf-8")
+        else:
+            _note(log, "no hash-checked package list for this SearXNG source; installing from its requirements.txt")
+            self._run([*pip, "-r", str(src / "requirements.txt")], log, "could not install SearXNG's Python packages")
         granian = granian_requirement_text(source)
-        ok = bool(granian) and self._run([str(py), "-m", "pip", "install", "--disable-pip-version-check", "--no-input",
-                                          granian], log, None)
+        if granian and locks["server"]:
+            (src / "server-locked.txt").write_bytes(locks["server"])
+            ok = self._run([*pip, *PIP_LOCKED, "-r", str(src / "server-locked.txt")], log, None)
+        else:
+            ok = bool(granian) and self._run([*pip, granian], log, None)
         if ok:
             (d / "granian.ok").write_text(granian + "\n", encoding="utf-8")
         (d / ".ready").write_text(commit + "\n", encoding="utf-8")
@@ -552,14 +575,27 @@ class _Wsl:
         if code:
             raise SearXNGError("could not unpack SearXNG in WSL: " + _tail(out))
         step("packages")
-        code, out = self.root('set -eu; "$2/bin/python3" -m venv "$1/venv"; "$1/venv/bin/python" -m pip install '
-                              '--disable-pip-version-check --no-input --no-cache-dir -r "$1/src/requirements.txt"', d,
-                              python, log=log)
+        locks = locked_requirements(source)
+        pip = '"$1/venv/bin/python" -m pip install --disable-pip-version-check --no-input --no-cache-dir '
+        if locks["requirements"]:
+            code, out = self.root('cat > "$1/src/requirements-locked.txt"', d, data=locks["requirements"], log=log)
+            if not code:
+                code, out = self.root('set -eu; "$2/bin/python3" -m venv "$1/venv"; ' + pip + " ".join(PIP_LOCKED)
+                                      + ' -r "$1/src/requirements-locked.txt"; echo requirements > "$1/hashes.ok"',
+                                      d, python, log=log)
+        else:
+            _note(log, "no hash-checked package list for this SearXNG source; installing from its requirements.txt")
+            code, out = self.root('set -eu; "$2/bin/python3" -m venv "$1/venv"; ' + pip + '-r "$1/src/requirements.txt"',
+                                  d, python, log=log)
         if code:
             raise SearXNGError("could not install SearXNG's Python packages: " + _tail(out))
         granian = granian_requirement_text(source)
-        ok = bool(granian) and self.root('"$1/venv/bin/python" -m pip install --disable-pip-version-check --no-input '
-                                         '--no-cache-dir "$2" && echo "$2" > "$1/granian.ok"', d, granian, log=log)[0] == 0
+        if granian and locks["server"]:
+            ok = (self.root('cat > "$1/src/server-locked.txt"', d, data=locks["server"], log=log)[0] == 0
+                  and self.root(pip + " ".join(PIP_LOCKED) + ' -r "$1/src/server-locked.txt" && echo "$2" > "$1/granian.ok"',
+                                d, granian, log=log)[0] == 0)
+        else:
+            ok = bool(granian) and self.root(pip + '"$2" && echo "$2" > "$1/granian.ok"', d, granian, log=log)[0] == 0
         # The base image has no CA certificates (nothing is installed with apt): TLS uses certifi's, from the venv.
         run_sh = ("#!/bin/sh\n# SearXNG for SnapLab (snaplab/searxng.py), run as the searxng account; the port is $1.\n"
                   "set -eu\nd=/opt/searxng/$(cat /opt/searxng/current)\n"
@@ -660,6 +696,30 @@ class _Wsl:
     def remove(self) -> None:
         self.stop()
         self.wsl("--unregister", self.distro)
+
+
+def locked_requirements(source: bytes, pin_path: Path | None = None) -> dict:
+    """{"requirements": bytes or None, "server": bytes or None}: the hash-checked package lists for this source, when
+    the pin says they were made from the source's own requirements.txt and requirements-server.txt."""
+    try:
+        packages = json.loads(Path(pin_path or PIN_FILE).read_text(encoding="utf-8")).get("packages") or {}
+    except (OSError, ValueError, AttributeError):
+        packages = {}
+    out: dict = {}
+    with tarfile.open(fileobj=io.BytesIO(source), mode="r:") as tar:
+        for key, member in (("requirements", "requirements.txt"), ("server", "requirements-server.txt")):
+            try:
+                data = tar.extractfile(member).read()
+            except (KeyError, AttributeError):
+                data = None
+            lock = LOCK_DIR / f"{key}.txt"
+            want = packages.get(f"{key}_from") if isinstance(packages, dict) else None
+            out[key] = (lock.read_bytes() if data is not None and want and lock.is_file()
+                        and hashlib.sha256(data).hexdigest() == want else None)
+    return out
+
+
+PIP_LOCKED = ("--require-hashes", "--no-deps")          # every file checked; the list already holds every dependency
 
 
 def granian_requirement_text(source: bytes) -> str | None:

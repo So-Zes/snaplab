@@ -72,16 +72,21 @@ flowchart LR
 - `searxng.py` (2026-12-01): SearXNG on this computer, the last source. Installed in the background on the first
   start when it is missing or older than the pin (`ensure_in_background`), then started on every start; one that
   already answers with this version and the same settings (its name carries the profile and a fingerprint of the
-  settings, `instance_name`) is reused. The source is the commit in `searxng_pin.json`, checked by recomputing the git tree of GitHub's tarball against the pinned commit object; its packages come from PyPI.
+  settings, `instance_name`) is reused. The source is the commit in `searxng_pin.json`, checked by recomputing the git tree of GitHub's tarball against the pinned commit object; its packages come from PyPI,
+  each file checked by SHA-256 against `searxng_lock/requirements.txt` and `server.txt` (every dependency, every
+  platform, Python 3.10 and later; `pip --require-hashes --no-deps`, 1.3.2). The pin's `packages` names the
+  requirements files the lists were made from; a source they were not made from is installed unchecked.
   Linux and macOS: a Python environment per commit in `~/.snaplab/searxng/` (`_Host`). Windows: its own WSL
   distribution `SnapLab-Search` with a standalone CPython, run as the account `searxng` (`_Wsl`; WSL forwards
   127.0.0.1). Listens on 127.0.0.1:29484, JSON on, limiter off, random `secret_key`. Profiles full (default),
   standard and clean choose the engines (`settings_text`); full turns on every engine SearXNG ships turned off (the
   pin's `engines_off`, about 180, written by `tools/searxng_pin.py`), and `max_request_timeout` (6 s) keeps one search
-  from waiting longer than before for the slowest of them. `tools/searxng_pin.py` pins another commit;
-  `tools/setup_searxng.py` installs, stops or removes it by hand.
-  `rustxng.py`: a RustXNG an earlier SnapLab downloaded (its source left GitHub in November 2026) still starts and is
-  used only while SearXNG is not ready; nothing is downloaded any more.
+  from waiting longer than before for the slowest of them. `tools/searxng_pin.py` pins another commit and writes
+  the hash lists (needs uv); every SnapLab release pins the newest SearXNG. `tools/setup_searxng.py` installs, stops
+  or removes it by hand (`--search` tries it).
+  `rustxng.py`: a RustXNG an earlier SnapLab downloaded (its source left GitHub in November 2026). While SearXNG is
+  on it waits (`standby`) and is not started; a search that finds SearXNG not ready starts it (`wake`), and one that
+  finds SearXNG ready again stops it (`rest`, 1.3.2). Without SearXNG it starts with SnapLab. Nothing is downloaded.
 - `mcp_admin.py`: MCP servers added in Settings (`data/mcp_servers.json`, secrets in the OS credential store);
   each is tested before it is saved, and `app.reload_mcp(only=name)` applies a change without a restart, restarting
   only that server.

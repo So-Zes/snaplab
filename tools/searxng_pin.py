@@ -4,7 +4,9 @@
     python tools/searxng_pin.py <commit>     # a commit of your choice (40 hexadecimal characters)
 
 Needs git. It fetches only that commit's object, downloads the same source tarball SnapLab downloads, and checks that
-the tarball's files are exactly that commit's tree (the check SnapLab repeats on every install). SearXNG has no
+the tarball's files are exactly that commit's tree (the check SnapLab repeats on every install). It also writes
+snaplab/searxng_lock/: every Python package SearXNG and Granian need, for every platform and Python from 3.10, with
+the hashes PyPI publishes (`uv pip compile --universal --generate-hashes`; needs uv). SearXNG has no
 releases: every commit of master is a version (2026.12.1+6438ff578). After pinning, try it before committing the pin:
 `python tools/setup_searxng.py` installs and starts it on this computer, `--search "test"` searches through it.
 """
@@ -25,6 +27,35 @@ sys.path.insert(0, str(ROOT))
 from snaplab import searxng  # noqa: E402
 
 REPO = "https://github.com/searxng/searxng"
+LOWEST_PYTHON = "3.10"
+
+
+def lock(requirements: bytes, server: bytes) -> dict:
+    """Write snaplab/searxng_lock/{requirements,server}.txt; return what the pin records about them."""
+    import hashlib
+    import shutil
+    uv = shutil.which("uv")
+    if not uv:
+        raise SystemExit("uv is needed for the hash-checked package lists (https://docs.astral.sh/uv/)")
+    m = re.search(r"(?m)^granian(?:\[[^\]]*\])?==([\w.]+)\s*$", server.decode("utf-8"))
+    searxng.LOCK_DIR.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="searxng-lock-") as tmp:
+        inputs = {"requirements": requirements, "server": f"granian=={m.group(1)}\n".encode() if m else b""}
+        for key, text in inputs.items():
+            src = Path(tmp) / f"{key}.in"
+            src.write_bytes(text)
+            out = Path(tmp) / f"{key}.txt"
+            subprocess.run([uv, "pip", "compile", str(src), "--universal", "--python-version", LOWEST_PYTHON,
+                            "--generate-hashes", "--no-header", "--no-annotate", "--quiet", "-o", str(out)], check=True)
+            body = out.read_text(encoding="utf-8").replace("\r\n", "\n")
+            head = (f"# SearXNG's Python packages ({key}) with the SHA-256 of every file PyPI publishes for them, for every\n"
+                    f"# platform and Python >= {LOWEST_PYTHON}. Written by tools/searxng_pin.py; installed with\n"
+                    "# pip install --require-hashes --no-deps (snaplab/searxng.py).\n")
+            with open(searxng.LOCK_DIR / f"{key}.txt", "w", encoding="utf-8", newline="") as f:
+                f.write(head + body)
+    version = subprocess.run([uv, "--version"], capture_output=True, text=True).stdout.strip()
+    return {"requirements_from": hashlib.sha256(requirements).hexdigest(),
+            "server_from": hashlib.sha256(server).hexdigest(), "made_with": version}
 
 
 def git(*args, cwd=None) -> bytes:
@@ -62,13 +93,18 @@ def main() -> None:
         size = tarball.stat().st_size
         # The full profile turns on every engine this version ships turned off (searxng.engines_off).
         with tarfile.open(tarball) as tf:
-            member = next(m for m in tf.getmembers() if m.name.split("/", 1)[-1] == "searx/settings.yml")
+            files = {m.name.split("/", 1)[-1]: m for m in tf.getmembers()}
+            member = files["searx/settings.yml"]
             pin["engines_off"] = searxng.engines_off(tf.extractfile(member).read().decode("utf-8"))
+            # the hash-checked package lists, made from this commit's own requirements files
+            pin["packages"] = lock(tf.extractfile(files["requirements.txt"]).read(),
+                                   tf.extractfile(files["requirements-server.txt"]).read())
     with open(searxng.PIN_FILE, "w", encoding="utf-8", newline="") as f:
         f.write(json.dumps(pin, indent=1) + "\n")
     searxng.load_pin()                                  # the written pin checks out as SnapLab reads it
     print(f"Pinned SearXNG {pin['version']} ({commit}); the {size:,}-byte tarball holds exactly tree {tree}; "
-          f"{len(pin['engines_off'])} engines it ships turned off are turned on by the full profile.")
+          f"{len(pin['engines_off'])} engines it ships turned off are turned on by the full profile; "
+          f"package lists with hashes in {searxng.LOCK_DIR.name}/ ({pin['packages']['made_with']}).")
 
 
 if __name__ == "__main__":

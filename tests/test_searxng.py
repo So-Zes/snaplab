@@ -94,7 +94,7 @@ def tar_of(files: dict, top="searxng-0123", comment=None, mode="w:gz") -> bytes:
     with tarfile.open(fileobj=out, mode=mode, format=tarfile.PAX_FORMAT,
                       pax_headers={"comment": comment} if comment else None) as tar:
         for name, data in files.items():
-            info = tarfile.TarInfo(f"{top}/{name}")
+            info = tarfile.TarInfo(f"{top}/{name}" if top else name)      # top=None: flat, as source_tar makes
             info.size, info.mode = len(data), 0o644
             tar.addfile(info, io.BytesIO(data))
     return out.getvalue()
@@ -511,6 +511,49 @@ class LifecycleTest(unittest.TestCase):
         self.assertIn("granian==2.8.9", ran[2])
         with patch.object(searxng._Host, "_run", side_effect=AssertionError("already installed")):
             self.assertTrue(host.install(pin["commit"], flat.getvalue(), None, lambda s: None))
+        self.assertFalse((d / "hashes.ok").exists(), "lists made from other files are not used")
+        self.assertIn(str(d / "src" / "requirements.txt"), ran[1])
+
+    def test_packages_are_checked_by_sha256_when_the_lists_match_the_source(self):
+        """1.3.2 (So, 2026-12-02): snaplab/searxng_lock/ lists every package with its hashes; pip installs them with
+        --require-hashes --no-deps, but only for the source the lists were made from."""
+        import hashlib
+        req, server = b"flask==3.1.3\n", b"granian==2.8.9\ngranian[pname]==2.8.9\n"      # as SearXNG has it
+        flat = tar_of({"searx/webapp.py": b"app = 1\n", "requirements.txt": req, "requirements-server.txt": server},
+                      top=None, mode="w")
+        locks = Path(self.tmp) / "lock"
+        locks.mkdir()
+        (locks / "requirements.txt").write_text("flask==3.1.3 --hash=sha256:" + "a" * 64 + "\n")
+        (locks / "server.txt").write_text("granian==2.8.9 --hash=sha256:" + "b" * 64 + "\n")
+        pin_file = Path(self.tmp) / "pin.json"
+        pin_file.write_text(json.dumps({"packages": {"requirements_from": hashlib.sha256(req).hexdigest(),
+                                                      "server_from": hashlib.sha256(server).hexdigest()}}))
+        ran = []
+        host = searxng._Host(Path(self.tmp) / "home")
+        with patch.object(searxng, "LOCK_DIR", locks), patch.object(searxng, "PIN_FILE", pin_file), \
+                patch.object(searxng._Host, "_run", side_effect=lambda cmd, log, failure: ran.append(cmd) or True), \
+                open(Path(self.tmp) / "log", "wb") as log:
+            self.assertTrue(host.install(self.pin["commit"], flat, log, lambda s: None))
+        d = Path(self.tmp) / "home" / self.pin["commit"][:12]
+        self.assertEqual(ran[1][-4:], ["--require-hashes", "--no-deps", "-r", str(d / "src" / "requirements-locked.txt")])
+        self.assertEqual(ran[2][-4:], ["--require-hashes", "--no-deps", "-r", str(d / "src" / "server-locked.txt")])
+        self.assertIn("--hash=sha256:", (d / "src" / "requirements-locked.txt").read_text())
+        self.assertTrue((d / "hashes.ok").is_file())
+        self.assertEqual((d / "granian.ok").read_text().strip(), "granian==2.8.9")
+        # a pin moved to another commit without new lists: the old install, and the log says why
+        pin_file.write_text(json.dumps({"packages": {"requirements_from": "0" * 64, "server_from": "0" * 64}}))
+        with patch.object(searxng, "LOCK_DIR", locks), patch.object(searxng, "PIN_FILE", pin_file):
+            self.assertEqual(searxng.locked_requirements(flat), {"requirements": None, "server": None})
+
+    def test_the_shipped_lists_belong_to_the_shipped_pin(self):
+        pin = json.loads(searxng.PIN_FILE.read_text(encoding="utf-8"))
+        self.assertEqual(sorted(pin["packages"]), ["made_with", "requirements_from", "server_from"])
+        for name in ("requirements.txt", "server.txt"):
+            text = (searxng.LOCK_DIR / name).read_text(encoding="utf-8")
+            lines = [ln for ln in text.splitlines() if ln and not ln.startswith(("#", " "))]
+            self.assertTrue(lines and all("==" in ln for ln in lines), name)
+            self.assertNotIn("\r", text)
+        self.assertIn("granian==", (searxng.LOCK_DIR / "server.txt").read_text(encoding="utf-8"))
 
 
 class PlatformTest(unittest.TestCase):

@@ -3,9 +3,14 @@
 RustXNG (a Rust rewrite of SearXNG, AGPL-3.0) was SnapLab's last web search source from 1.1.0 (2026-11-21). Its source
 disappeared in November 2026: the GitHub organisation github.com/RustXNG (before that sahenjp/RustXNG), its releases
 and the release manifest answer 404, and a mirror notes "upstream repo removed". A new installation could not get it,
-so SearXNG (searxng.py) replaced it. A copy already in ~/.snaplab/rustxng/<version>/ is still started on 127.0.0.1
-(port 29483) and used only while SearXNG is not ready; nothing is downloaded any more. Its profile (full, standard,
-clean) follows the one chosen in Settings > Web search. search.rustxng.enabled = false turns it off.
+so SearXNG (searxng.py) replaced it. A copy already in ~/.snaplab/rustxng/<version>/ is kept as a backup on 127.0.0.1
+(port 29483); nothing is downloaded any more. Its profile (full, standard, clean) follows the one chosen in
+Settings > Web search. search.rustxng.enabled = false turns it off.
+
+When it runs (1.3.2, So 2026-12-02: start RustXNG only while SearXNG cannot be used): while SearXNG is on, RustXNG
+waits ("standby") and is not started with SnapLab. A search that finds SearXNG not ready starts it (wake), and the
+next search that finds SearXNG ready again stops the one SnapLab started (rest). Without SearXNG (turned off, as in
+So's own SnapLab) or with RustXNG chosen as the only source, it starts with SnapLab as before.
 """
 from __future__ import annotations
 
@@ -111,10 +116,12 @@ class RustXNG:
         self.url = str(self.cfg.get("url") or f"http://127.0.0.1:{PORT}").rstrip("/")
         self.enabled = self.cfg.get("enabled", True) is not False
         self.profile = self.cfg.get("profile") if self.cfg.get("profile") in PROFILES else "full"
-        self.state = "absent"          # absent | installing | starting | ready | error | off
+        self.state = "absent"          # absent | standby | starting | ready | error | off
         self.error = ""
         self.ready = False
         self.lock = threading.Lock()
+        self.started_here = False      # this SnapLab started the process (so it may stop it again)
+        self.tried = 0.0               # when wake() last tried to start it
 
     def view(self) -> dict:
         return {"state": "off" if not self.enabled else self.state, "error": self.error, "version": VERSION,
@@ -149,6 +156,7 @@ class RustXNG:
         try:
             subprocess.Popen([str(exe), "--profile", self.profile, "--bind", "127.0.0.1", "--port", port],
                              cwd=str(exe.parent), stdin=subprocess.DEVNULL, stdout=log, stderr=log, close_fds=True, **kw)
+            self.started_here = True
         except OSError as e:
             self.ready, self.state, self.error = False, "error", f"could not start: {e}"
             return False
@@ -167,14 +175,39 @@ class RustXNG:
         if profile not in PROFILES:
             raise ValueError("Choose full, standard or clean.")
         self.profile = profile
-        if installed():
+        if installed() and self.state != "standby":          # a backup that waits is started later, with this profile
             self.state, self.error = "starting", ""
             self.start_in_background()
 
-    def ensure_in_background(self) -> None:
-        """At SnapLab's start: start a RustXNG that an earlier SnapLab downloaded. Nothing is downloaded."""
+    def ensure_in_background(self, standby: bool = False) -> None:
+        """At SnapLab's start: start a RustXNG that an earlier SnapLab downloaded, or with standby (SearXNG is on) only
+        mark it as waiting. Nothing is downloaded."""
         if self.enabled and asset() is not None and installed():
-            self.start_in_background()
+            if standby and not healthy(self.url):
+                self.state, self.error = "standby", ""
+            else:
+                self.start_in_background()
+
+    def wake(self, every_s: float = 120.0, wait_s: float = 10.0) -> bool:
+        """SearXNG cannot answer: start the backup now (a search waits for it). One that failed is tried again only
+        after every_s."""
+        if not self.enabled or self.ready or not installed() or self.state == "starting":
+            return self.ready
+        if self.state == "error" and time.time() - self.tried < every_s:
+            return False
+        with self.lock:
+            if self.ready:
+                return True
+            self.tried = time.time()
+            return self.start(wait_s=wait_s)
+
+    def rest(self) -> None:
+        """SearXNG answers again: stop the backup this SnapLab started; it waits again."""
+        if not self.started_here or not self.ready:
+            return
+        self.ready, self.started_here, self.state = False, False, "standby"
+        port = self.url.rsplit(":", 1)[-1].split("/")[0]
+        threading.Thread(target=stop_on_port, args=(port,), daemon=True, name="rustxng-stop").start()
 
     def start_in_background(self) -> None:
         threading.Thread(target=self.start, daemon=True, name="rustxng-start").start()
