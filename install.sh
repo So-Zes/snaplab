@@ -84,17 +84,22 @@ if [ ! -x "$install_dir/.venv/bin/python" ]; then
 fi
 venv_python="$install_dir/.venv/bin/python"
 # Since 1.3 the packages are listed in requirements.txt (the updater installs it again when it changes); pip downloads
-# only what is missing.
+# only what is missing. tools/pip_install.py first gets ready what pip cannot fetch ready-made: on an Intel Mac,
+# OpenSSL for cryptography, which has had no Intel Mac wheel since version 49.
+pip_install() {
+    if [ -f "$install_dir/tools/pip_install.py" ]; then "$venv_python" "$install_dir/tools/pip_install.py" "$@"
+    else "$venv_python" -m pip install "$@"; fi
+}
 if [ -f "$install_dir/requirements.txt" ]; then
     echo "Installing the Python packages SnapLab needs (requirements.txt) in $install_dir/.venv."
-    "$venv_python" -m pip install --disable-pip-version-check -q -r "$install_dir/requirements.txt"
+    pip_install --disable-pip-version-check -q -r "$install_dir/requirements.txt"
 elif ! "$venv_python" -c 'import cryptography, keyring, PIL, pypdf' 2>/dev/null; then
     echo "Installing cryptography, keyring, Pillow and pypdf in $install_dir/.venv."
     "$venv_python" -m pip install --disable-pip-version-check cryptography keyring pillow pypdf
 fi
 # Optional: recall can also search by meaning on this machine. Without these packages it searches by words.
 if [ -f "$install_dir/requirements-optional.txt" ]; then
-    "$venv_python" -m pip install --disable-pip-version-check -q -r "$install_dir/requirements-optional.txt" ||
+    pip_install --disable-pip-version-check -q -r "$install_dir/requirements-optional.txt" ||
         echo 'Search by meaning stays off; recall still searches by words.'
 elif ! "$venv_python" -c 'import numpy, onnxruntime, tokenizers' 2>/dev/null; then
     echo "Installing numpy, onnxruntime and tokenizers in $install_dir/.venv."

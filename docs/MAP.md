@@ -360,7 +360,7 @@ sequenceDiagram
   U->>R: plan.json, runner.py
   R->>U: data/stop (like snaplab.py stop); a process that stays is ended
   R->>G: merge --ff-only <tag> on main, or checkout --detach <tag>
-  R->>G: pip install -r requirements.txt (only when it changed)
+  R->>G: tools/pip_install.py -r requirements.txt (only when it changed)
   R->>N: data/deploy.json hold, then start the way the service does (respawn, systemctl --user, launchctl, schtasks)
   R->>N: /healthz answers the new version, again a few seconds later
   R->>N: hold off: cut-off replies and SnapCode sessions continue (deploy.py)
@@ -376,6 +376,12 @@ sequenceDiagram
   (the digest in `ready.json`) decides, and `tools/setup_wsl.py --resume` runs as the installer runs it; on Linux and a
   Mac a change of the worker setup scripts reruns them (`sudo -n`; without a password-less sudo the screen shows the
   command). Records: `data/logs/update.log`, `data/updates/` (state, plan, progress, result).
+- Packages (1.3.3): install.sh and the runner install the requirements files through `tools/pip_install.py` (the
+  runner uses the new version's copy, so a version without it is installed with plain pip). Before pip it looks
+  whether the newest cryptography has a wheel for this computer; where it has none and none is installed (Intel
+  Macs since cryptography 49), it builds OpenSSL (a pinned 3.5 release, SHA-256 checked) as static libraries into
+  `.venv/openssl-<version>` and lets pip build cryptography against it (`OPENSSL_DIR`, `OPENSSL_STATIC=1`; maturin
+  fetches Rust itself). Windows and computers with a wheel go straight to pip.
 - Installers: SnapLab-Setup.exe run again stops the running SnapLab (deploy.json "resume", `data/stop`), goes back to
   `main` when the updater left a tag checked out, fast-forwards, installs `requirements.txt` and starts the new
   version; `install.sh` does the same (also when run as `sh ~/.snaplab/app/install.sh`).
@@ -414,6 +420,8 @@ sequenceDiagram
   (`check_tool`) and by a SnapCode turn's translator for shell commands (`command_hook`, applied in
   `proxy.stream_back`). Decisions: `data/outbound/log.jsonl`, Settings > Outbound checks, "Allow" for the user.
 - `config.py`, `bus.py`: settings and in-process events.
+- `tls.py` (1.3.3): on a Mac whose Python has no root certificates (python.org's, before its
+  `Install Certificates.command`), `snaplab.py` points `SSL_CERT_FILE` at certifi's bundle from pip; verification stays on.
 
 ## 3. One turn
 
@@ -508,7 +516,8 @@ only (codex.backend "ssh" with host 127.0.0.1), see [linux.md](linux.md). The sa
 (Google Chrome from Google's repository for both; a Raspberry Pi's memory controller is switched on in
 `cmdline.txt`), and `install.sh` turns on lingering so the systemd user service runs from start-up; see
 [raspberry-pi.md](raspberry-pi.md). On macOS `tools/setup_mac_worker.sh` puts the same account in a Lima VM, see
-[mac.md](mac.md). CI for all of them (Windows, Linux x86-64 and ARM64, macOS) is in `tools/ci/`.
+[mac.md](mac.md). CI for all of them (Windows, Linux x86-64 and ARM64, macOS on Apple silicon and Intel) is in
+`tools/ci/`.
 
 1. Change the code. Files use LF line endings.
 2. Run the tests: `python -m unittest discover -s tests` (no API calls), and the UI checks `node tests/<name>_ui.mjs`.

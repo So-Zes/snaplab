@@ -35,7 +35,7 @@ for _s in (sys.stdout, sys.stderr):
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
-from snaplab import auth, config  # noqa: E402
+from snaplab import auth, config, tls  # noqa: E402
 
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
@@ -483,6 +483,7 @@ def main(argv=None) -> int:
         p.error("--ttl-hours must be between 0 and 24")
     c = config.load()
     data_dir(c).mkdir(parents=True, exist_ok=True)
+    tls.use_bundle_without_roots()   # python.org's Python on a Mac without "Install Certificates.command"
     return {"serve": cmd_serve, "up": cmd_up, "status": cmd_status, "pair": cmd_pair, "devices": cmd_devices,
             "revoke": cmd_revoke, "start": cmd_start, "stop": cmd_stop, "install-task": cmd_install_task,
             "uninstall-task": cmd_uninstall_task, "tailscale": cmd_tailscale, "reset": cmd_reset,

@@ -2,6 +2,32 @@
 
 Newest first. Each entry: the date, what changed, and why.
 
+## 2026-12-03 Version 1.3.3: installs on Intel Macs
+
+Why: Richard's report from a real Intel Mac (MacBook Pro, macOS 13.7.8, python.org's Python 3.13, SnapLab 1.3.2,
+2026-12-02): install.sh stopped at cryptography, and python.org's Python could not check HTTPS certificates.
+- **cryptography on an Intel Mac:** PyPI has had no Intel macOS wheel of cryptography since 49 (June 2026; checked:
+  49.0.0 to 51.0.0 have `macosx_11_0_arm64` only), so pip built 51.0.0 from source, and the build stopped in
+  openssl-sys because there was no OpenSSL to build against. The new `tools/pip_install.py` runs pip for install.sh
+  and the updater. Before pip it asks whether the newest cryptography has a wheel here (`pip index versions`, then
+  a wheel-only dry run of that version); where it has none and none is installed, it downloads OpenSSL 3.5.10 (the
+  long-term 3.5 line; SHA-256 `809c7302…ca03`, the same in the .sha256 files on GitHub and openssl.org), builds it
+  as static libraries into `.venv/openssl-3.5.10` (`darwin64-x86_64-cc no-shared no-tests`, for the Mac's own macOS
+  version) and lets pip build cryptography against it (`OPENSSL_DIR`, `OPENSSL_STATIC=1`). Rust comes from maturin,
+  cryptography's build tool (it fetches it with puccinialin when there is no cargo). These are Richard's steps, done
+  by the installer. 48.0.1, the last version with an Intel wheel, was not used: it has three advisories fixed in 49
+  (GHSA-jwv3-5hgf-82ww and GHSA-g6cj-pr64-35w5, high; GHSA-m2h6-j472-rp4c, medium). Windows and computers with a
+  wheel go straight to pip as before. Everything else SnapLab and SearXNG install has Intel Mac wheels (checked
+  with `uv pip compile --python-platform x86_64-apple-darwin --only-binary :all:` for Python 3.11 to 3.13).
+- **Root certificates:** python.org's Python for macOS has none until its `Install Certificates.command` runs; calls
+  to model providers then failed with CERTIFICATE_VERIFY_FAILED, which looks like a refused key. `snaplab/tls.py`
+  points `SSL_CERT_FILE` at certifi's bundle (pip's copy, the file that command installs) when Python on a Mac has
+  no root certificates and nothing is set. Certificates are still checked; other Pythons are left as they are.
+- **CI:** `tools/ci/install-and-test.yml` gets an Intel Mac job (`macos-15-intel`, setup-python 3.13) that runs
+  install.sh and checks that cryptography was built with the pinned OpenSSL. It runs once the workflow is turned on.
+- Not tried on a real Mac yet: the automatic build itself (the decisions were checked against PyPI as an Intel Mac
+  and as Apple silicon, the steps in unit tests).
+
 ## 2026-12-02 Version 1.3.2: SearXNG's packages checked by SHA-256, RustXNG only as a backup
 
 Why: the owner's answers to the 1.3.0 questions about SearXNG: keep it running, raise its version with every

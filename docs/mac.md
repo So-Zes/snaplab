@@ -5,10 +5,32 @@ curl -fsSL https://raw.githubusercontent.com/So-Zes/snaplab/main/install.sh -o i
 sh install.sh
 ```
 
-Needs [Homebrew](https://brew.sh). The script installs Python 3.13 and Git with Homebrew if they are missing, downloads
+Needs Python 3.11 or newer and Git, or [Homebrew](https://brew.sh) to install them: the script installs Python 3.13 and
+Git with Homebrew if they are missing. It downloads
 SnapLab into `~/.snaplab/app`, creates its Python environment, asks whether to set up the SnapCode workspace,
 registers a LaunchAgent (`com.snaplab.app`, starts when you log in) and opens SnapLab in the browser. Paste your
 Snapscribe API key, name your first bot, and follow the short tour. API keys go to the macOS Keychain.
+
+## Intel Macs
+
+PyPI has had no ready-made cryptography for Intel Macs since version 49 (June 2026; SnapLab uses it for phone
+notifications). On an Intel Mac the installer therefore builds it once, which takes about 10 to 20 minutes on an older
+Mac: `tools/pip_install.py` downloads OpenSSL 3.5 (a pinned release whose SHA-256 is checked), builds it as static
+libraries into `~/.snaplab/app/.venv/openssl-<version>`, and pip builds the newest cryptography against it; Rust is
+fetched by cryptography's build tool. Nothing is installed outside SnapLab's folder, and neither Homebrew nor `sudo` is
+needed, only Apple's Command Line Tools (`xcode-select --install`; Git needs them too). The old version with an Intel
+wheel, 48.0.1, is not used: it has known advisories. The updater does the same when a new version changes
+`requirements.txt`. Everything else SnapLab and SearXNG install has Intel Mac wheels.
+
+Richard found this on a MacBook Pro (Intel, macOS 13.7.8, python.org's Python 3.13) with SnapLab 1.3.2 and built the
+first working cryptography wheel by hand; 1.3.3 does his steps by itself.
+
+## Root certificates (python.org's Python)
+
+python.org's Python for macOS has no root certificates until its `Install Certificates.command` (in
+`/Applications/Python 3.x/`) runs, so its HTTPS requests fail with `CERTIFICATE_VERIFY_FAILED`. Since 1.3.3 SnapLab
+notices this and uses the same certificate bundle (certifi's, from pip) for itself (`snaplab/tls.py`); certificates are
+still checked. Running the command is still a good idea for other Python programs.
 
 ## Updates
 
@@ -45,6 +67,12 @@ Set up**.
 
 ## How it was tested
 
-Not on a real Mac yet: no Mac was available. Checked: the shell scripts' syntax, the parts of SnapLab shared with
-Linux (tested on Ubuntu 24.04), and the Mac-specific choices in unit tests. `tools/ci/install-and-test.yml` installs
-SnapLab on a GitHub macOS runner once it is turned on (it needs a GitHub login with the "workflow" permission).
+On a real Mac: Richard ran 1.3.2 on an Intel MacBook Pro (macOS 13.7.8, python.org's Python 3.13, no Homebrew) on
+2026-12-02. The installer stopped at cryptography; with a cryptography 51.0.0 wheel he built against OpenSSL 3.5.10,
+SnapLab answered `/healthz`, the first setup page opened after pairing, and the tests he ran passed. The SnapCode
+workspace (Lima), search by meaning, starting at login and a real model call were not tried there. 1.3.3's automatic
+build follows his steps (the same OpenSSL release and options) but has not run on a real Mac yet; its decisions were
+checked against PyPI for an Intel Mac and Apple silicon. Also checked: the shell scripts' syntax, the parts shared with
+Linux (Ubuntu 24.04), and the Mac-specific choices in unit tests. `tools/ci/install-and-test.yml` installs SnapLab on
+GitHub's Apple silicon and Intel macOS runners once it is turned on (it needs a GitHub login with the "workflow"
+permission).

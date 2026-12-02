@@ -1,4 +1,4 @@
-# GitHub Actions: install and test on Windows, Linux (x86-64 and ARM64) and macOS runners.
+# GitHub Actions: install and test on Windows, Linux (x86-64 and ARM64) and macOS (Apple silicon and Intel) runners.
 # To turn it on, copy this file to .github/workflows/ci.yml and push it with an account that has the "workflow"
 # permission (for the GitHub CLI: gh auth refresh -s workflow).
 name: install-and-test
@@ -64,6 +64,26 @@ jobs:
       # Windows path.
       - name: Linux and ARM64 unit tests
         run: .venv/bin/python -m unittest tests.test_arm64 tests.test_linux -v
+
+  # An Intel Mac (GitHub's Intel image). PyPI has had no Intel Mac wheel of cryptography since 49, so install.sh
+  # builds the pinned OpenSSL and then cryptography against it here (tools/pip_install.py). setup-python, not
+  # Homebrew's Python, as on Richard's Mac (python.org's Python, 2026-12-02).
+  macos-intel:
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install with install.sh (no VM on the runner)
+        run: SNAPLAB_WORKER=no SNAPLAB_NO_BROWSER=1 SNAPLAB_PORT=18500 sh install.sh
+      - name: cryptography was built here with the pinned OpenSSL; SnapLab answers
+        run: |
+          want=$(.venv/bin/python -c "import runpy; print(runpy.run_path('tools/pip_install.py')['OPENSSL']['version'])")
+          .venv/bin/python -c "import sys, cryptography; from cryptography.hazmat.backends.openssl.backend import backend as b; t = b.openssl_version_text(); print(cryptography.__version__, t); sys.exit(0 if sys.argv[1] in t else 1)" "$want"
+          .venv/bin/python -m unittest tests.test_pip_install tests.test_core -v
+          curl -fsS http://127.0.0.1:18500/healthz
 
   macos:
     runs-on: macos-latest

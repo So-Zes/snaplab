@@ -279,11 +279,15 @@ class Runner:
         if not self.plan.get("requirements_changed"):
             return
         self.step("packages")
+        # The new version's tools/pip_install.py (1.3.3 and later) first gets ready what pip cannot fetch ready-made
+        # here: OpenSSL for cryptography on an Intel Mac, which can take 20 minutes on an older Mac.
+        helper = self.root / "tools" / "pip_install.py"
+        pip = [self.python(), str(helper)] if helper.is_file() else [self.python(), "-m", "pip", "install"]
         for name, needed in (("requirements.txt", True), ("requirements-optional.txt", False)):
             if not (self.root / name).is_file():
                 continue
-            out = run([self.python(), "-m", "pip", "install", "--disable-pip-version-check", "-r", name],
-                      cwd=self.root, timeout=1800)
+            out = run([*pip, "--disable-pip-version-check", "-r", name], cwd=self.root,
+                      timeout=3600 if helper.is_file() else 1800)
             self.log(f"pip {name}: exit {out.returncode} {tail(out.stdout + out.stderr)}")
             if out.returncode != 0 and needed:
                 raise Failure("packages_failed", tail(out.stdout + out.stderr))

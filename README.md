@@ -10,8 +10,8 @@ on the same PC.
 SnapLab is made for Snapscribe subscribers. It needs only your Snapscribe API key and
 your PC: the model is **Snapscribe 1**, and everything else runs at home.
 
-> **Status:** early. Windows has a one-click installer; Linux and macOS install with a script (see below). The Mac
-> version has not been tried on a real Mac yet.
+> **Status:** early. Windows has a one-click installer; Linux and macOS install with a script (see below). On a Mac
+> it has run on one Intel MacBook Pro so far (see [docs/mac.md](docs/mac.md)).
 
 ## What you need
 
@@ -56,8 +56,9 @@ Raspberry Pi 5 that stays on as a small home server, see [docs/raspberry-pi.md](
 
 ## Install on a Mac
 
-The same two lines in Terminal (Homebrew required). SnapCode's workspace is a small Ubuntu VM made with Lima;
-SnapLab starts at login through a LaunchAgent. Not yet tested on a real Mac. Details: [docs/mac.md](docs/mac.md).
+The same two lines in Terminal (Python 3.11+ and Git, or Homebrew to install them). On an Intel Mac the first install
+also builds cryptography, which takes 10 to 20 minutes once. SnapCode's workspace is a small Ubuntu VM made with Lima;
+SnapLab starts at login through a LaunchAgent. Details: [docs/mac.md](docs/mac.md).
 
 ## Use it from your phone
 
