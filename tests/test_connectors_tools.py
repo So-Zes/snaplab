@@ -106,8 +106,10 @@ class BuildToolTest(AppMixin, unittest.TestCase):
                                                     project=self.project["name"], folder="server",
                                                     about="Weather for a city"))
         self.assertEqual(out["tools"], ["weather_echo", "weather_env_set"])
-        self.assertEqual(Path(out["runs_in"]), (self.folder / "server").resolve())
+        self.assertIn("WSL worker", out["runs_in"])                 # 1.3.5: a bot's server runs in the worker
         conf = mcp_admin.read(self.app)["weather"]
+        self.assertEqual(conf["sandbox"], "wsl")
+        self.assertEqual(conf["command"], "python")                 # the worker picks its own Python
         self.assertEqual(conf["added_by"], self.bot["id"])
         self.assertEqual(conf["about"], "Weather for a city")
         self.assertIn("weather_echo", self.app.plugin_tools)
@@ -148,12 +150,20 @@ class BuildToolTest(AppMixin, unittest.TestCase):
 
     def test_prepare_installs_requirements_on_this_pc(self):
         (self.folder / "server" / "requirements.txt").write_text("", encoding="utf-8")
-        out = json.loads(connector_tools.mcp_server(self.ctx(), "add", name="prepped", command="python main.py",
-                                                    project=self.project["id"], folder="server", prepare_packages=True))
-        self.assertEqual(out["prepared"], ["python packages in .venv-host"])
+        room = self.onboarded["room"]
+        asked = connector_tools.mcp_server(self.ctx(room), "add", name="prepped", command="python main.py",
+                                           project=self.project["id"], folder="server", prepare_packages=True,
+                                           where="this_pc")
+        self.assertIn("needs the user's approval", asked)
+        self.assertNotIn("prepped", mcp_admin.read(self.app))        # nothing runs on this PC before Approve
+        q = self.app.store.questions()[0]
+        self.app.chat.answer(q["id"], "Approve")
+        out = {"prepared": ["python packages in .venv-host"]}
         conf = mcp_admin.read(self.app)["prepped"]
         self.assertIn(".venv-host", conf["command"])
-        self.assertEqual(out["tools"], ["prepped_echo", "prepped_env_set"])
+        self.assertNotIn("sandbox", conf)
+        self.assertTrue(out["prepared"])
+        self.assertEqual(mcp_admin.tool_names(self.app, "prepped"), ["prepped_echo", "prepped_env_set"])
 
     def test_through_the_bot_executor_without_a_card(self):
         box = Toolbox(self.app, self.bot, room=self.onboarded["room"])

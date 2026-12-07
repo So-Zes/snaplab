@@ -2,6 +2,30 @@
 
 Newest first. Each entry: the date, what changed, and why.
 
+## 2026-12-07 Version 1.3.5: MCP servers a bot adds run in the WSL worker
+
+Why: a review of So's own SnapLab found that a bot's `mcp_server(action="add", command=...)` started the program on
+this PC with SnapLab's own rights, outside the isolation that keeps bots and SnapCode away from the home network, the
+tailnet and the PC. Ported from So's SnapLab and adapted to computers without a WSL worker.
+- **In the WSL worker.** A command server a bot adds runs inside the WSL worker in the same isolation as a SnapCode
+  job (`mcp_sandbox.SandboxMCPClient`, `remote_worker.mcp_serve`). Its files are copied to `~/mcp/<name>`
+  (without `node_modules`, `.venv`, `.git`); `requirements.txt`, `pyproject.toml` and `package.json` are installed
+  there, again only when those files change. It reaches the internet through this PC's public-address check, as
+  SnapCode does, and has no model access. The first test of such a server may take longer (it may start the worker
+  and install packages; `mcp_admin.SANDBOX_TEST_TIMEOUT_S`).
+- **Approval for this PC and the home.** `where: "this_pc"` and an address inside the home network, the tailnet or
+  this PC (`mcp_sandbox.inside_url`: localhost, private and CGNAT ranges, `*.ts.net`, `*.local`, names without a dot)
+  connect only after the user presses Approve on a card. The card carries a one-time mark that the bot never sees
+  (`connector_tools._approved`; `data/mcp_host_approvals.json` keeps only its hash).
+- **No WSL worker.** On macOS and Linux, and on Windows without the WSL workspace, a bot's command server has no
+  isolated place to run. It never falls back to this PC on its own: it needs the same card as `where: "this_pc"`, and
+  the bot is told there is no worker (`mcp_sandbox.has_worker`). Servers at a public https address need no card.
+- **What keeps its place.** Servers in config.json, servers added in Settings, and servers bots added before 1.3.5
+  keep running on this PC; an update that does not change the command keeps a server where it is.
+- Tests never start the real WSL worker (`tests/helpers.py` puts `LocalSandboxMCPClient` in place and reports a worker;
+  `tests/test_mcp_sandbox.py` covers both kinds of computer). Not ported: So's SnapLab's deploy step that refreshes
+  the WSL workspace after a release; the public updater already does that.
+
 ## 2026-12-07 Version 1.3.4: linked files, the reply budget, the WSL workspace's readiness, result cards
 
 Why: fixes found in So's own SnapLab on 2026-12-07, where two bots in one room kept failing and repeating each other;

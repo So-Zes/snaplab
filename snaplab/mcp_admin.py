@@ -24,6 +24,7 @@ from .mcp_client import SERVER_RE, MCPError, make_client
 FILE = "mcp_servers.json"
 ENV_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 TEST_TIMEOUT_S = 120          # `npx -y` downloads the package on first use
+SANDBOX_TEST_TIMEOUT_S = 900  # WSL worker start + pip/npm install inside it
 
 
 def read(app) -> dict:
@@ -186,7 +187,8 @@ def view(app) -> list[dict]:
 
 def check(name: str, conf: dict, env: dict, token: str | None) -> list[dict]:
     """Start (or connect to) the server once and list its tools. Raises ValueError with a readable reason."""
-    probe = {**conf, "env": env, "timeout_s": TEST_TIMEOUT_S}
+    # In the WSL worker the first start also boots the worker and installs the packages there.
+    probe = {**conf, "env": env, "timeout_s": SANDBOX_TEST_TIMEOUT_S if conf.get("sandbox") else TEST_TIMEOUT_S}
     probe.pop("env_secrets", None)
     client = make_client(name, probe)
     if token is not None and hasattr(client, "token"):
@@ -207,7 +209,8 @@ def check(name: str, conf: dict, env: dict, token: str | None) -> list[dict]:
 
 def add(app, name: str, *, command: str | None = None, args=None, url: str | None = None, env=None,
         token: str | None = None, label: str | None = None, chat: bool = True, replace: bool = False,
-        secret_env=None, cwd: str | None = None, about: str | None = None, added_by: str | None = None) -> dict:
+        secret_env=None, cwd: str | None = None, about: str | None = None, added_by: str | None = None,
+        sandbox: str | None = None) -> dict:
     """secret_env: names of environment values the user marked as secret (besides names such as *_TOKEN, *_KEY).
     cwd: the folder a command runs in (a server a bot registered from a project, connector_tools.py); about: what
     bots are told it is for; added_by: the bot that registered it."""
@@ -222,6 +225,8 @@ def add(app, name: str, *, command: str | None = None, args=None, url: str | Non
         conf["about"] = str(about).strip()[:600]
     if added_by:
         conf["added_by"] = str(added_by)
+    if sandbox and command:
+        conf["sandbox"] = sandbox            # "wsl": runs in the WSL worker (mcp_sandbox.py)
     if command:
         if args is None:
             command, args = split_command(command)

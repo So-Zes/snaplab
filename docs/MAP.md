@@ -106,6 +106,13 @@ flowchart LR
   - `connector_catalog.py`: the services with a Connect button (checked 2026-12-01).
   - `connector_tools.py`: bot tools `request_connection`, `mcp_server` (bots register servers they built, from a
     project folder, without a card), `call_mcp_tool`, and the mail and calendar tools while an account exists.
+    Since 1.3.5 a command server a bot adds runs in the WSL worker (`mcp_sandbox.py`: `SandboxMCPClient` starts it
+    through SSH as `remote_worker.mcp_serve`, files in `~/mcp/<name>`, packages installed there, internet through a
+    `proxy.Translator` that only relays public addresses and has no model access). `where: "this_pc"`, an address
+    inside the home network, the tailnet or this PC (`mcp_sandbox.inside_url`), and any command server on a computer
+    without a WSL worker (`mcp_sandbox.has_worker`: macOS, Linux, WSL not set up) wait for the user's Approve on a
+    card; the card carries a one-time mark whose hash is in `data/mcp_host_approvals.json`. Servers from Settings,
+    config.json and bot servers added before 1.3.5 keep running on this PC.
   - `mail_client.py` (IMAP and SMTP with an app password), `caldav_client.py` (CalDAV and private iCal addresses),
     `mail_events.py` (the "new email" hook: `subscribe(fn)` or `app.triggers.emit("mail.new", payload)`).
 
@@ -558,6 +565,6 @@ only (codex.backend "ssh" with host 127.0.0.1), see [linux.md](linux.md). The sa
   to it; HTML is download-only; device pairing and the tailnet-owner check; git never climbs out of a project; the
   Claude Code and Codex CLI built-in tools stay off; SnapCode's screen and file scope; the worker's memory limits;
   the Codex and Pi feature switches.
-- Connections (since workstream C): bots may register and start MCP servers on this PC themselves (`mcp_server`),
-  which runs code as the user, as the owner decided; service sign-ins and passwords stay in the credential store and
+- Connections (since workstream C): bots may register and start MCP servers themselves (`mcp_server`); since 1.3.5
+  a bot's command server runs in the WSL worker, and on this PC (as the user) only after the user approves a card; service sign-ins and passwords stay in the credential store and
   the exit guard; mail and calendar text is untrusted material.

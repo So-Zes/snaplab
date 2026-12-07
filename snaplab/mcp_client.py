@@ -563,6 +563,9 @@ def _cache_path(cfg: dict) -> Path:
     return Path(cfg["data_dir"]) / "mcp_tools.json"
 
 
+SANDBOX_APP = None          # set by App: the SnapLab that starts sandboxed servers (its WSL worker and relays)
+
+
 def make_client(server: str, conf: dict, secret=None):
     """The client for one configured server. secret(target) reads a value from the OS credential store."""
     env = {k: str(v) for k, v in (conf.get("env") or {}).items()}
@@ -570,6 +573,14 @@ def make_client(server: str, conf: dict, secret=None):
         value = secret(target) if secret else None
         if value:
             env[key] = value
+    if conf.get("command") and conf.get("sandbox") == "wsl":
+        # A server a bot added runs in the WSL worker (mcp_sandbox.py, 1.3.5). Without a running SnapLab (no app)
+        # it is not started at all, never on this PC instead.
+        if SANDBOX_APP is None:
+            raise MCPError(f"{server} runs in the WSL worker; SnapLab is not running")
+        from .mcp_sandbox import SandboxMCPClient
+        return SandboxMCPClient(SANDBOX_APP, server, conf["command"], conf.get("args") or [], env=env,
+                                cwd=conf.get("cwd"), timeout_s=conf.get("timeout_s", 0))
     if conf.get("command"):
         return StdioMCPClient(server, conf["command"], conf.get("args") or [], env=env, cwd=conf.get("cwd"),
                               timeout_s=conf.get("timeout_s", 0))

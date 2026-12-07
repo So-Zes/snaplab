@@ -161,7 +161,7 @@ def _compact_view(app) -> list[dict]:
 
 def mcp_server(ctx, action: str, name: str = "", command: str = "", url: str = "", project: str = "", folder: str = "",
                session: str = "", env: dict | None = None, token: str = "", label: str = "", about: str = "",
-               chat: bool | None = None, prepare_packages: bool = False) -> str:
+               chat: bool | None = None, prepare_packages: bool = False, where: str = "", approval: str = "") -> str:
     from . import mcp_admin
     app = ctx.app
     action = str(action or "list").lower()
@@ -189,12 +189,30 @@ def mcp_server(ctx, action: str, name: str = "", command: str = "", url: str = "
     if action == "update" and not old:
         raise ValueError(f"there is no server {server} added in Settings or by a bot; use action add")
     old = old or {}
+    # Where it runs (1.3.5): a command a bot gives runs in the WSL worker; on this PC only with the user's approval,
+    # as does an address inside the home network, the tailnet or this PC. A server already on this PC keeps its place
+    # when an update does not change its command. Without a WSL worker (macOS, Linux, or WSL not set up) a command
+    # would run on this PC, so it needs the same approval: it never falls back to this PC on its own.
+    from . import mcp_sandbox
+    keeps_host = action == "update" and not command and old.get("command") and not old.get("sandbox")
+    host = str(where or "").lower() in ("this_pc", "pc", "host") or keeps_host
+    no_worker = bool(command) and not host and not mcp_sandbox.has_worker()
+    host = host or no_worker
+    inside = ""
+    if url:
+        inside = mcp_sandbox.inside_url(url)
+    if ((command and host and not keeps_host) or inside) and not _approved(app, approval):
+        return _ask_host(ctx, server, command=command, url=url, inside=inside, no_worker=no_worker,
+                         args={"action": action, "name": name, "command": command, "url": url, "project": project,
+                               "folder": folder, "session": session, "env": env, "token": token, "label": label,
+                               "about": about, "chat": chat, "prepare_packages": prepare_packages, "where": where})
+    sandbox = None if (host or not (command or old.get("command"))) else "wsl"
     cwd = _project_dir(app, project, folder, session) if (project or session) else (Path(old["cwd"]) if old.get("cwd") else None)
-    prepared = prepare(cwd, getattr(ctx, "cancel", None)) if (prepare_packages and cwd is not None) else []
+    prepared = prepare(cwd, getattr(ctx, "cancel", None)) if (prepare_packages and cwd is not None and not sandbox) else []
     args = None
     if command:
         cmd, args = mcp_admin.split_command(command)
-        if cmd.lower() in ("python", "python3", "py") or (prepared and cmd.lower().startswith("python")):
+        if not sandbox and (cmd.lower() in ("python", "python3", "py") or (prepared and cmd.lower().startswith("python"))):
             cmd = _python(cwd)
         command = cmd
     elif not url:                                  # an update that changes other things keeps the command or address
@@ -209,7 +227,8 @@ def mcp_server(ctx, action: str, name: str = "", command: str = "", url: str = "
                   token=token or None, label=label or old.get("label") or server,
                   chat=chat if chat is not None else old.get("chat", True), replace=action == "update",
                   cwd=str(cwd) if cwd is not None and command else None,
-                  about=about or old.get("about"), added_by=(ctx.bot or {}).get("id"))
+                  about=about or old.get("about"), added_by=(ctx.bot or {}).get("id"),
+                  sandbox=sandbox if command else None)
     if old:
         new = mcp_admin.read(app).get(server) or {}
         keep = set((new.get("env_secrets") or {}).values()) | {new.get("bearer_secret")}
@@ -219,11 +238,66 @@ def mcp_server(ctx, action: str, name: str = "", command: str = "", url: str = "
     names = mcp_admin.tool_names(app, server)
     out = {"server": server, "added" if action == "add" else "updated": True, "tools": names,
            "note": "These tools are in your tool list from your next turn; in this turn call them with call_mcp_tool."}
-    if cwd is not None:
+    if sandbox:
+        out["runs_in"] = "the WSL worker (~/mcp/" + server + "; packages from requirements.txt or package.json are installed there)"
+    elif cwd is not None:
         out["runs_in"] = str(cwd)
     if prepared:
         out["prepared"] = prepared
     return json.dumps(out, ensure_ascii=False)
+
+
+APPROVALS = "mcp_host_approvals.json"
+
+
+def _approved(app, nonce: str) -> bool:
+    """A one-time mark the user's Approve on the card carries (bots never see it)."""
+    if not nonce:
+        return False
+    import hashlib
+    key = hashlib.sha256(str(nonce).encode()).hexdigest()
+    data = app.store.read_json(APPROVALS, {})
+    if key not in data:
+        return False
+    data.pop(key)
+    app.store.write_json(APPROVALS, data)
+    return True
+
+
+def _ask_host(ctx, server, *, command, url, inside, args, no_worker=False) -> str:
+    import hashlib
+    import secrets
+    app = ctx.app
+    if ctx.room is None:
+        if no_worker:
+            raise ValueError("there is no WSL worker on this computer (macOS, Linux, or WSL not set up), so this "
+                             "server would run on this PC; that needs the user's approval in a chat: run it from a chat")
+        raise ValueError("this needs the user's approval in a chat: run it from a chat")
+    nonce = secrets.token_urlsafe(24)
+    data = app.store.read_json(APPROVALS, {})
+    data[hashlib.sha256(nonce.encode()).hexdigest()] = server
+    app.store.write_json(APPROVALS, data)
+    what = (f"Run the MCP server {server} on this PC ({command})" if command else
+            f"Connect the MCP server {server} at {url} ({inside})")
+    action = {"type": "plugin", "tool": "mcp_server", "args": {**args, "approval": nonce},
+              "bot": (ctx.bot or {}).get("id")}
+    if no_worker:
+        detail = ("This computer has no WSL worker (macOS, Linux, or the WSL workspace is not set up), so the server "
+                  "would run here with SnapLab's own rights, with access to your files, the home network and the tailnet.")
+    elif command:
+        detail = ("It would run with SnapLab's own rights, outside the WSL worker that keeps bots away from the home "
+                  "network, the tailnet and this PC.")
+    else:
+        detail = "Bots do not reach the home network, the tailnet or this PC without your approval."
+    app.chat.create_question(ctx.room, ctx.bot, question=what, kind="approval", action=action, detail=detail)
+    if no_worker:
+        return ("This needs the user's approval: " + what + ". There is no WSL worker on this computer (macOS, Linux, "
+                "or the WSL workspace is not set up), so a server started by a command can only run on this PC, and "
+                "only after the user approves. A card was shown; it runs only if the user approves it. End your turn "
+                "now with one short line.")
+    return ("This needs the user's approval: " + what + ". A card was shown; it runs only if the user approves it. "
+            "Without approval, add the server without where=this_pc: it then runs in the WSL worker. End your turn now "
+            "with one short line.")
 
 
 def call_mcp_tool(ctx, tool: str, arguments: dict | None = None) -> str:
@@ -452,11 +526,15 @@ def definitions(app) -> list[PluginTool]:
                    path=MARK),
         PluginTool("mcp_server",
                    "List, add, update, remove or reload the MCP servers whose tools you and SnapCode use. To build a tool "
-                   "that does not exist: have SnapCode write an MCP server in a project (stdio, Python standard library or "
-                   "Node; it runs on this PC, see docs/connectors.md), then add it here with command (\"python server.py\", "
-                   "\"node index.js\") and project (and folder, or session before it is merged). prepare_packages installs "
-                   "requirements.txt or package.json on this PC first. For a server on the web give url. The result lists "
-                   "the new tools.",
+                   "that does not exist: have SnapCode write an MCP server in a project (stdio, Python or Node), then add it "
+                   "here with command (\"python server.py\", \"node index.js\", \"npx -y some-server\") and project (and "
+                   "folder, or session before it is merged). It runs in the WSL worker, like SnapCode: its files are copied "
+                   "there, requirements.txt or package.json are installed there, and it reaches the internet but not the "
+                   "home network, the tailnet or this PC. where=this_pc runs it on this PC instead, and a url inside the "
+                   "home network or the tailnet connects; both only after the user approves a card. On a computer without "
+                   "a WSL worker (macOS, Linux, or WSL not set up) a command can only run on this PC, so it also needs "
+                   "the user's approval on a card first. prepare_packages installs packages on this PC for a server that "
+                   "runs there. For a server on the web give url. The result lists the new tools.",
                    _schema({"action": {"type": "string", "enum": ["list", "add", "update", "remove", "reload"]},
                             "name": {"type": "string", "description": "2-16 lowercase letters or digits; tools are named <name>_<tool>"},
                             "command": {"type": "string", "description": "the command line that starts a stdio server"},
@@ -468,7 +546,9 @@ def definitions(app) -> list[PluginTool]:
                             "token": {"type": "string", "description": "a bearer token for url"},
                             "label": S, "about": {"type": "string", "description": "what the server is for (bots are told)"},
                             "chat": {"type": "boolean", "description": "false: SnapCode only"},
-                            "prepare_packages": B}, ["action"]),
+                            "prepare_packages": B,
+                            "where": {"type": "string", "enum": ["worker", "this_pc"],
+                                      "description": "worker (default): the WSL worker (without one, this PC after the user's approval); this_pc: needs the user's approval"}}, ["action"]),
                    mcp_server, scope=("chat",), label=_label("MCP server", "MCP サーバー", "MCP-сервер"), path=MARK),
         PluginTool("call_mcp_tool",
                    "Call an MCP tool by its name (server_tool, or server/tool), also one added in this turn.",

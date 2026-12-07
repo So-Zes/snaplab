@@ -234,21 +234,30 @@ connectors.
 Ask a bot for a tool that does not exist ("build me a tool that checks the train delays"). The bot has SnapCode write
 an MCP server in a project, then registers it itself with `mcp_server` and can use it in the same turn
 (`call_mcp_tool`); from its next turn on the tools are in its list like any other. Bots can also add, change, reload
-and remove servers, or add a server at an https address. No card asks you first; you see every server in **Settings >
-Tools (MCP servers)** (with the bot that added it) and can turn it off or remove it there.
+and remove servers, or add a server at an https address. No card asks you first for a server in the WSL worker or on
+the public web; you see every server in **Settings > Tools (MCP servers)** (with the bot that added it) and can turn
+it off or remove it there.
 
-What a self-built server needs, because it runs **on this PC** (not in SnapCode's Linux workspace):
+Where a self-built server runs (1.3.5): **in the WSL worker**, the same isolation SnapCode works in.
 
-- It lives in the project folder (`data/projects/<project>/...`) once the session's work is merged, or in the
-  session's own copy before that (`session` in `mcp_server`).
-- It speaks MCP over stdio. Python with only the standard library, or Node.js without native modules, runs
-  everywhere. `python` is the Python on the PATH, or SnapLab's own.
-- Packages: with `prepare_packages`, SnapLab installs `requirements.txt` into `.venv-host` in that folder (with this
-  PC's Python) or runs `npm install` (and `npm run build` when the project has one) for a `package.json`. Node.js must
-  be installed on the PC for Node servers. A virtual environment made inside SnapCode's Linux workspace does not run
-  on Windows.
-
-A server started this way runs as you, with your permissions on this PC, like any server you add in Settings.
+- Its files come from the project folder (`data/projects/<project>/...`) once the session's work is merged, or from
+  the session's own copy before that (`session` in `mcp_server`). SnapLab copies them to `~/mcp/<name>` in the worker
+  when the server starts (without `node_modules`, `.venv` or `.git`).
+- It speaks MCP over stdio. `python` is the worker's Python, or `.venv/bin/python` when the folder has
+  `requirements.txt` or `pyproject.toml`; those, and `package.json` (`npm install`, then `npm run build` if there is
+  one), are installed in the worker on the first start, and again only when those files change.
+- It reaches the internet through this PC's check of public addresses, as SnapCode does. It does not reach the
+  home network, the tailnet, this PC or its files.
+- `where: "this_pc"` runs it on this PC instead (as you, with your permissions; `prepare_packages` then installs into
+  `.venv-host` with this PC's Python, or runs `npm install`). An address inside the home network, the tailnet or this
+  PC (`localhost`, `192.168.x.x`, `100.x.x.x`, `*.ts.net`) connects too. Both happen only after you press Approve on
+  the card the bot's request shows. Servers in `config.json`, servers you add in Settings, and servers bots added
+  before 1.3.5 keep their place.
+- **Without a WSL worker** (macOS, Linux, or Windows where the WSL workspace is not set up) there is no isolated place
+  for a server started by a command, so it would run on this PC. SnapLab never does that on its own: the bot's
+  request shows the same Approve card as `where: "this_pc"`, and the bot is told that there is no worker. Servers at a
+  public https address need no card. Set up the WSL workspace (`python tools/setup_wsl.py`) on Windows to let bots
+  add command servers without asking.
 
 ## For developers: the "new email" hook
 

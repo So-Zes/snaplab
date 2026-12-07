@@ -697,6 +697,78 @@ def execute(cmd, folder, env, prompt, cancel, timeout, *, events=False, harness=
             proc.stdin.close()
 
 
+# An MCP server a bot added (1.3.5, snaplab/mcp_sandbox.py). It runs in the same isolation as a SnapCode job: only
+# its own folder ~/mcp/<name> is writable, and the internet is reached only through the home PC's checks,
+# never the home network, the tailnet or the PC itself. Its packages are installed in the same place, once.
+MCP_PREPARE = (
+    'if [ -f requirements.txt ] && [ ! -x .venv/bin/python ]; then python3 -m venv .venv >&2 && '
+    '.venv/bin/pip install --disable-pip-version-check -r requirements.txt >&2 || { rm -rf .venv; exit 97; }; fi; '
+    'if [ -f pyproject.toml ] && [ ! -f requirements.txt ] && [ ! -x .venv/bin/python ]; then python3 -m venv .venv >&2 && '
+    '.venv/bin/pip install --disable-pip-version-check . >&2 || { rm -rf .venv; exit 97; }; fi; '
+    'if [ -f package.json ] && [ ! -d node_modules ]; then npm install --omit=dev --no-audit --no-fund >&2 || { rm -rf node_modules; exit 97; }; '
+    'npm run build --if-present >&2 || { rm -rf node_modules; exit 97; }; fi; ')
+MCP_PYTHON = ('case "$1" in python|python3|py) shift; if [ -x .venv/bin/python ]; then set -- .venv/bin/python "$@"; '
+              'else set -- python3 "$@"; fi;; esac; exec "$@"')
+
+
+def mcp_serve(req, home):
+    name = req["name"]
+    if not re.fullmatch(r"[a-z0-9]{2,16}", name):
+        raise ValueError("bad server name")
+    base = home / "mcp"
+    base.mkdir(exist_ok=True)
+    folder = base / name
+    if base.is_symlink() or folder.is_symlink():
+        raise ValueError("invalid mcp directory")
+    folder.mkdir(exist_ok=True)
+    for rel, data in (req.get("files") or {}).items():
+        write_file(folder, file_name(rel), base64.b64decode(data))
+    # Packages are installed again only when the files that name them changed.
+    wants = hashlib.sha256(b"".join((folder / n).read_bytes() if (folder / n).is_file() else b"-"
+                                    for n in ("requirements.txt", "pyproject.toml", "package.json"))).hexdigest()
+    mark = folder / ".snaplab-packages"
+    if not mark.is_file() or mark.read_text(encoding="utf-8").strip() != wants:
+        for dep in (".venv", "node_modules"):
+            if (folder / dep).is_dir() and not (folder / dep).is_symlink():
+                shutil.rmtree(folder / dep)
+        write_file(folder, ".snaplab-packages", wants.encode())
+    cmd = [str(c) for c in req["command"]]
+    if not cmd:
+        raise ValueError("no command")
+    with tempfile.TemporaryDirectory(prefix="snaplab-mcp-") as config_home:
+        env = {"HOME": str(home), "PATH": str(home / ".local/bin") + ":/usr/local/bin:/usr/bin:/bin",
+               "LANG": "C.UTF-8", "PIP_BREAK_SYSTEM_PACKAGES": "1", "PYTHONUNBUFFERED": "1",
+               "PYTHONDONTWRITEBYTECODE": "1"}
+        env.update({str(k): str(v) for k, v in (req.get("env") or {}).items()})
+        if os.environ.get('SNAPLAB_WSL') == '1':
+            env['SNAPLAB_EGRESS_TOKEN'] = req.pop('token')
+            env['SNAPLAB_RELAY_PORT'] = str(int(req['relay_port']))
+            env['SNAPLAB_HOST_ADDRESSES'] = json.dumps(req.get('host_addresses', []))
+        launch = ["/bin/sh", "-c", MCP_PREPARE + MCP_PYTHON, "snaplab", *cmd]
+        proc = subprocess.Popen(isolated_command(launch, folder, home, config_home), stdin=subprocess.PIPE,
+                                stdout=None, stderr=None, env=env, start_new_session=True)
+
+        def feed():
+            # The first line (this request) came through the same buffered stdin: what follows it is already in
+            # that buffer, so it is copied from there and not handed over as a file descriptor.
+            try:
+                for line in iter(sys.stdin.buffer.readline, b""):
+                    proc.stdin.write(line)
+                    proc.stdin.flush()
+            except (OSError, ValueError):
+                pass
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                stop_group(proc)
+        threading.Thread(target=feed, daemon=True).start()
+        return proc.wait()
+
+
 def main():
     os.umask(0o077)
     first = sys.stdin.buffer.readline(MAX_LINE)
@@ -707,6 +779,8 @@ def main():
     home = Path.home()
     if req.get("mode") == "live":
         return live(req, home)
+    if req.get("mode") == "mcp":
+        return mcp_serve(req, home)
     jobs = home / "jobs"
     folder = jobs / sid
     jobs.mkdir(exist_ok=True)

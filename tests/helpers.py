@@ -17,6 +17,26 @@ os.environ.setdefault("SNAPLAB_NO_MODEL_DOWNLOAD", "1")        # tests never fet
 
 from snaplab import config  # noqa: E402
 from snaplab.app import App  # noqa: E402
+from snaplab import mcp_sandbox as _mcp_sandbox  # noqa: E402
+from snaplab.mcp_client import StdioMCPClient as _StdioMCPClient  # noqa: E402
+
+
+class LocalSandboxMCPClient(_StdioMCPClient):
+    """Tests never start the real WSL worker: a server "in the worker" runs as a plain local program here
+    (tests/test_mcp_sandbox.py checks the real client's parts on their own)."""
+    started: list = []
+
+    def __init__(self, app, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        LocalSandboxMCPClient.started.append(self.name)
+
+
+REAL_SANDBOX_CLIENT = _mcp_sandbox.SandboxMCPClient
+_mcp_sandbox.SandboxMCPClient = LocalSandboxMCPClient
+# Tests behave as on a PC with a WSL worker, whatever this machine has (the real wsl.state() is never asked);
+# tests/test_mcp_sandbox.py switches it off to check a computer without one.
+REAL_HAS_WORKER = _mcp_sandbox.has_worker
+_mcp_sandbox.has_worker = lambda: True
 from snaplab.llm import FakeLLM  # noqa: E402
 
 OWNER = "owner@example.com"

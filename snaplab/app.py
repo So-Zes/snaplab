@@ -238,6 +238,7 @@ class App:
         """MCP servers from config.json and from Settings (mcp_admin), connected and turned into tools."""
         from . import mcp_admin, mcp_client
         from .tools import builtin_tool_names
+        mcp_client.SANDBOX_APP = self
         servers = mcp_admin.merged(self)
         if only is not None:
             servers = {n: c for n, c in servers.items() if n == only}
