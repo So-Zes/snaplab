@@ -330,6 +330,16 @@ class App:
         full = in_use >= self.slots.count
         items.append({"id": "slots", "state": "warn" if (waiting or full) else "ok", "code": "full" if full else None,
                       "in_use": in_use, "count": self.slots.count, "waiting": waiting})
+        # The WSL workspace that runs SnapCode on this PC (worker "main"). Until 12/07 a workspace that was set up for
+        # other files went quiet here (the translator line just left out), and nobody noticed for five days.
+        try:
+            from .harnesses.remote import backend
+            if backend(self) == "wsl":
+                from .harnesses import wsl as wsl_mod
+                ws = wsl_mod.state()
+                items.append({"id": "worker", "state": "ok" if ws == "ready" else "bad", "code": ws})
+        except Exception:  # noqa: BLE001 - the status must always answer
+            pass
         if "codex" in getattr(self.sessions, "harnesses", {}) and self.sessions.harnesses["codex"].available()[0]:
             if self.translator is None:
                 items.append({"id": "translator", "state": "warn", "code": "off"})

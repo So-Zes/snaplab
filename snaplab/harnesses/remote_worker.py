@@ -132,6 +132,18 @@ def inventory(root, linked=None):
                 file_name(rel)
             except ValueError:
                 continue
+            # A link to a file, a socket, a pipe, a device or a file with a second hard link stays on the worker and is
+            # reported like a linked folder. Until 2026-12-07 such a file went into the list, the read refused it, and
+            # every later turn of the session failed at once: an agent's `ln -s /opt/.../ffmpeg bin/ffmpeg` stopped a
+            # download job for good, and the bots took it for an SSH outage.
+            try:
+                info = Path(here, name).lstat()
+            except OSError:
+                continue
+            if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                if linked is not None:
+                    linked.append(rel)
+                continue
             names.append(rel)
             if len(names) > MAX_FILES:
                 raise ValueError(f"workspace exceeds {MAX_FILES} files")
@@ -273,7 +285,12 @@ def manifest(root, cache, linked=None):
         digest = cached(cache.get(name), key)
         read_at = cache[name][2] if digest else now
         if digest is None:
-            digest, key = hash_file(root, name)
+            try:
+                digest, key = hash_file(root, name)
+            except (OSError, ValueError):    # replaced by a link or removed while the list was made: left out
+                if linked is not None:
+                    linked.append(name)
+                continue
         out[name] = digest
         fresh[name] = [key, digest, read_at]
     return out, fresh
@@ -334,7 +351,10 @@ def sync(req, folder, home):
             write_file(recovery, name, read_file(folder, name))
         emit({'kind': 'recovery', 'name': recovery.name,
               'paths': sorted(n for n in lost if not n.startswith('.snaplab/'))[:20]})
-    missing = {n: h for n, h in wanted.items() if current.get(n) != h and n not in adopted}
+    missing = {n: h for n, h in wanted.items() if current.get(n) != h and n not in adopted and not through_link(n, linked)}
+    kept = sorted(n for n in wanted if through_link(n, linked))
+    if kept:
+        emit({'kind': 'linked', 'paths': kept[:50]})
     sources = {}
     for name, digest in current.items():
         sources.setdefault(digest, (folder, name))
@@ -833,7 +853,7 @@ def run(req, folder, home):
         if total > MAX_TOTAL:
             raise ValueError("changed files exceed the transfer limit")
         emit({"kind": "file", "path": name, "data": base64.b64encode(raw).decode("ascii")})
-    emit({"kind": "deleted", "paths": sorted(n for n in wanted if n not in final)})
+    emit({"kind": "deleted", "paths": sorted(n for n in wanted if n not in final and not through_link(n, linked))})
     # After Stop the files made so far go back too (2026-12-02: they stayed on the worker and were lost from view).
     emit({"kind": "complete", "exit_code": code, **({"stopped": True} if stopped["by"] == "stop" else {})})
     watch_done.set()
@@ -1036,6 +1056,10 @@ if __name__ == "__main__":
         # Do not expose request contents, environment values or remote tracebacks.
         import traceback
         frames = traceback.extract_tb(exc.__traceback__)
+        # SnapLab's own checks raise ValueError with a fixed text (and at most a workspace path): that text goes back,
+        # so the bot learns why the job stopped (2026-12-07: it only saw "SSH job or file return failed" and called it
+        # an SSH outage eight times).
         emit({"kind": "failed", "error_type": type(exc).__name__,
-              "error_line": frames[-1].lineno if frames else None})
+              "error_line": frames[-1].lineno if frames else None,
+              **({"message": str(exc)[:300]} if isinstance(exc, ValueError) else {})})
         sys.exit(1)

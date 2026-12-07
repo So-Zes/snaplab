@@ -173,7 +173,10 @@ def failure_reason(worker_exit, done, proxy, timeout) -> str:
         reasons.append(f"the coding agent exited with code {worker_exit}")
     if getattr(proxy, "call_limit_reached", False):
         reasons.append(f"the turn reached its model call limit ({proxy.max_calls})")
-    if getattr(proxy, "last_error", ""):
+    if "context length" in getattr(proxy, "last_error", "").lower():
+        reasons.append(proxy.last_error + " (the conversation of this turn grew past the model's context window; the "
+                       "files are kept, and a follow-up instruction starts with fresh context from them)")
+    elif getattr(proxy, "last_error", ""):
         reasons.append(proxy.last_error + " (a server problem, not a problem in the work; continuing usually works)")
     elif getattr(proxy, "incomplete", False):
         reasons.append("a model reply was cut off before it finished")
@@ -671,6 +674,7 @@ def _run_turn(app, session, folder, prompt, ctl, cfg, sid):
         write_error = threading.Event()
         need = {"paths": None, "ready": threading.Event()}
         upload_refused = []
+        worker_error = ''
         started = threading.Event()             # every file is on the worker and the agent runs
         stop_asked = threading.Event()
         stop_lock = threading.Lock()
@@ -837,8 +841,10 @@ def _run_turn(app, session, folder, prompt, ctl, cfg, sid):
                 failed |= worker_exit != 0
             elif kind == "failed":
                 failed = True
+                worker_error = clean(str(item.get('message') or ''))[:300] or str(item.get('error_type') or '')
                 app.store.event('remote.worker_failed', actor='runtime', where=sid,
-                                data={'error_type': item.get('error_type'), 'error_line': item.get('error_line')})
+                                data={'error_type': item.get('error_type'), 'error_line': item.get('error_line'),
+                                      'message': worker_error})
             elif kind == "tests":
                 output = clean(str(item.get("output", ""))[:64000])
                 tests = parse_tests(item.get("exit_code"), output)
@@ -889,6 +895,11 @@ def _run_turn(app, session, folder, prompt, ctl, cfg, sid):
                                   last_message=res.last_message, **usage)
             if upload_refused:
                 return TurnResult(ok=False, error="Upload refused: " + clean(upload_refused[0])[:400], **usage)
+            if worker_error:
+                # The worker stopped on one of SnapLab's own checks: say which, not "SSH" (2026-12-07).
+                return TurnResult(ok=False, error="The worker stopped before the turn finished: " + worker_error
+                                  + "; files remain on the worker and come back with the session's next turn",
+                                  last_message=res.last_message, **usage)
             return TurnResult(ok=False, error="SSH job or file return failed; files remain on the worker and come back "
                                               "with the session's next turn", last_message=res.last_message, **usage)
         try:

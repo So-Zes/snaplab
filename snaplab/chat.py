@@ -338,7 +338,14 @@ class ChatManager:
             self.app.bus.publish("message.new", {"room": room_id, "message": note})
         if saved.get("status") == "silent":
             return
-        for bid in self.responders(room, saved.get("text") or ""):
+        # Only a conversation the user started invites every member. A bot's answer to SnapLab's own message (a
+        # SnapCode result card, a wake-up it set, a trigger, a scheduled task) is that bot's business: the others
+        # join only when it names them with @Name. Until 2026-12-07 each result card and wake-up made the other bot
+        # repeat the same status to the user, and set wake-ups of its own for a session it had not started.
+        invite = self.responders(room, saved.get("text") or "")
+        if not self._from_user(room_id, origin):
+            invite = [b for b in self.mentions(room, saved.get("text") or "") if b in invite]
+        for bid in invite:
             if bid == saved.get("bot"):
                 continue
             with self.lock:
@@ -346,6 +353,13 @@ class ChatManager:
                 if q and any(item[0] == bid and item[1] == origin for item in list(q.queue)):
                     continue
             self._enqueue(room_id, bid, origin, round_ + 1)
+
+    def _from_user(self, room_id: str, origin: str) -> bool:
+        """Whether the conversation began with the user's own message (not with a message SnapLab posted)."""
+        for m in reversed(self.store.messages(room_id, 400)):
+            if m.get("id") == origin:
+                return m.get("role") == "user"
+        return True                              # not found among the recent ones: keep the old behaviour
 
     def _all_silent(self, room_id: str, origin: str) -> bool:
         """True when every reply to this user message so far stayed silent and nothing else is queued for it."""

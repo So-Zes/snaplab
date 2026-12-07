@@ -43,6 +43,9 @@ flowchart LR
 - `chat.py`: who answers and in what order, streaming replies, question cards. In groups, `@Name` answers first and
   every member may choose `[SILENT]`; a scheduled run or a wake-up may answer `[SILENT]` in any chat (hidden, since
   1.2.1). Cards can be closed without an answer (`chat.dismiss`, `POST /api/questions/dismiss`; the bot is not told).
+  Only a conversation the user started invites every member of a group; one that began with a message SnapLab posted
+  (a SnapCode result card, a wake-up, a trigger, a scheduled task) is the answering bot's, and others join only when
+  it names them with `@Name` (`chat._from_user`, 1.3.4).
 - `uploads.py`: photos and files the user sends to a chat: upload checks, what the model receives,
   `read_attachment`, and copies into a SnapCode workspace (`from_chat/`).
 - Memory lane 1 (`context.auto_recall`): before each reply the latest message is looked up in the archive, and at
@@ -163,6 +166,8 @@ Bots reachable from Telegram ([telegram.md](telegram.md)); bots themselves know 
   worker of the same session (until SnapLab disconnects), and ends a Codex that stays after `turn.completed` after
   60 s, as finished. A job's Bubblewrap sandbox (`isolated_command`) shows `/usr`, a few `/etc` files, the account's
   Node, Pi and Codex, and Google Chrome (`/opt/google/chrome`, since 1.3 also on a Linux worker) read-only.
+  Linked folders, links to files, files with a second hard link, sockets and pipes stay on the worker and are reported
+  as `linked` (1.3.4). When one of SnapLab's own checks stops the worker, its message goes to the bot (`failed`).
 - `harnesses/adapters.py`: turns Pi and Codex records into one format.
 - `harnesses/desktop.py`, `browser.mjs`, `capture.*`, `keep.py`: the private desktop, the Chrome the agent drives,
   screenshots, and processes kept until the end of a turn. `desktop.py marks` numbers clickable things so the
@@ -189,7 +194,11 @@ Bots reachable from Telegram ([telegram.md](telegram.md)); bots themselves know 
 - `harnesses/base.py`, `contract.py`: the harness interface and its check.
 - `harnesses/codex.py`, `pi.py`, `bot.py`, `tests.py`: the harnesses (Codex, Pi, bot only, tests only).
 - `harnesses/wsl.py`, `wsl_network.py`, `wsl_runtime.py`: starting and sharing the WSL workspace, its network relay
-  and its sandbox.
+  and its sandbox. `wsl.version()` hashes what runs in WSL (`setup_worker.sh` only to the end of its `--wsl` branch);
+  `wsl.state()` is `ready`, `stale` (set up for other parts) or `missing`, and shows in the dashboard's status (1.3.4).
+- The translator's reply budget (no configured reply limit): the context window minus the input estimate, scaled by
+  the token counts the server reported for this job, and a 5% margin (`proxy._reply_room`). A refusal that names an
+  input that fits is learned and answered 503, so the agent retries (`_learn_from_refusal`, up to 3 times).
 - `proxy.py`: the translator. Codex and Pi call it as their model; it converts Responses API requests to Chat
   Completions and keeps the API key out of the workspace. On WSL it also carries the job's Internet connections
   (CONNECT). Its error and cut-off flags describe the latest request; only the user's own `sessions.max_api_calls`
@@ -373,7 +382,8 @@ sequenceDiagram
   `snaplab.service`), `launchd` (`XPC_SERVICE_NAME`, install.sh's `com.snaplab.app`), `task` (Windows, `snaplab.py up`
   from the logon task), otherwise `respawn` (the same command line again, detached; the installer's sign-in entry runs
   `tools/launch.py`, which starts `snaplab.py serve`). The workspace: on Windows the new version's `wsl.ready()` test
-  (the digest in `ready.json`) decides, and `tools/setup_wsl.py --resume` runs as the installer runs it; on Linux and a
+  (the digest in `ready.json`) decides, and `tools/setup_wsl.py --resume` runs as the installer runs it (1.3.4 changed
+  what the digest counts, so the update to it refreshes a set-up workspace once); on Linux and a
   Mac a change of the worker setup scripts reruns them (`sudo -n`; without a password-less sudo the screen shows the
   command). Records: `data/logs/update.log`, `data/updates/` (state, plan, progress, result).
 - Packages (1.3.3): install.sh and the runner install the requirements files through `tools/pip_install.py` (the

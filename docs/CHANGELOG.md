@@ -2,7 +2,38 @@
 
 Newest first. Each entry: the date, what changed, and why.
 
-## 2026-12-07 Swipe the bots' offers on Home (next)
+## 2026-12-07 Version 1.3.4: linked files, the reply budget, the WSL workspace's readiness, result cards
+
+Why: fixes found in So's own SnapLab on 2026-12-07, where two bots in one room kept failing and repeating each other;
+all four causes were in SnapLab, not in the bots. 1.3.4 also carries the swipeable offers below.
+- **Linked files no longer stop a SnapCode session.** When the agent made a link (`ln -s /opt/.../ffmpeg bin/ffmpeg`),
+  the file list took it in, the read refused it, and every later turn of that session failed within seconds; the bot
+  took it for an SSH outage. Links to files, files with a second hard link, sockets, pipes and devices now stay on the
+  worker like linked folders and are reported as `linked` (`remote_worker.inventory`, `manifest`, `sync`, `run`). The
+  worker code is sent with every turn, so a stuck session goes on with its next turn. When one of SnapLab's own
+  checks stops the worker, its message reaches the bot instead of "SSH job or file return failed" (`remote.py`).
+- **The reply budget.** With no configured reply limit, the translator asks for the room the context window leaves.
+  Its estimate (about 4 characters a token) was 1,000 to 3,800 tokens short on JSON, signed URLs and scripts, more
+  than the fixed margin of 1,024, so the model server refused requests whose input fitted, and Codex ended the turn
+  as a context overflow. The estimate is now scaled by the counts the server reported for the job, with a 5% margin
+  (`proxy._reply_room`, `_learn_from_usage`). A refusal that names an input count that fits is learned and answered
+  with 503, so the agent's retry goes through (`_learn_from_refusal`, up to 3 in a row). A real overflow is described
+  to the bot as the turn's conversation outgrowing the context window, not as a server problem.
+- **The WSL workspace's readiness.** `wsl.version()` hashed all of `tools/setup_worker.sh`, so a change to its
+  Linux-only part (after the `--wsl` branch) marked a working workspace as not ready. It now counts that script only
+  to the end of the `--wsl` branch. The hashing scheme changed, so a workspace set up by 1.3.3 or earlier is `stale`
+  once: the updater's workspace check sees it and runs `tools/setup_wsl.py --resume` once after the update, as it does
+  for any changed part. `wsl.state()` (`ready`, `stale`, `missing`) is a new row in the dashboard's status.
+- **Result cards in a group.** A bot's answer to a SnapCode result card, a wake-up, a trigger or a scheduled task
+  asked every other member to add to it, so a second bot repeated the same status and set wake-ups for a session it
+  had not started. Only a conversation the user started invites everyone now; otherwise others join when the bot names
+  them with `@Name` (`chat._from_user`).
+- Not ported, because the public version does not have the feature: `[END]` ending a whole group conversation (the
+  public bots have no `[END]`), the effort passed by `send_to_session` (no per-message effort), and slots set to
+  unlimited (public slots are always counted).
+- Test: `tests/test_root_fixes_1207.py`.
+
+## 2026-12-07 Swipe the bots' offers on Home
 
 Why: So asked to decide offers like cards ("swipe to OK or reject, press and hold for details").
 - Home shows the open offers as a deck, the newest on top. Swipe right for Do it, left for Not now; a short drag

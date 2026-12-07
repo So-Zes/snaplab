@@ -74,21 +74,43 @@ def protect_key(identity):
                    env=dict(os.environ, SNAPLAB_IDENTITY_FILE=str(identity)), check=True, capture_output=True)
 
 
+WSL_END = b'\n  exit 0\nfi\n'           # setup_worker.sh: the end of its --wsl branch; the rest never runs in WSL
+
+
 def version():
-    digest = hashlib.sha256()
+    """The hash of what setup puts to work inside the distribution. setup_worker.sh counts only up to the end of its
+    --wsl branch: 1.3.0 (2026-12-02) changed the Linux-only memory limits after it, the hash of the whole file no
+    longer matched ready.json, and the worker reported wsl_not_ready for five days although nothing in it had to
+    change. A change that does matter still needs `python tools/setup_wsl.py --resume`; the status says so."""
+    digest = hashlib.sha256(b'snaplab-wsl-2\n')
     for name in MANAGED:
-        digest.update((ROOT / name).read_bytes())
+        raw = (ROOT / name).read_bytes()
+        if name.endswith('setup_worker.sh') and b'"--wsl"' in raw:
+            at = raw.find(WSL_END, raw.find(b'"--wsl"'))
+            raw = raw[:at + len(WSL_END)] if at >= 0 else raw
+        digest.update(name.encode() + b'\0' + raw)
     return digest.hexdigest()
 
 
-def ready():
-    if os.name != 'nt':
-        return False
+def ready_record():
     try:
-        record = json.loads((directory() / 'ready.json').read_text(encoding='utf-8'))
-        return record.get('version') == version() and record.get('isolation_ok') is True
+        return json.loads((directory() / 'ready.json').read_text(encoding='utf-8'))
     except (OSError, ValueError):
-        return False
+        return None
+
+
+def state():
+    """'ready', 'stale' (set up, but for other files: run setup_wsl.py --resume) or 'missing' (never set up)."""
+    if os.name != 'nt':
+        return 'missing'
+    record = ready_record()
+    if not isinstance(record, dict) or record.get('isolation_ok') is not True:
+        return 'stale' if (directory() / 'setup-result.json').exists() else 'missing'
+    return 'ready' if record.get('version') == version() else 'stale'
+
+
+def ready():
+    return state() == 'ready'
 
 
 def available(app):

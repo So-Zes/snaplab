@@ -688,8 +688,11 @@ class _Handler(BaseHTTPRequestHandler):
             # No configured reply limit (the default since 2026-11-21): the reply may use the room the context window
             # leaves, and the model's own output limit still applies in prepare(). A fixed reserve would refuse long
             # contexts earlier than the 20,000-token limit did.
-            from .provider_protocol import estimate_input
-            room = max(1, int(tg.get('context_limit') or 131072) - estimate_input(chat) - 1024)
+            # The estimate counts about 4 characters a token, and was 1,000-3,800 tokens short on JSON, signed URLs
+            # and scripts, more than the old fixed margin of 1,024: the server then refused the request, and Codex
+            # ended the turn as if the context had overflowed (2026-12-07; the input itself always fitted). The
+            # estimate is now scaled by what the server really counted for this job, with a margin of 5%.
+            room = _reply_room(t, chat, tg)
             chat['max_tokens'] = min(int(chat.get('max_tokens') or room), room)
         try:
             chat = prepare(chat, tg)
@@ -744,6 +747,13 @@ class _Handler(BaseHTTPRequestHandler):
                 from .llm import ApiError, error_code
                 from .i18n import text as translated
                 err = {"message": translated(tg.get("error_language", "en"), "err.code." + error_code(ApiError(e.code, text))), "type": "invalid_request_error" if e.code < 500 else "server_error"}
+                fitted = _learn_from_refusal(t, text, tg) if e.code == 400 else False
+                if fitted:
+                    # The input fits; only the reply SnapLab asked for was too long. The real count is now known, so
+                    # the agent's retry of the same request succeeds (a 503 is retried; a context error ends the turn).
+                    t.log({**rec, "status": e.code, "error_body": text, "session_id": getattr(t, 'session_id', ''),
+                           "retry": "reply budget corrected"})
+                    return self._json(503, {"error": {"message": "Reply budget corrected; retry.", "type": "server_error"}})
                 if e.code == 400 and "context" in text.lower():
                     err["code"] = "context_length_exceeded"
                 _settle(t, error=f"model server answered {e.code}" + (": " + _short_error(text) if _short_error(text) else ""),
@@ -791,6 +801,7 @@ class _Handler(BaseHTTPRequestHandler):
                        "response_status": stats["status"]})
                 t.usage(stats.get("input_tokens") or 0, stats.get("output_tokens") or 0,
                         stats["status"] == "completed", tg['name'])
+                _learn_from_usage(t, stats.get("input_tokens"))
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 _settle(t, uncertain=True)
                 t.log({**rec, "status": 499, "error": "client closed the connection"})
@@ -818,6 +829,48 @@ class _Handler(BaseHTTPRequestHandler):
         finally:
             _closed(t, opened)
             slot.__exit__(None, None, None)
+
+
+def _reply_room(t, chat, tg):
+    """Tokens left for the reply: the window minus the input (estimate scaled by the job's real counts) and 5%."""
+    from .provider_protocol import estimate_input
+    limit = int(tg.get('context_limit') or 131072)
+    raw = estimate_input(chat)
+    t._estimate = raw
+    used = int(raw * max(1.0, getattr(t, "_est_ratio", 1.0))) + 1
+    floor = getattr(t, "_known_input", None)
+    if floor and floor[0] <= raw <= floor[0] + 4096:
+        used = max(used, floor[1] + (raw - floor[0]))   # the same request again after a refusal: use the real count
+    return max(1, limit - used - max(1024, limit // 20))
+
+
+def _learn_from_usage(t, real):
+    estimate = getattr(t, "_estimate", 0)
+    if real and estimate:
+        t._est_ratio = min(2.0, max(1.0, real / estimate))
+
+
+_COUNTS = re.compile(r"(\d+)\s+tokens?\s+from\s+the\s+input|input[^0-9]{0,40}?(\d+)\s+tokens|(\d+)\s+input\s+tokens", re.I)
+
+
+def _learn_from_refusal(t, text, tg):
+    """A refusal that names the input count: learn it. True when the input fits and only the reply was too long."""
+    if "context" not in text.lower() and "token" not in text.lower():
+        return False
+    found = _COUNTS.search(text)
+    if not found:
+        return False
+    real = int(next(g for g in found.groups() if g))
+    limit = int(tg.get('context_limit') or 131072)
+    estimate = getattr(t, "_estimate", 0)
+    if estimate:
+        t._est_ratio = min(2.0, max(getattr(t, "_est_ratio", 1.0), real / estimate))
+        t._known_input = (estimate, real)
+    retries = getattr(t, "_budget_retries", 0)
+    if real + 1024 >= limit or retries >= 3:
+        return False
+    t._budget_retries = retries + 1
+    return True
 
 
 # Answers of a model server that waiting does not change. 429 (busy), 408 and 5xx stay temporary.

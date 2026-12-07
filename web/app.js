@@ -659,7 +659,7 @@
       rows.innerHTML = "";
       const items = [{ id: "pc", state: S.connected ? "ok" : "bad", code: S.connected ? "ok" : "off" }].concat((S.status && S.status.items) || []);
       items.forEach((i) => rows.appendChild(h("div", { class: "health-row st-" + i.state },
-        icon({ pc: "pc", model: "brain", slots: "layers", translator: "terminal", search: "search", sessions: "sail" }[i.id] || "connection"), h("span", { class: "hr-dot" }), h("div", { class: "hr-main" }, h("b", {}, t("health.name." + i.id)), h("span", {}, healthText(i))))));
+        icon({ pc: "pc", model: "brain", slots: "layers", translator: "terminal", search: "search", sessions: "sail", worker: "terminal" }[i.id] || "connection"), h("span", { class: "hr-dot" }), h("div", { class: "hr-main" }, h("b", {}, t("health.name." + i.id)), h("span", {}, healthText(i))))));
       if (S.status && S.status.checked) rows.appendChild(h("p", { class: "hint" }, t("health.checked", { when: relTime(S.status.checked) })));
     };
     fill();
