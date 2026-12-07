@@ -4971,6 +4971,7 @@
     S, EXT, h, t, tv, api, icon, toast, fail, errText, go, md, plain, append, upsert, avatar, bot, relTime, whenAt, relDay, clockTime, loc, field,
     autosize, fab, whenText, typingIn, $, $$, activeSheets, keptOpen: (...a) => keptOpen(...a),
     screen: (...a) => screen(...a), sheet: (...a) => sheet(...a), confirmSheet: (...a) => confirmSheet(...a),
+    guardClicks: () => guardClicks(),
     render: () => render(), progressRing: (p) => progressRing(p), refreshInside: () => S.insideTasks && S.insideTasks(),
   };
 

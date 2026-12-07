@@ -2,6 +2,15 @@
 
 Newest first. Each entry: the date, what changed, and why.
 
+## 2026-12-07 Swipe the bots' offers on Home (next)
+
+Why: So asked to decide offers like cards ("swipe to OK or reject, press and hold for details").
+- Home shows the open offers as a deck, the newest on top. Swipe right for Do it, left for Not now; a short drag
+  springs back. Press and hold (or right-click) to see the title, the whole offer, what the bot is told if you say yes,
+  and a link to the chat. The buttons stay for mouse and keyboard. Offer cards in a chat take the same gestures.
+- Vertical moves still scroll the page (`touch-action: pan-y`).
+- Test: `tests/test_swipe_offers.py`, and `tests/auto_ui.mjs` still passes.
+
 ## 2026-12-03 Version 1.3.3: installs on Intel Macs
 
 Why: Richard's report from a real Intel Mac (MacBook Pro, macOS 13.7.8, python.org's Python 3.13, SnapLab 1.3.2,

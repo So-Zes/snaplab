@@ -108,6 +108,9 @@
       no.addEventListener("click", () => decide(s, false, card));
       yes.addEventListener("click", () => decide(s, true, card));
       card.appendChild(h("div", { class: "sug-actions" }, no, yes));
+      card.appendChild(h("span", { class: "sug-stamp yes", "aria-hidden": "true" }, t("suggest.do_it")));
+      card.appendChild(h("span", { class: "sug-stamp no", "aria-hidden": "true" }, t("suggest.not_now")));
+      swipeable(card, s);
     } else {
       card.appendChild(h("div", { class: "sug-state" }, icon(s.status === "accepted" ? "check" : "x"), t("suggest.state." + (s.status || "closed"))));
     }
@@ -122,7 +125,81 @@
       repaintSuggestionCards();
       if (yes && s.room && S.route.name !== "room") go("#/room/" + s.room);
       else if (S.route.name === "home") U.render();
-    } catch (e) { $$("button", card).forEach((b) => { b.disabled = false; }); fail(e); }
+    } catch (e) { $$("button", card).forEach((b) => { b.disabled = false; }); settle(card); fail(e); }
+  }
+
+  // Swipe an offer like a card (So 12/07): right is "Do it", left is "Not now", a long press (or a right click)
+  // shows all of it. Vertical moves still scroll the page (touch-action: pan-y); the buttons stay for mouse and keys.
+  function settle(card) {
+    card.classList.remove("dragging", "flying");
+    card.style.transform = "";
+    card.style.removeProperty("--sug-yes"); card.style.removeProperty("--sug-no");
+  }
+  function swipeable(card, s) {
+    let start = null, dx = 0, dragging = false, held = false, timer = null;
+    const stop = () => { if (timer) clearTimeout(timer); timer = null; };
+    const hold = () => { held = true; stop(); if (navigator.vibrate) navigator.vibrate(12); if (U.guardClicks) U.guardClicks(); details(s, card); };
+    card.addEventListener("pointerdown", (e) => {
+      if (e.button != null && e.button !== 0 || e.target.closest("button, a")) return;
+      start = { x: e.clientX, y: e.clientY, id: e.pointerId }; dx = 0; dragging = false; held = false; stop();
+      timer = setTimeout(hold, 500);
+    });
+    card.addEventListener("pointermove", (e) => {
+      if (!start || e.pointerId !== start.id || held) return;
+      const mx = e.clientX - start.x, my = e.clientY - start.y;
+      if (Math.hypot(mx, my) > 10) stop();
+      if (!dragging && Math.abs(mx) > 12 && Math.abs(mx) > Math.abs(my) * 1.2) {
+        dragging = true; card.classList.add("dragging");
+        try { card.setPointerCapture(e.pointerId); } catch (_) { /* old browsers */ }
+      }
+      if (!dragging) return;
+      dx = mx;
+      const far = Math.min(1, Math.abs(dx) / limit());
+      card.style.transform = `translateX(${dx}px) rotate(${dx / 24}deg)`;
+      card.style.setProperty("--sug-yes", dx > 0 ? far : 0);
+      card.style.setProperty("--sug-no", dx < 0 ? far : 0);
+    });
+    const limit = () => Math.min(140, (card.offsetWidth || 300) * 0.32);
+    const end = (e) => {
+      stop();
+      if (!start || e.pointerId !== start.id) return;
+      start = null;
+      if (!dragging) return;
+      dragging = false;
+      if (U.guardClicks) U.guardClicks();             // the lift after a drag is not a tap on the card
+      if (e.type === "pointerup" && Math.abs(dx) >= limit()) {
+        const yes = dx > 0;
+        card.classList.remove("dragging"); card.classList.add("flying");
+        card.style.transform = `translateX(${yes ? 140 : -140}%) rotate(${yes ? 16 : -16}deg)`;
+        setTimeout(() => decide(s, yes, card), 180);
+      } else settle(card);
+    };
+    card.addEventListener("pointerup", end);
+    card.addEventListener("pointercancel", end);
+    card.addEventListener("contextmenu", (e) => { if (e.target.closest("button, a")) return; e.preventDefault(); stop(); if (!held) details(s, card); held = false; });
+  }
+  function details(s, card) {
+    const b = bot(s.bot);
+    const room = s.room ? (S.rooms || []).find((r) => r.id === s.room) : null;
+    const rows = [
+      h("div", { class: "sug-head" }, avatar(b, "sm"), h("b", {}, b ? b.name : (s.bot_name || "")),
+        s.created ? h("span", { class: "sug-when" }, relTime(s.created)) : null),
+      h("p", { class: "sug-text full" }, s.text || ""),
+    ];
+    if (s.request && s.request.trim() !== (s.text || "").trim()) {
+      rows.push(h("span", { class: "field-label" }, t("suggest.detail.request")), h("p", { class: "sug-request" }, s.request));
+    }
+    if (s.room) rows.push(h("a", { class: "btn ghost small sug-room", href: "#/room/" + s.room, onclick: () => sh.close() }, icon("chat"),
+      t("suggest.detail.room", { name: room ? room.name : (b ? b.name : "") })));
+    const open = s.status === "open";
+    if (open) {
+      const no = h("button", { class: "btn ghost", type: "button" }, t("suggest.not_now"));
+      const yes = h("button", { class: "btn primary", type: "button" }, icon("check"), t("suggest.do_it"));
+      no.addEventListener("click", () => { sh.close(); decide(s, false, card); });
+      yes.addEventListener("click", () => { sh.close(); decide(s, true, card); });
+      rows.push(h("div", { class: "sug-actions" }, no, yes));
+    }
+    const sh = U.sheet(s.title || t("suggest.detail.title"), [h("div", { class: "sug-detail" }, rows)]);
   }
   function repaintSuggestionCards() {
     $$("[data-sug]").forEach((el) => { const s = A().suggestions.find((x) => x.id === el.dataset.sug); if (s) el.replaceWith(suggestionCard(s)); });
@@ -130,8 +207,12 @@
   function suggestionsSection() {
     const open = A().suggestions.filter((s) => s.status === "open");
     if (!open.length) return null;
-    return h("section", { class: "sug-home" }, h("h2", { class: "home-heading" }, icon("spark"), t("suggest.home.title")),
-      h("div", { class: "sug-list" }, open.map(suggestionCard)));
+    const deck = open.slice(0, 3).map(suggestionCard).reverse();   // the first one is drawn last, so it is on top
+    deck.forEach((c, i) => { c.style.setProperty("--depth", deck.length - 1 - i); if (i < deck.length - 1) c.inert = true; });
+    return h("section", { class: "sug-home" }, h("h2", { class: "home-heading" }, icon("spark"), t("suggest.home.title"),
+        open.length > 1 ? h("span", { class: "sug-count" }, t("suggest.count", { n: open.length })) : null),
+      h("div", { class: "sug-deck" }, deck),
+      h("p", { class: "hint sug-swipe-hint" }, t("suggest.swipe.hint")));
   }
   const dialLabel = (v) => t("suggest.dial." + v);
   function dialHint(v) { return h("p", { class: "hint sug-dial-hint" }, t("suggest.dial." + v + ".d")); }

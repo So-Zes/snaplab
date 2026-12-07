@@ -2179,3 +2179,25 @@ h2.goal-title { font-size: 22px; line-height: 1.25; }
 .connectors-add { justify-content: flex-start; flex-wrap: wrap; }
 .connectors-card .qcard-q, .connectors-url { overflow-wrap: anywhere; }
 .connectors-url { display: block; margin: 6px 0; font-size: 13px; color: var(--ink-2); }
+
+/* 12/07: offers on Home are a deck: swipe right for "Do it", left for "Not now", a long press shows all of it */
+.sug-card { position: relative; touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.sug-card.dragging { transition: none; cursor: grabbing; }
+.sug-card.flying { transition: transform .2s ease-in, opacity .2s ease-in; opacity: 0; pointer-events: none; }
+.sug-stamp { position: absolute; top: 14px; padding: 4px 10px; border-radius: 10px; border: 2px solid currentColor; font-weight: 700;
+  font-size: 15px; background: var(--surface); pointer-events: none; opacity: 0; transition: opacity .1s; }
+.sug-stamp.yes { left: 14px; color: var(--good, #1a7f4b); opacity: var(--sug-yes, 0); transform: rotate(-8deg); }
+.sug-stamp.no { right: 14px; color: var(--bad, #b42318); opacity: var(--sug-no, 0); transform: rotate(8deg); }
+.sug-deck { display: grid; justify-items: center; padding-bottom: 14px; }
+.sug-deck > .sug-card { grid-area: 1 / 1; transition: transform .22s ease; transform-origin: 50% 100%;
+  transform: translateY(calc(var(--depth, 0) * 8px)) scale(calc(1 - var(--depth, 0) * .04)); }
+.sug-deck > .sug-card[style*="--depth: 1"], .sug-deck > .sug-card[style*="--depth: 2"] { box-shadow: none; }
+.sug-deck > .sug-card.dragging, .sug-deck > .sug-card.flying { z-index: 2; }
+.sug-count { margin-left: auto; font-size: 13px; font-weight: 500; color: var(--muted); }
+.sug-swipe-hint { margin: 0; text-align: center; font-size: 13px; }
+.sug-detail { display: flex; flex-direction: column; gap: 12px; }
+.sug-text.full { font-size: 17px; }
+.sug-request { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; line-height: 1.55; color: var(--ink-2);
+  padding: 10px 12px; border-radius: 12px; background: var(--surface-2); }
+.sug-room { align-self: flex-start; }
+@media (prefers-reduced-motion: reduce) { .sug-deck > .sug-card, .sug-card.flying { transition: none; } }
