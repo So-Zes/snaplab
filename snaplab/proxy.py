@@ -388,6 +388,10 @@ class _ResponseCollector(Emitter):
             self.response = data["response"]
 
 
+class EmptyReply(ValueError):
+    """A reply with only thinking: no text, no tool call (stream_back)."""
+
+
 def stream_back(em: Emitter, upstream, model: str, tool_map: ToolMap, t0: float, capture=None) -> dict:
     """Read the server's answer and send events to Codex as it arrives. Returns counts for the log; t0 is the time just before sending."""
     rid = f"resp_{uuid.uuid4().hex}"
@@ -471,6 +475,13 @@ def stream_back(em: Emitter, upstream, model: str, tool_map: ToolMap, t0: float,
         incomplete_reason = "content_filter"
     elif finish not in ("stop", "tool_calls", "function_call"):
         raise ValueError("upstream did not report a successful generation finish")
+    if not message["open"] and not calls and incomplete_reason != "content_filter":
+        # 2026-12-10: Snapscribe v1.2 sometimes thought for 20K-33K tokens and then either reached the reply limit
+        # or stopped with no text and no tool call. Passed on, the first ended the turn as "cut off" and the second
+        # as a finished turn with nothing done (10 of ~45 test runs). Neither is an answer: the caller turns this into
+        # response.failed, which Codex retries ("Reconnecting...") with a new sample of the same request.
+        raise EmptyReply(f"the model {'reached the reply limit while thinking' if finish == 'length' else 'returned no text and no tool call'}"
+                         f" ({len(reasoning['text'])} characters of thinking); retrying")
     close_reasoning()
     if message["open"]:
         content = [{"type": "output_text", "text": message["text"], "annotations": []}]

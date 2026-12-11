@@ -136,20 +136,26 @@
     card.style.removeProperty("--sug-yes"); card.style.removeProperty("--sug-no");
   }
   function swipeable(card, s) {
-    let start = null, dx = 0, dragging = false, held = false, timer = null;
+    // 1.3.6 (2026-12-11, reported: "on the phone a slow drag does not move the card, on the PC it does"): a finger that moved less than
+    // 10 px in the first half second counted as a long press, the detail sheet opened at once, and the rest of the
+    // drag was ignored. A careful, slow drag on a phone is just that. Now the half-second hold only arms the card
+    // (a short buzz, it lifts a little): lifting the finger then shows all of it, moving it sideways drags the card,
+    // however slowly. Android's own long-press menu (contextmenu from a touch) is ignored; a right click still opens.
+    let start = null, dx = 0, dragging = false, held = false, timer = null, kind = "";
     const stop = () => { if (timer) clearTimeout(timer); timer = null; };
-    const hold = () => { held = true; stop(); if (navigator.vibrate) navigator.vibrate(12); if (U.guardClicks) U.guardClicks(); details(s, card); };
+    const hold = () => { held = true; stop(); if (navigator.vibrate) navigator.vibrate(12); card.classList.add("held"); };
     card.addEventListener("pointerdown", (e) => {
       if (e.button != null && e.button !== 0 || e.target.closest("button, a")) return;
       start = { x: e.clientX, y: e.clientY, id: e.pointerId }; dx = 0; dragging = false; held = false; stop();
+      kind = e.pointerType || "";
       timer = setTimeout(hold, 500);
     });
     card.addEventListener("pointermove", (e) => {
-      if (!start || e.pointerId !== start.id || held) return;
+      if (!start || e.pointerId !== start.id) return;
       const mx = e.clientX - start.x, my = e.clientY - start.y;
-      if (Math.hypot(mx, my) > 10) stop();
-      if (!dragging && Math.abs(mx) > 12 && Math.abs(mx) > Math.abs(my) * 1.2) {
-        dragging = true; card.classList.add("dragging");
+      if (!held && Math.hypot(mx, my) > 10) stop();
+      if (!dragging && (held ? Math.abs(mx) > 4 : Math.abs(mx) > 12 && Math.abs(mx) > Math.abs(my) * 1.2)) {
+        dragging = true; card.classList.add("dragging"); card.classList.remove("held");
         try { card.setPointerCapture(e.pointerId); } catch (_) { /* old browsers */ }
       }
       if (!dragging) return;
@@ -164,8 +170,13 @@
       stop();
       if (!start || e.pointerId !== start.id) return;
       start = null;
-      if (!dragging) return;
-      dragging = false;
+      card.classList.remove("held");
+      if (!dragging) {
+        if (held && e.type === "pointerup") { if (U.guardClicks) U.guardClicks(); details(s, card); }
+        held = false;
+        return;
+      }
+      dragging = false; held = false;
       if (U.guardClicks) U.guardClicks();             // the lift after a drag is not a tap on the card
       if (e.type === "pointerup" && Math.abs(dx) >= limit()) {
         const yes = dx > 0;
@@ -176,7 +187,11 @@
     };
     card.addEventListener("pointerup", end);
     card.addEventListener("pointercancel", end);
-    card.addEventListener("contextmenu", (e) => { if (e.target.closest("button, a")) return; e.preventDefault(); stop(); if (!held) details(s, card); held = false; });
+    card.addEventListener("contextmenu", (e) => {
+      if (e.target.closest("button, a")) return;
+      e.preventDefault();
+      if (kind === "mouse" || !start) { stop(); details(s, card); }   // a right click; a touch's long press is the hold above
+    });
   }
   function details(s, card) {
     const b = bot(s.bot);

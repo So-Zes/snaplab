@@ -2,6 +2,50 @@
 
 Newest first. Each entry: the date, what changed, and why.
 
+## 2026-12-11 Version 1.3.6: Snapscribe v1.2's 245K window, earlier compaction, retried empty replies, updates by button, swiping on a phone
+
+Why: Snapscribe's endpoint now serves Snapscribe v1.2 (`snapscribe-v1.2`; `qwen3.8-27b` is an alias of it) with a
+245,760-token context window. Tests in So's SnapLab (2026-12-10/11) found two SnapCode failures that this release
+fixes, and So asked that public users get updates through the Update button rather than installed silently.
+Ported from So's SnapLab and adapted to the public code.
+- **The 245K window.** The Snapscribe preset (`presets.py`) and the `models.py` default now say 245,760 tokens. The
+  model name stays `qwen3.8-27b`, so the fixed model works as before. An install that saved the old 131,072 for a
+  Snapscribe model (`provider.json`, provider kind `snapscribe`) is raised once to 245,760 by a one-time step
+  (`migrate.snapscribe_245760`, recorded in `data/migrations.json`; the old file is copied to
+  `data/backup/migrate-once-snapscribe-*`; the data version stays 3, so older versions read the folder as before); any
+  other value the user chose stays, and a value saved as 131,072 afterwards stays too. An older config.json that names no `context_limit` for Snapscribe
+  gets 245,760 as well.
+- **Codex compacts before a reply can be cut off.** The translator gives each reply the window minus the input, and
+  Codex compacted only near the window's edge, so with 107K-130K tokens of input in a 131K window the reply had almost
+  no room, was cut off, and the turn failed (5 of 18 test runs). Codex now compacts at
+  `adapters.compact_limit(ctx) = max(ctx // 2, ctx - 32768 - max(1024, ctx // 20))`: `model_auto_compact_token_limit`
+  in the WSL/SSH worker's config and this PC's Codex config, `auto_compact_token_limit` in the model catalog. A real
+  test confirmed that Codex honours it.
+- **Replies that only think are retried.** The model sometimes thought for 20K-33K tokens and then reached the reply
+  limit or stopped with no text and no tool call; the first ended the turn as cut off, the second as finished with
+  nothing done (10 of about 45 test runs). Such a reply (whitespace counts as no text; not a content filter stop) now
+  raises `proxy.EmptyReply`; the translator answers `response.failed` (`server_error`) and Codex reconnects and asks
+  again (checked with the real Codex CLI 0.162.1: "Reconnecting... 1/3", then the second answer). Text cut off at the
+  limit is still reported as cut off.
+- **The reply log records every model** (`qwen_log.py`), not only names that contain "qwen"; it would have stopped
+  silently once the model is named `snapscribe-v1.2`.
+- **Updates by button.** The default update mode is now "Ask me first" (`updater.DEFAULT_MODE = "ask"`): SnapLab
+  still looks for new releases, shows the Update button at the top right and sends a notification, and installs when
+  you press Update now. A mode chosen in Settings > Updates (`settings.json` `updates_mode`) is kept. Settings lists
+  "Ask me first (default)" first (en, ja, ru); README, MAP and the Linux, Mac and security pages say so. Installs on
+  1.3.5 or earlier are still in the automatic mode until they have 1.3.6, so 1.3.6 itself arrives the old way.
+- **Swiping offers on a phone.** On Home (1.3.4 and later) a slow drag on a phone never moved an offer card: a finger
+  that moved less than 10 px in the first half second counted as a long press, the detail sheet opened and the rest of
+  the drag was ignored. Now the half-second hold only arms the card (a short buzz, it lifts a little): lifting the
+  finger then opens the details, moving sideways drags the card however slowly (`auto.js` `swipeable`). Android's own
+  long-press menu is ignored; a mouse right-click still opens the details. A dragged card no longer trails the finger
+  (`.sug-deck > .sug-card.dragging { transition: none; }`). Checked with real touch input (Chrome through CDP, phone
+  emulation): slow, drifting and held drags move the card, a hold and lift opens the details, a far drag decides.
+- Tests: `tests/test_compact_1210.py`, `tests/test_empty_reply_1211.py`, `tests/test_snapscribe_v12.py` (preset,
+  migration, older config.json), `tests/test_updater.py` (the default asks and never installs by itself; a chosen
+  mode is kept), `tests/updates_ui.mjs` (the button and the Settings order in ask mode), `tests/test_swipe_offers.py`.
+  The Update button was also checked in a headless browser at 390x844 and 1280x800 (`e2e/drive.mjs` with the demo server).
+
 ## 2026-12-07 Version 1.3.5: MCP servers a bot adds run in the WSL worker
 
 Why: a review of So's own SnapLab found that a bot's `mcp_server(action="add", command=...)` started the program on

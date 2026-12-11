@@ -31,7 +31,7 @@ from pathlib import Path
 
 from ..config import limit
 from ..mcp_client import session_tools
-from .adapters import NO_TIMEOUT_S
+from .adapters import NO_TIMEOUT_S, compact_limit
 from .base import Harness, TurnResult, ends_with_question
 
 SECRET_NAME = re.compile(r"(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL)", re.I)
@@ -131,6 +131,7 @@ tool_timeout_sec = {NO_TIMEOUT_S}
 model = "{sp['name']}"
 model_provider = "snaplab"
 model_context_window = {int(sp['context_limit'])}
+model_auto_compact_token_limit = {compact_limit(sp['context_limit'])}
 {catalog_line}
 model_reasoning_effort = "{effort}"
 approval_policy = "never"
@@ -262,7 +263,7 @@ def model_catalog(app, model: str | None = None) -> dict | None:
         "support_verbosity": False, "default_verbosity": None, "apply_patch_tool_type": "freeform",
         "web_search_tool_type": "text", "truncation_policy": {"mode": "tokens", "limit": max(10000, ctx // 2)},
         "supports_image_detail_original": False, "context_window": ctx, "max_context_window": ctx,
-        "auto_compact_token_limit": None, "experimental_supported_tools": [], "input_modalities": ["text"],
+        "auto_compact_token_limit": compact_limit(ctx), "experimental_supported_tools": [], "input_modalities": ["text"],
         "supports_search_tool": False, "supports_experimental_context": False, "use_responses_lite": False,
         "supports_reasoning_effort_updates": False, "supports_parallel_tool_calls": False, "prefer_websockets": False,
         "guardian": None, "node_repl_auto_review_required": False, "node_repl_disabled": True,

@@ -48,10 +48,12 @@ const VIEW = { current: "1.3.0", latest: LATEST, available: true, mode: "auto", 
   assert.deepEqual(body(requests.find((r) => r.path === "/api/updates" && r.options.method === "POST")), { action: "apply" });
   const modes = card.querySelectorAll(".upd-mode");
   assert.equal(modes.length, 3);
-  assert.equal(modes[0].attrs["aria-checked"], "true");
-  assert.ok(text(modes[0]).includes("updates.mode.auto"));
+  assert.ok(text(modes[0]).includes("updates.mode.ask"), "1.3.6: the default (ask) comes first");
+  assert.ok(text(modes[1]).includes("updates.mode.auto"));
+  assert.equal(modes[1].attrs["aria-checked"], "true");
+  assert.equal(modes[0].attrs["aria-checked"], "false");
   context.reply = () => ({ updates: { ...VIEW, mode: "ask" } });
-  await modes[1].emit("click");
+  await modes[0].emit("click");
   await settle();
   assert.deepEqual(body(requests.filter((r) => r.options.method === "POST").at(-1)), { action: "mode", mode: "ask" });
   context.reply = () => ({ updates: { ...VIEW, available: false, latest: { ...LATEST, version: "1.3.0" } } });
@@ -145,6 +147,32 @@ const VIEW = { current: "1.3.0", latest: LATEST, available: true, mode: "auto", 
   }
   const ja = read("ja");
   assert.ok(ja.includes('"updates.kept": "{reason}ため、{old} のままにしました。"'));
+}
+
+{ // 1.3.6: "ask" is the default. Its Update button is shown (desktop and phone draw the same top bar), opens the
+  // notes and Update now, and the settings name ask as the default in every language.
+  const { upd, ui, requests, context } = load();
+  upd.setView({ ...VIEW, mode: "ask" });
+  const card = upd.settingsCard();
+  assert.ok(!text(card).includes("updates.waiting"), "ask mode does not promise to install by itself");
+  const modes = card.querySelectorAll(".upd-mode");
+  assert.equal(modes[0].attrs["aria-checked"], "true");
+  const p = upd.pill();
+  assert.ok(!("hidden" in p.attrs) && text(p).includes("updates.pill") && p.attrs.id === "upd-pill", "the Update button is visible: " + JSON.stringify(p.attrs));
+  await p.emit("click");
+  const sh = ui.activeSheets.at(-1).panel;
+  assert.ok(!text(sh).includes("updates.waiting"));
+  context.reply = () => ({ updates: { ...VIEW, mode: "ask", busy: { step: "prepare", to: "1.3.1", from: "1.3.0" } } });
+  await byText(sh, "button", "updates.install").emit("click");
+  await settle();
+  assert.deepEqual(body(requests.filter((r) => r.options.method === "POST").at(-1)), { action: "apply" });
+  const css = fs.readFileSync(new URL("../web/app.css", import.meta.url), "utf8");
+  assert.ok(!/\.upd-pill\s*\{[^}]*display:\s*none/.test(css), "the button is never hidden by the stylesheet");
+  const read = (code) => fs.readFileSync(new URL(`../web/i18n/${code}.js`, import.meta.url), "utf8");
+  assert.ok(read("en").includes('"updates.mode.ask": "Ask me first (default)"'));
+  assert.ok(read("ja").includes('"updates.mode.ask": "先に聞く（既定）"'));
+  assert.ok(read("ru").includes('"updates.mode.ask": "Сначала спросить меня (по умолчанию)"'));
+  for (const code of ["en", "ja", "ru"]) assert.ok(!/"updates\.mode\.auto": "[^"]*(recommended|おすすめ|рекомендуется)/.test(read(code)), code);
 }
 
 console.log("updates_ui ok");

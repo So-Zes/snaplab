@@ -19,7 +19,7 @@ things.
 
 ## Updates
 
-SnapLab updates itself from the official releases (Settings > Updates: automatically, ask first, or off; see the
+SnapLab updates itself from the official releases (Settings > Updates: ask first, the default, automatically, or off; see the
 [README](../README.md#how-updates-reach-you)). It moves `~/.snaplab/app` to the new release tag, installs
 `requirements.txt` into its `.venv` when it changed, and restarts the service with `systemctl --user restart
 snaplab.service`; the updater itself runs as a separate transient unit (`systemd-run --user`), so stopping the

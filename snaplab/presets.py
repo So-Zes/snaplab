@@ -17,7 +17,7 @@ SNAPSCRIBE_LABEL = "Snapscribe 1"   # what the app calls the Snapscribe model, w
 
 BASE = {
     "snapscribe": {"label": SNAPSCRIBE_LABEL, "base_url": "https://gpu.snapscribeapp.com/yami/v1",
-                   "model": "qwen3.8-27b", "context_limit": 131072, "vision": True, "fixed_model": True},
+                   "model": "qwen3.8-27b", "context_limit": 245760, "vision": True, "fixed_model": True},
     "openrouter": {"label": "OpenRouter", "base_url": "https://openrouter.ai/api/v1", "model": "",
                    "context_limit": 32768, "vision": False, "fixed_model": False},
     "opencode": {"label": "OpenCode Zen / Go", "base_url": "https://opencode.ai/zen/v1", "model": "",

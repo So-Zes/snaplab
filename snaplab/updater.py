@@ -5,10 +5,13 @@ What it does
   public releases API (`releases/latest` of So-Zes/snaplab, with an ETag, so an unchanged answer costs nothing), or,
   when the API cannot be reached, `git ls-remote --tags` of the same repository. Versions are compared as x.y.z.
 - Installs it the way the user chose (Settings > Updates; settings.json "updates_mode"):
-  "auto" (the default): in the background when SnapLab is quiet (no reply being written, no SnapCode turn running) at
-  two looks in a row, and only then: work that is going on is never stopped for an update (1.3.1; 1.3.0 also installed
-  at night after a day without a quiet moment). Until then the app shows an Update button at the top right.
-  "ask": the Update button at the top right and a notification. "off": no looking by itself; Check now still works.
+  "ask" (the default since 1.3.6): the Update button at the top right and a notification; it installs when the user
+  presses Update now (So, 2026-12-11: public users get updates through the button, not installed silently).
+  "auto" (the default up to 1.3.5): in the background when SnapLab is quiet (no reply being written, no SnapCode turn
+  running) at two looks in a row, and only then: work that is going on is never stopped for an update (1.3.1; 1.3.0
+  also installed at night after a day without a quiet moment). Until then the app shows an Update button at the top
+  right. "off": no looking by itself; Check now still works.
+  A mode the user chose in Settings > Updates is kept; only the default changed.
 - Applying: only an app folder that is a git clone of the official repository (its origin is the expected address), on
   main or on a release tag, without changed tracked files and without commits of its own. The tag is fetched from the
   official address, its snaplab/__init__.py must name the version, and config.json and the small JSON files of the
@@ -42,8 +45,9 @@ OFFICIAL_REPO = "https://github.com/So-Zes/snaplab.git"
 OFFICIAL_API = "https://api.github.com/repos/So-Zes/snaplab/releases/latest"
 OFFICIAL_PAGE = "https://github.com/So-Zes/snaplab/releases"
 MODES = ("auto", "ask", "off")
+DEFAULT_MODE = "ask"               # 1.3.6: was "auto"
 DEFAULTS = {"check_hours": 6, "repo": OFFICIAL_REPO, "api": OFFICIAL_API,
-            "quiet_looks": 2, "tick_s": 60, "start_timeout_s": 240, "mode": "auto"}
+            "quiet_looks": 2, "tick_s": 60, "start_timeout_s": 240, "mode": DEFAULT_MODE}
 NOTES_MAX = 20000                  # release notes kept for the screen (the release body)
 SMALL_JSON = 2_000_000             # data/*.json files up to this size are copied before an update
 WORKER_SCRIPTS = ("tools/setup_worker.sh", "tools/setup_linux_worker.sh", "tools/setup_mac_worker.sh")
@@ -91,7 +95,7 @@ class Updater:
 
     def mode(self) -> str:
         m = self.app.store.settings().get("updates_mode") or self.cfg.get("mode")
-        return m if m in MODES else "auto"
+        return m if m in MODES else DEFAULT_MODE
 
     def set_mode(self, mode: str) -> dict:
         if mode not in MODES:

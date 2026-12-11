@@ -63,7 +63,7 @@ class QwenLog:
         return self.folder / (prefix + now.strftime('%Y-%m-%d') + '.jsonl')
 
     def write(self, kind, ident, model, reply):
-        if not self.enabled or 'qwen' not in model.lower():
+        if not self.enabled:   # every model (2026-12-10: Snapscribe's endpoint now names it snapscribe-v1.2)
             return
         try:
             now = datetime.now().astimezone()

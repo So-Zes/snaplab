@@ -9,7 +9,7 @@ config.json:
                      "slots": {"count": 4}}                     # its own limit (data/locks/<provider>)
     },
     "models": {
-      "qwen":  {"provider": "snapscribe", "model": "qwen3.8-27b", "context_limit": 131072,
+      "qwen":  {"provider": "snapscribe", "model": "qwen3.8-27b", "context_limit": 245760,
                 "effort_style": "chat_template_kwargs", "label": "Snapscribe 1"},
       "fast":  {"provider": "other", "model": "some-model", "effort_style": "reasoning_effort"}
     },

@@ -18,6 +18,21 @@ class SwipeDeckTest(unittest.TestCase):
                         "suggest.detail.room"):
                 self.assertIn(f'"{key}"', text)
 
+    def test_a_slow_touch_drag_is_not_a_long_press(self):
+        # 1.3.6: the half-second hold only arms the card; lifting opens the details, moving sideways drags it.
+        # (Checked with real touch input in a phone-emulated browser; the source is checked here.)
+        js = (ROOT / "web/auto.js").read_text(encoding="utf-8")
+        body = js[js.index("function swipeable(card, s)"):js.index("function details(s, card)")]
+        hold = next(line for line in body.splitlines() if "const hold = " in line)
+        self.assertNotIn("details(", hold, "the hold itself does not open the details")
+        self.assertIn('card.classList.add("held")', hold)
+        self.assertIn('held ? Math.abs(mx) > 4', body)
+        self.assertIn('if (held && e.type === "pointerup")', body)
+        self.assertIn('kind === "mouse"', body, "a touch's contextmenu is not a second way to open")
+        css = (ROOT / "web/app.css").read_text(encoding="utf-8")
+        self.assertIn(".sug-deck > .sug-card.dragging { transition: none; }", css)
+        self.assertIn(".sug-card.held", css)
+
 
 if __name__ == "__main__":
     unittest.main()

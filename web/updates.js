@@ -7,7 +7,7 @@
   const U = window.SnapLabUI;
   if (!U) return;
   const { S, EXT, h, t, api, icon, fail, toast, md, whenAt } = U;
-  const MODES = ["auto", "ask", "off"];
+  const MODES = ["ask", "auto", "off"];   // 1.3.6: "ask" is the default, so it comes first
   let polling = null, down = false, checking = false;
 
   const V = () => S.updates || null;

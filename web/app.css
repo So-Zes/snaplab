@@ -2193,6 +2193,9 @@ h2.goal-title { font-size: 22px; line-height: 1.25; }
   transform: translateY(calc(var(--depth, 0) * 8px)) scale(calc(1 - var(--depth, 0) * .04)); }
 .sug-deck > .sug-card[style*="--depth: 1"], .sug-deck > .sug-card[style*="--depth: 2"] { box-shadow: none; }
 .sug-deck > .sug-card.dragging, .sug-deck > .sug-card.flying { z-index: 2; }
+/* 1.3.6: the deck's .22s transform transition made a dragged card trail behind the finger */
+.sug-deck > .sug-card.dragging { transition: none; }
+.sug-card.held { box-shadow: 0 8px 24px rgba(0,0,0,.18); }
 .sug-count { margin-left: auto; font-size: 13px; font-weight: 500; color: var(--muted); }
 .sug-swipe-hint { margin: 0; text-align: center; font-size: 13px; }
 .sug-detail { display: flex; flex-direction: column; gap: 12px; }

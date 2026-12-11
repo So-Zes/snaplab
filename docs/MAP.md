@@ -206,6 +206,12 @@ Bots reachable from Telegram ([telegram.md](telegram.md)); bots themselves know 
 - The translator's reply budget (no configured reply limit): the context window minus the input estimate, scaled by
   the token counts the server reported for this job, and a 5% margin (`proxy._reply_room`). A refusal that names an
   input that fits is learned and answered 503, so the agent retries (`_learn_from_refusal`, up to 3 times).
+- Codex compacts its conversation early enough that a whole reply still fits (1.3.6): `adapters.compact_limit(ctx)` =
+  `max(ctx // 2, ctx - 32768 - max(1024, ctx // 20))`, written as `model_auto_compact_token_limit` in the WSL/SSH
+  worker's config (`remote.config_text`) and this PC's (`codex.config_text`) and as `auto_compact_token_limit` in the
+  model catalog (`codex.model_catalog`). A reply with no text and no tool call (only thinking, or only whitespace;
+  finish `stop` or `length`) is not passed on: `proxy.stream_back` raises `EmptyReply`, the handler sends
+  `response.failed` (`server_error`) and Codex retries the same request.
 - `proxy.py`: the translator. Codex and Pi call it as their model; it converts Responses API requests to Chat
   Completions and keeps the API key out of the workspace. On WSL it also carries the job's Internet connections
   (CONNECT). Its error and cut-off flags describe the latest request; only the user's own `sessions.max_api_calls`
@@ -301,7 +307,7 @@ flowchart LR
   state records, time handling and room summaries.
 - `background.py`: room summaries and the nightly memory tidy (always behind chats). A failed summary waits for
   more messages or a growing delay before it is tried again.
-- `qwen_log.py`: a local log of model calls for troubleshooting (days older than config `qwen_log.keep_days`, 30,
+- `qwen_log.py`: a local log of model calls for troubleshooting, every model (1.3.6; before, only names with "qwen") (days older than config `qwen_log.keep_days`, 30,
   are removed). Its context variables `caller_id` and `caller_bot` say which room or session and which bot a model
   call belongs to, for the usage records.
 
@@ -322,6 +328,8 @@ flowchart LR
   other apps to use the Gemini CLI sign-in.
 - `presets.py`: the provider presets the setup page offers, in one place. config.json ("presets") and the
   SNAPLAB_SNAPSCRIBE_URL / SNAPLAB_SNAPSCRIBE_MODEL environment variables override them.
+  Snapscribe (1.3.6): the endpoint serves `snapscribe-v1.2` with a 245,760-token window; the preset keeps the model
+  name `qwen3.8-27b`, which the endpoint answers as an alias of it.
 - `phone.py`: phone access for a local installation. Installs Tailscale (Windows), waits for sign-in, publishes
   SnapLab with `tailscale serve` inside the user's tailnet, and makes a 15-minute pairing QR code (with the vendored
   MIT `vendor/qrcodegen.py`). `server.py` accepts a request through `tailscale serve` only when phone access is on,
@@ -334,7 +342,11 @@ flowchart LR
   any restart, a room whose newest message is the user's unanswered one gets its turn (`chat.answer_waiting`).
 - `migrate.py`: data migrations between versions. They run when a new version starts (also while it is held), copy a
   file to `data/backup/migrate-*` before changing it and only add; an older version reads a newer data folder as it is
-  (`schema.json` above its own number runs no step), so going back after an update needs no migration.
+  (`schema.json` above its own number runs no step), so going back after an update needs no migration. One-time
+  steps (`ONCE`, 1.3.6) leave the version as it is: each runs once on a folder with `provider.json` and is recorded in
+  `data/migrations.json` (`setup.py` records them whenever it writes `provider.json`). `snapscribe_245760`: a Snapscribe
+  model saved with exactly 131,072 tokens of context gets Snapscribe v1.2's 245,760 (the preset in `presets.py`);
+  other values stay.
 - `updater.py`, `update_runner.py` (1.3): automatic updates from the official releases; see "Updates" below.
 - `web/app.js`: the whole UI (no framework, no build). `web/i18n/{en,ja,ru}.js` hold the text, `web/app.css` the
   look, `web/sw.js` and `web/update.js` updates and draft protection. Other files can add screens and cards through
@@ -351,9 +363,10 @@ SnapLab updates itself from the official repository's release tags (So-Zes/snapl
 `EXT.top`); `GET/POST /api/updates`.
 - `updater.py` (`app.updater`, started with the background work): looks once at start and every `updates.check_hours`
   (6): GitHub's `releases/latest` with an ETag (a 304 costs nothing), else `git ls-remote --tags`; versions compare as
-  x.y.z. The mode is the user's (`settings.json` `updates_mode`): `auto` (default) installs after two quiet looks in a
-  row (`quiet()`: no reply in `chat.live`, no session running or queued) and only then, however long that takes (1.3.1;
-  1.3.0 also installed at night); `ask` sends one notification with an Update button (`push.notify(actions=)`,
+  x.y.z. The mode is the user's (`settings.json` `updates_mode`); until the user chooses,
+  `DEFAULT_MODE` `ask` (1.3.6; `auto` up to 1.3.5). `auto` installs after two quiet looks in a row (`quiet()`: no reply
+  in `chat.live`, no session running or queued) and only then, however long that takes (1.3.1; 1.3.0 also installed at
+  night); `ask` sends one notification with an Update button (`push.notify(actions=)`,
   `web/sw.js` posts `apply`); in both, a ready version shows the Update button at the top right of the app (its sheet
   has the notes and Update now); `off` looks only when asked. Only a git clone whose origin is the
   official address, on `main` or a release tag, without changed tracked files (`copy_state`) and without commits of its
@@ -519,7 +532,7 @@ sequenceDiagram
   run yourself) and `rustxng` (`enabled`).
 - `spaces`: `{"web": false}` stops spaces' apps from loading and connecting to https addresses (on by default since
   2026-12-01; they keep their own opaque origin either way).
-- `updates`: `check_hours` (6), `mode` (the default until the user chooses: `auto`, `ask` or `off`; a developer's
+- `updates`: `check_hours` (6), `mode` (the default until the user chooses: `ask` since 1.3.6, or `auto` or `off`; a developer's
   checkout can set `off`), `quiet_looks` (2), `tick_s` (60),
   `start_timeout_s` (240), and `repo` / `api` (the official repository and its releases API; a fork or a test points
   them elsewhere).

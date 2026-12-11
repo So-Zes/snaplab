@@ -75,12 +75,14 @@ tailnet, on a paired device, gets in.
 
 SnapLab keeps itself up to date from the official releases, so you never need to come back to GitHub. It looks for
 a new release when it starts and every 6 hours, and **Settings > Updates** shows your version, the newest one and
-what is new in it. You choose how updates come:
+what is new in it. You choose how updates come (a choice you made before 1.3.6 stays; up to 1.3.5 the default was
+Automatically):
 
-- **Automatically (recommended, the default):** SnapLab installs a new version in the background when no reply is
-  being written and no SnapCode turn is running. It never stops work that is going on; until it installs, an
-  **Update** button at the top right lets you install it now. A notification tells you when it is done.
-- **Ask me first:** an **Update** button at the top right and a notification; it installs when you press **Update now**.
+- **Ask me first (the default):** when a new version is out, an **Update** button appears at the top right and a
+  notification is sent; it installs when you press **Update now**.
+- **Automatically:** SnapLab installs a new version in the background when no reply is being written and no SnapCode
+  turn is running. It never stops work that is going on; until it installs, the **Update** button at the top right
+  lets you install it now. A notification tells you when it is done.
 - **Off:** SnapLab does not look by itself; **Check now** and **Update now** still work.
 
 An update takes about a minute. SnapLab restarts, and replies and SnapCode work that were running continue. Your

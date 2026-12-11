@@ -154,6 +154,10 @@ def load(path: Path | None = None, overrides: dict | None = None) -> dict:
     cfg = _merge(defaults, data)
     cfg = _merge(cfg, overrides or {})
     cfg["_legacy_api_names"] = defaults is not DEFAULTS
+    if (cfg["_legacy_api_names"] and "context_limit" not in (data.get("api") or {})
+            and "context_limit" not in ((overrides or {}).get("api") or {})
+            and str(cfg["api"].get("base_url") or "").rstrip("/") == preset["base_url"].rstrip("/")):
+        cfg["api"]["context_limit"] = preset["context_limit"]   # Snapscribe v1.2's window (1.3.6), unless config.json names one
     if os.environ.get("SNAPLAB_DATA"):
         cfg["data_dir"] = os.environ["SNAPLAB_DATA"]
     if os.environ.get("SNAPLAB_PORT"):

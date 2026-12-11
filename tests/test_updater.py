@@ -477,7 +477,7 @@ class PolicyTest(UpdaterTestBase):
     def test_auto_installs_when_quiet_twice_and_waits_while_busy(self):
         self.api.publish("1.3.0")
         u = self.updater()
-        self.assertEqual(u.mode(), "auto", "the default")
+        u.set_mode("auto")
         self.app.chat.live["m-1"] = {"id": "m-1", "room": "r-1"}             # a reply is being written
         with patch.object(u, "apply") as apply:
             self.assertIsNone(u.tick(first=True))
@@ -501,6 +501,7 @@ class PolicyTest(UpdaterTestBase):
         self.api.publish("1.3.0")
         night = time.mktime((2026, 12, 3, 3, 0, 0, 0, 0, -1))
         u = self.updater(clock=lambda: night)
+        u.set_mode("auto")
         u._save(waiting_since=night - 3 * 24 * 3600)
         self.app.chat.live["m-1"] = {"id": "m-1"}
         try:
@@ -515,6 +516,7 @@ class PolicyTest(UpdaterTestBase):
     def test_a_version_that_did_not_start_is_not_tried_again_by_itself(self):
         self.api.publish("1.3.1")
         u = self.updater("1.3.0")
+        u.set_mode("auto")
         u._save(skipped=["1.3.1"])
         with patch.object(u, "apply") as apply:
             u.tick(first=True)
@@ -540,6 +542,36 @@ class PolicyTest(UpdaterTestBase):
         self.assertTrue(u.api({"action": "check"})["updates"]["available"])
         v = u.api({"action": "dismiss"})["updates"]
         self.assertEqual(v["dismissed"], "1.3.0")
+
+    def test_the_default_asks_and_never_installs_by_itself(self):
+        # 1.3.6 (So, 2026-12-11): public users get updates through the Update button, not installed silently.
+        self.api.publish("1.3.0")
+        u = self.updater()
+        self.assertNotIn("updates_mode", self.app.store.settings())
+        self.assertEqual(u.mode(), "ask", "the default")
+        with patch.object(self.app.push, "notify") as notify, patch.object(u, "apply") as apply:
+            self.assertEqual(u.tick(first=True), "asked")
+            for _ in range(5):                                   # quiet looks: still waits for the button
+                self.assertIsNone(u.tick())
+            apply.assert_not_called()
+        notify.assert_called_once()
+        v = u.view()
+        self.assertTrue(v["available"] and v["installable"], "the Update button at the top right is offered")
+        self.assertEqual(v["mode"], "ask")
+
+    def test_a_chosen_mode_is_kept(self):
+        self.api.publish("1.3.0")
+        self.app.store.update_settings(updates_mode="auto")       # chosen in Settings > Updates before 1.3.6
+        u = self.updater()
+        self.assertEqual(u.mode(), "auto")
+        with patch.object(u, "apply") as apply:
+            u.tick(first=True)
+            self.assertEqual(u.tick(), "quiet")
+            apply.assert_called_once_with(by="auto")
+        self.app.store.update_settings(updates_mode="off")
+        self.assertEqual(u.mode(), "off")
+        self.app.store.update_settings(updates_mode="sometimes")  # unknown value: the default
+        self.assertEqual(u.mode(), "ask")
 
     def test_config_can_turn_the_default_off(self):
         self.app.cfg["updates"] = {**self.app.cfg.get("updates", {}), "mode": "off"}
@@ -588,7 +620,7 @@ class HttpRouteTest(UpdaterTestBase):
         get = urllib.request.Request(f"http://127.0.0.1:{port}/api/updates", headers={"Cookie": cookie, **who})
         with urllib.request.urlopen(get, timeout=10) as r:
             v = json.loads(r.read())["updates"]
-        self.assertEqual((v["current"], v["mode"]), ("1.2.2", "auto"))
+        self.assertEqual((v["current"], v["mode"]), ("1.2.2", "ask"))
         post = urllib.request.Request(f"http://127.0.0.1:{port}/api/updates", data=json.dumps({"action": "mode", "mode": "off"}).encode(),
                                       headers={"Cookie": cookie, "Content-Type": "application/json", "X-SnapLab": "1", **who}, method="POST")
         with urllib.request.urlopen(post, timeout=10) as r:

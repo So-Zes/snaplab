@@ -267,6 +267,7 @@ def config_text(app, model, remote_port, effort=None, sid=''):
     return f'''model = {json.dumps(sp['name'])}
 model_provider = "snaplab"
 model_context_window = {int(sp['context_limit'])}
+model_auto_compact_token_limit = {adapters.compact_limit(sp['context_limit'])}
 model_reasoning_effort = "{effort}"
 approval_policy = "never"
 web_search = "disabled"

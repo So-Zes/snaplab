@@ -9,6 +9,20 @@ import json
 # stands for "no time limit" in the agents' MCP settings; stopping the session ends a call before that.
 NO_TIMEOUT_S = 2147483
 
+# The longest reply the translator lets a model write (provider_protocol: max_output_tokens).
+REPLY_TOKENS = 32768
+
+
+def compact_limit(context_limit) -> int:
+    """When Codex compacts its conversation: early enough that a whole reply still fits in the window.
+
+    2026-12-10: Codex compacted only near the window's edge, while the translator gives each reply the window minus
+    the input. With 107K-130K tokens of input in a 131K window the reply had almost no room, was cut off, and Codex
+    ended the turn as failed (5 of 18 test runs). Compacting at window - reply - 5% leaves a whole reply's room at
+    every request."""
+    ctx = int(context_limit)
+    return max(ctx // 2, ctx - REPLY_TOKENS - max(1024, ctx // 20))
+
 
 def pi_config(model, port, context, output):
     return {'providers': {'snaplab': {'baseUrl': f'http://127.0.0.1:{port}/v1',

@@ -34,7 +34,7 @@ still checked. Running the command is still a good idea for other Python program
 
 ## Updates
 
-SnapLab updates itself from the official releases (Settings > Updates: automatically, ask first, or off; see the
+SnapLab updates itself from the official releases (Settings > Updates: ask first, the default, automatically, or off; see the
 [README](../README.md#how-updates-reach-you)). It moves `~/.snaplab/app` to the new release tag, installs
 `requirements.txt` into its `.venv` when it changed, and restarts with `launchctl kickstart -k
 gui/<uid>/com.snaplab.app`; the updater runs in its own session, so the LaunchAgent stopping does not stop it. If the

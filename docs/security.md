@@ -413,7 +413,7 @@ SnapLab updates itself only from the official repository's release tags (`snapla
   copied to `data/backup/update-<from>-to-<to>-<time>/` first, `migrate.py` copies a file before it changes it and
   only adds, and an older version reads a newer data folder as it is. Nothing runs as administrator. git never asks for
   a password or opens a sign-in window (credential helpers off, `GIT_TERMINAL_PROMPT=0`).
-- **Who starts it.** The automatic mode, or a paired device (Settings, the Home card, the notification's button).
+- **Who starts it.** The automatic mode (when the user chose it; the default since 1.3.6 asks), or a paired device (Settings, the Home card, the notification's button).
   Bots have no update tool. `updates.repo` / `updates.api` in config.json can point a fork or a test at another
   repository; that is the owner of the machine choosing where SnapLab's code comes from.
 

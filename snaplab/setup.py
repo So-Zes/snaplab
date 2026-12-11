@@ -148,6 +148,8 @@ def configure(app, body, *, add=False):
         if saved.exists():
             shutil.copy2(saved, saved.with_name("provider.json.bak-" + str(time.time_ns())))
         app.store.write_json("provider.json", overlay)
+        from .migrate import mark_done
+        mark_done(app.store)          # the one-time steps for older files never change what this version saved
         app.cfg.update(overlay)
         registry.cfg = app.cfg
         app.models = registry
@@ -172,6 +174,8 @@ def _persist(app, providers, models, routing):
     if "api" in previous:
         overlay["api"] = previous["api"]
     app.store.write_json("provider.json", overlay)
+    from .migrate import mark_done
+    mark_done(app.store)              # the one-time steps for older files never change what this version saved
     app.cfg.update(overlay)
     registry.cfg = app.cfg
     app.models = registry
