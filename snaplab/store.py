@@ -95,6 +95,7 @@ class Store:
             (self.dir / sub).mkdir(exist_ok=True)
         self.lock = threading.RLock()
         self.guard = None          # set by the app: removes secret values from everything written to disk
+        self._session_cache: dict[str, tuple[int, int, dict]] = {}   # filename -> (mtime_ns, size, parsed)
 
     # ------------------------------------------------------------ files
 
@@ -198,11 +199,38 @@ class Store:
                     line = self.guard.clean(line)
                 f.write(line + "\n")
 
+    def _read_jsonl_tail(self, p: Path, max_lines: int) -> list[str]:
+        """Read at least the last `max_lines` lines from a JSONL file without reading multi-MB files whole."""
+        with open(p, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            if size <= 131072:
+                f.seek(0)
+                return f.read().decode("utf-8", errors="replace").splitlines()
+            chunks: list[bytes] = []
+            pos = size
+            found = 0
+            step = 65536
+            while pos > 0 and found <= max_lines:
+                take = min(step, pos)
+                pos -= take
+                f.seek(pos)
+                chunk = f.read(take)
+                found += chunk.count(b"\n")
+                chunks.append(chunk)
+                step = min(step * 2, 524288)
+            raw = b"".join(reversed(chunks))
+            if pos > 0:
+                nl = raw.find(b"\n")
+                if nl >= 0:
+                    raw = raw[nl + 1:]
+            return raw.decode("utf-8", errors="replace").splitlines()
+
     def read_jsonl(self, name: str | Path, limit: int | None = None) -> list[dict]:
         p = self.path(name) if not isinstance(name, Path) else name
         with self.lock:
             try:
-                lines = p.read_text(encoding="utf-8").splitlines()
+                lines = self._read_jsonl_tail(p, limit) if limit else p.read_text(encoding="utf-8").splitlines()
             except FileNotFoundError:
                 return []
         if limit:
@@ -483,6 +511,50 @@ class Store:
         out = list(order.values())
         return out[-limit:] if limit else out
 
+    def messages_page(self, room_id: str, limit: int = 200, before: str | None = None) -> tuple[list[dict], bool]:
+        """Return (messages, has_more) for a room, optionally strictly before message id `before`."""
+        p = self.path("messages", f"{room_id}.jsonl")
+        if not before and limit:
+            # Fast path: read only from the tail of the JSONL file (extra headroom for in-place status updates).
+            need = limit + 1
+            rows = self.read_jsonl(p, need * 3 + 40)
+            order: dict[str, dict] = {}
+            for m in rows:
+                order[m.get("id") or f"_{len(order)}"] = m
+            out = list(order.values())
+            if len(out) >= need:
+                return out[-limit:], True
+            # Tail might not have reached the start if many updates occurred; check file size / full read only if file > 128KB.
+            try:
+                if p.stat().st_size <= 131072:
+                    return out[-limit:], False
+            except FileNotFoundError:
+                return [], False
+        rows = self.read_jsonl(p, None)
+        order = {}
+        for m in rows:
+            order[m.get("id") or f"_{len(order)}"] = m
+        out = list(order.values())
+        if before:
+            idx = next((i for i, m in enumerate(out) if m.get("id") == before), None)
+            if idx is None:
+                return [], False
+            out = out[:idx]
+        if limit and len(out) > limit:
+            return out[-limit:], True
+        return out, False
+
+    def message(self, room_id: str, msg_id: str) -> dict | None:
+        """Look up one message by id in a room (returns the latest version if updated in place)."""
+        if not msg_id:
+            return None
+        p = self.path("messages", f"{room_id}.jsonl")
+        found = None
+        for m in self.read_jsonl(p, None):
+            if m.get("id") == msg_id:
+                found = m
+        return found
+
     # ------------------------------------------------------------ questions
 
     def questions(self) -> list[dict]:
@@ -548,18 +620,45 @@ class Store:
         with self.lock:
             s["updated"] = now_iso()
             self.write_json(self.path("sessions", f"{s['id']}.json"), s)
+            self._session_cache.pop(f"{s['id']}.json", None)
             if getattr(self, "on_state", None):
                 self.on_state("work", s)
             return s
 
     def sessions(self, project_id: str | None = None) -> list[dict]:
+        folder = self.path("sessions")
+        try:
+            entries = list(os.scandir(folder))
+        except OSError:
+            return []
+        seen: set[str] = set()
         out = []
-        for f in sorted(self.path("sessions").glob("s-*.json")):
-            if not re.fullmatch(r"s-[0-9a-f]{8}\.json", f.name):     # skip *.result.json, *.convo.json
+        cache = self._session_cache
+        for entry in entries:
+            name = entry.name
+            if not (name.startswith("s-") and len(name) == 15 and name.endswith(".json")
+                    and re.fullmatch(r"s-[0-9a-f]{8}\.json", name)):
                 continue
-            s = self.read_json(f, None)
-            if s and (project_id is None or s.get("project") == project_id):
-                out.append(s)
+            seen.add(name)
+            try:
+                st = entry.stat()
+            except OSError:
+                continue
+            hit = cache.get(name)
+            if hit and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
+                s = hit[2]
+            else:
+                s = self.read_json(Path(entry.path), None)
+                if isinstance(s, dict):
+                    cache[name] = (st.st_mtime_ns, st.st_size, s)
+                else:
+                    cache.pop(name, None)
+                    continue
+            if project_id is None or s.get("project") == project_id:
+                out.append(dict(s))
+        if len(cache) > len(seen):
+            for stale in [k for k in cache if k not in seen]:
+                cache.pop(stale, None)
         out.sort(key=lambda s: s.get("created") or "", reverse=True)
         return out
 

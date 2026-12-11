@@ -311,7 +311,7 @@ class App:
                 "memory_tidy": {k: m[k] for k in ("enabled", "hour", "every_days")},
                 "last_tidy": self.tidy.state().get("last_run")}
 
-    def status(self) -> dict:
+    def status(self, sessions: list[dict] | None = None) -> dict:
         """The real state of the parts the phone depends on, for the connection band (F18).
         level: ok | warn | bad. Nothing here calls the model: the model state comes from the last real call."""
         items = []
@@ -355,7 +355,8 @@ class App:
             minutes = int((max(paused.values()) - __import__("time").time()) / 60) + 1 if paused else 0
         items.append({"id": "search", "state": "warn" if minutes else "ok", "code": "paused" if minutes else "ok",
                       "minutes": minutes})
-        running = sum(1 for s in self.store.sessions() if s.get("status") == "running")
+        all_sessions = self.store.sessions() if sessions is None else sessions
+        running = sum(1 for s in all_sessions if s.get("status") == "running")
         items.append({"id": "sessions", "state": "ok", "running": running})
         level = "bad" if any(i["state"] == "bad" for i in items) else "warn" if any(i["state"] == "warn" for i in items) else "ok"
         return {"level": level, "items": items, "checked": now_iso()}
@@ -1194,15 +1195,18 @@ class App:
 
     # ------------------------------------------------------------ views for the phone
 
-    def projects_view(self) -> list[dict]:
+    def projects_view(self, sessions: list[dict] | None = None) -> list[dict]:
+        from . import plan as planmod
         out = []
-        sessions = self.store.sessions()
+        by_proj: dict[str, list[dict]] = {}
+        for s in (self.store.sessions() if sessions is None else sessions):
+            by_proj.setdefault(s.get("project") or "", []).append(s)
         for p in self.store.projects():
-            ss = [s for s in sessions if s["project"] == p["id"]]
-            from . import plan as planmod
+            ss = by_proj.get(p["id"], [])
             open_ = [s for s in ss if s.get("status") not in ("idle",) and not s.get("merged")]
             out.append({**p, "sessions": len(ss), "running": sum(1 for s in ss if s["status"] in ("running", "queued")),
                         "last": ss[0]["updated"] if ss else p.get("created"),
+                        "last_status": ss[0].get("status") if ss else None,
                         "progress": planmod.total([s.get("plan") for s in open_])})
         return out
 
@@ -1254,29 +1258,72 @@ class App:
                 "models": self.models.view(), "by_model": today.get("by_model") or {},
                 "model": self.cfg["api"]["model"], "week": [{"day": d, **v} for d, v in week]}
 
-    # The long texts of a session are read when its page opens (GET /api/sessions/<id>); the lists only need these.
-    BRIEF_DROP = ("last_prompt", "last_message", "previous_message", "changed_files", "produced_files", "result", "goal")
+    # The long texts, diff and plan steps of a session are read when its page opens (GET /api/sessions/<id>);
+    # lists (Home, Dashboard, Projects, code panel) only need counts and short summaries.
+    BRIEF_FIELDS = ("id", "project", "harness", "title", "status", "created", "started", "ended", "updated",
+                    "tokens", "calls", "turns", "started_by", "bot", "room", "branch", "merged")
+    BOOTSTRAP_RECENT_SESSIONS = 30
+    BOOTSTRAP_ALWAYS_STATUSES = ("running", "queued", "waiting", "failed", "review")
 
     def session_brief(self, s: dict, project_name: str | None = None) -> dict:
-        """A session summary for lists (Home, Dashboard, the inbox): the same fields, without the long texts.
-        A finished session's brief is kept until its file or project name changes (the phone asks for all of them
-        on every start; the whole response is still cleaned of secret values when it is sent)."""
-        light = {k: v for k, v in s.items() if k not in self.BRIEF_DROP}
-        if isinstance(light.get("tests"), dict):
-            light["tests"] = {k: v for k, v in light["tests"].items() if k != "output"}
+        """A compact session summary for lists (Home, Dashboard, inbox, code panel): no plan steps, diff or long
+        texts (those load on demand via GET /api/sessions/<id>). Finished briefs are cached until updated."""
         live = s.get("status") in ("running", "queued")
-        key = (json.dumps(light, sort_keys=True, default=str), len(s.get("changed_files") or []), project_name)
+        sid = s.get("id")
+        pl = s.get("plan") if isinstance(s.get("plan"), dict) else None
+        plan_key = (pl.get("done"), pl.get("total"), pl.get("now")) if pl else None
+        key = (s.get("updated"), s.get("status"), s.get("title"), s.get("merged"),
+               len(s.get("changed_files") or []), project_name, plan_key)
         cache = self.__dict__.setdefault("_brief_cache", {})
-        hit = cache.get(s.get("id"))
+        hit = cache.get(sid)
         if hit and hit[0] == key and not live:
             return dict(hit[1])
-        out = self.sessions.summary(light)
+        elapsed = float(s.get("elapsed_s") or 0)
+        if s.get("status") == "running" and s.get("started"):
+            try:
+                elapsed += (dt.datetime.now().astimezone() - dt.datetime.fromisoformat(s["started"])).total_seconds()
+            except ValueError:
+                pass
+        out = {k: s.get(k) for k in self.BRIEF_FIELDS}
+        out["stopping"] = bool(s.get("stopping")) and s.get("status") == "running"
+        if project_name is None:
+            project_name = (self.store.project(s.get("project") or "") or {}).get("name")
+        out["project_name"] = project_name
+        out["elapsed_s"] = round(elapsed, 1)
         out["changed_count"] = len(s.get("changed_files") or [])
-        for k in ("last_prompt", "last_message", "changed_files", "result"):
-            out.pop(k, None)
+        out["worktree"] = bool(s.get("worktree"))
+        tests = s.get("tests")
+        out["tests"] = {k: v for k, v in tests.items() if k != "output"} if isinstance(tests, dict) else tests
+        err = s.get("error")
+        out["error"] = self.sessions.display(sid, err) if err else None
+        if pl and (pl.get("total") or pl.get("now")):
+            now_txt = self.sessions.display(sid, pl.get("now")) if pl.get("now") else None
+            out["plan"] = {"done": pl.get("done", 0), "total": pl.get("total", 0), **({"now": now_txt} if now_txt else {})}
+            out["doing"] = now_txt if live else None
+        else:
+            out["plan"] = None
+            out["doing"] = None
+        with self.sessions.lock:
+            out["screen_seq"] = self.sessions.screens.get(sid, (None, 0))[1]
         if not live:
-            cache[s.get("id")] = (key, dict(out))
+            cache[sid] = (key, dict(out))
         return out
+
+    def sessions_page(self, project_id: str | None = None, offset: int = 0, limit: int = 60) -> dict:
+        """Paginated list of session briefs (for Project pages and Dashboard history load-more)."""
+        st = self.store
+        names = {p.get("id"): p.get("name") for p in st.projects()}
+        all_s = st.sessions(project_id=project_id)
+        total = len(all_s)
+        off = max(0, int(offset or 0))
+        lim = max(1, min(500, int(limit or 60)))
+        page = all_s[off:off + lim]
+        return {
+            "sessions": [self.session_brief(s, names.get(s.get("project"))) for s in page],
+            "total": total,
+            "offset": off,
+            "has_more": off + len(page) < total,
+        }
 
     def watch_view(self) -> dict | None:
         """Settings > Advanced > Experiments. A failure here must not keep the app from opening."""
@@ -1294,20 +1341,52 @@ class App:
             self.log(f"search view failed: {type(e).__name__}: {e}")
             return None
 
-    def bootstrap(self, device: dict | None = None) -> dict:
+    def _bootstrap_sessions(self, all_sessions: list[dict], names: dict, limit: int | None = None) -> tuple[list[dict], int, bool]:
+        """When limit is set (phone client), send active/attention sessions plus the newest `limit`; older ones load on demand.
+        When limit is None (default), return compact briefs for all sessions."""
+        if limit is None:
+            briefs = [self.session_brief(s, names.get(s.get("project"))) for s in all_sessions]
+            return briefs, len(all_sessions), False
+        chosen: list[dict] = []
+        seen: set[str] = set()
+        for s in all_sessions:
+            if s.get("status") in self.BOOTSTRAP_ALWAYS_STATUSES:
+                chosen.append(s)
+                seen.add(s["id"])
+        for s in all_sessions[:max(1, int(limit))]:
+            if s["id"] not in seen:
+                chosen.append(s)
+                seen.add(s["id"])
+        chosen.sort(key=lambda s: s.get("created") or "", reverse=True)
+        briefs = [self.session_brief(s, names.get(s.get("project"))) for s in chosen]
+        return briefs, len(all_sessions), len(chosen) < len(all_sessions)
+
+    def bootstrap(self, device: dict | None = None, *, session_limit: int | None = None) -> dict:
         st = self.store
         rooms = st.rooms()
-        names = {p.get("id"): p.get("name") for p in st.projects()}
+        projects = st.projects()
+        names = {p.get("id"): p.get("name") for p in projects}
+        all_sessions = st.sessions()
+        sessions, sessions_total, sessions_has_more = self._bootstrap_sessions(all_sessions, names, limit=session_limit)
+        updates = None
+        try:
+            updates = self.updater.view() if getattr(self, "updater", None) else None
+        except Exception:  # noqa: BLE001
+            updates = None
         return {
             "version": self.version, "settings": st.settings(), "bots": st.bots(), "rooms": rooms,
             "former_bots": [{k: b.get(k) for k in ("id", "name", "color", "initials", "avatar")} for b in st.former_bots()],
             "archived_bots": self.archived_bots_view(),
             "busy_rooms": [r["id"] for r in rooms if self.chat.busy(r["id"])],
-            "projects": self.projects_view(),
-            "sessions": [self.session_brief(s, names.get(s.get("project"))) for s in st.sessions()],
+            "projects": self.projects_view(all_sessions),
+            "sessions": sessions,
+            "sessions_total": sessions_total,
+            "sessions_has_more": sessions_has_more,
             "questions": [self.chat.question_view(q) for q in st.questions() if q.get("status") == "open"],
             "harnesses": self.sessions.harness_info(), "dashboard": st.dashboard(), "usage": self.usage_view(),
-            "activity": st.recent_activity(25), "tasks": [self.tasks.view(t) for t in self.tasks.all()], "status": self.status(), "background": self.background_view(), "tones": list(prompts.TONES) + ["custom"], "palette": PALETTE,
+            "activity": st.recent_activity(25), "tasks": [self.tasks.view(t) for t in self.tasks.all()],
+            "status": self.status(all_sessions), "background": self.background_view(),
+            "tones": list(prompts.TONES) + ["custom"], "palette": PALETTE,
             "models": self.models.view(), "routing": self.cfg["routing"],
             "search": self.search_view(),
             "decision_watch": self.watch_view(),
@@ -1316,6 +1395,7 @@ class App:
             "device": {"id": (device or {}).get("id"), "label": (device or {}).get("label")},
             "spaces": self.spaces.list_view(),
             "auto": self.auto_view(),
+            "updates": updates,
         }
 
     def auto_view(self) -> dict | None:

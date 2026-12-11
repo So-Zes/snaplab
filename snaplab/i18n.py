@@ -21,7 +21,7 @@ DIR = WEB / "i18n"
 CODE_RE = re.compile(r"^[a-z]{2,3}(_[a-z0-9]{2,8})?$")      # file names like fr.js or pt_br.js
 LINE_RE = re.compile(r'^\s*"([A-Za-z0-9_.\-]+)"\s*:\s*("(?:[^"\\]|\\.)*")\s*,?\s*$', re.M)
 VAR_RE = re.compile(r"\{(\w+)\}")
-_cache: dict = {"key": None, "langs": [], "js": b"", "strings": {}}
+_cache: dict = {"key": None, "langs": [], "js": b"", "strings": {}, "core": "", "texts": {}, "bundles": {}}
 
 
 def _files() -> list[Path]:
@@ -47,24 +47,28 @@ def _load() -> None:
         (((DIR / "core.js").stat().st_mtime_ns,) if (DIR / "core.js").exists() else ())
     if key == _cache["key"]:
         return
-    langs, parts, strings = [], [], {}
-    if (DIR / "core.js").exists():
-        parts.append((DIR / "core.js").read_text(encoding="utf-8"))
+    langs, parts, strings, texts = [], [], {}, {}
+    core_text = (DIR / "core.js").read_text(encoding="utf-8") if (DIR / "core.js").exists() else ""
+    if core_text:
+        parts.append(core_text)
     for p in files:
         text = p.read_text(encoding="utf-8")
         if f"window.SNAPLAB_I18N.{p.stem} =" not in text:
             continue                                   # the file does not define the language its name says
         s = parse(text)
         strings[p.stem] = s
-        langs.append({"code": p.stem, "name": s.get("lang.name") or p.stem, "english": s.get("lang.english") or p.stem})
+        texts[p.stem] = text
+        langs.append({"code": p.stem, "name": s.get("lang.name") or p.stem, "english": s.get("lang.english") or p.stem,
+                      "hello": s.get("lang.hello") or "", "locale": s.get("lang.locale") or p.stem})
         parts.append(text)
-    _cache.update(key=key, langs=langs, js="\n".join(parts).encode("utf-8"), strings=strings)
+    _cache.update(key=key, langs=langs, js="\n".join(parts).encode("utf-8"), strings=strings,
+                  core=core_text, texts=texts, bundles={})
 
 
 def languages() -> list[dict]:
     """[{code, name, english}] for every language file, English first."""
     _load()
-    return list(_cache["langs"])
+    return [{k: x[k] for k in ("code", "name", "english")} for x in _cache["langs"]]
 
 
 def codes() -> set[str]:
@@ -87,6 +91,35 @@ def bundle() -> bytes:
     """core.js + every language file, as one script."""
     _load()
     return _cache["js"]
+
+
+def bundle_for(lang: str) -> bytes:
+    """core.js + language metadata + one language file (plus any missing English fallback keys).
+    Keeps cold-start JS ~3x smaller than shipping every language at once; switching language loads its file on demand."""
+    _load()
+    code = lang if lang in _cache["texts"] else ("en" if "en" in _cache["texts"] else next(iter(_cache["texts"]), ""))
+    if code in _cache["bundles"]:
+        return _cache["bundles"][code]
+    meta = [{"code": x["code"], "name": x["name"], "hello": x["hello"], "locale": x["locale"]} for x in _cache["langs"]]
+    parts = [_cache["core"], "window.SNAPLAB_LANGS = " + json.dumps(meta, ensure_ascii=False, separators=(",", ":")) + ";"]
+    if code and code in _cache["texts"]:
+        parts.append(_cache["texts"][code])
+        if code != "en" and "en" in _cache["strings"]:
+            missing = {k: v for k, v in _cache["strings"]["en"].items() if k not in _cache["strings"][code]}
+            if missing:
+                parts.append("window.SNAPLAB_I18N.en = Object.assign(window.SNAPLAB_I18N.en || {}, "
+                             + json.dumps(missing, ensure_ascii=False, separators=(",", ":")) + ");")
+    out = "\n".join(parts).encode("utf-8")
+    _cache["bundles"][code] = out
+    return out
+
+
+def lang_script(lang: str) -> bytes | None:
+    """One language file alone (used when switching language dynamically without reloading core.js)."""
+    _load()
+    if lang not in _cache["texts"]:
+        return None
+    return _cache["texts"][lang].encode("utf-8")
 
 
 def has(lang: str, key: str) -> bool:

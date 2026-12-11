@@ -75,6 +75,7 @@ def protect_key(identity):
 
 
 WSL_END = b'\n  exit 0\nfi\n'           # setup_worker.sh: the end of its --wsl branch; the rest never runs in WSL
+_VERSION_CACHE: dict = {'key': None, 'value': ''}
 
 
 def version():
@@ -82,6 +83,12 @@ def version():
     --wsl branch: 1.3.0 (2026-12-02) changed the Linux-only memory limits after it, the hash of the whole file no
     longer matched ready.json, and the worker reported wsl_not_ready for five days although nothing in it had to
     change. A change that does matter still needs `python tools/setup_wsl.py --resume`; the status says so."""
+    try:
+        key = tuple((name, (ROOT / name).stat().st_mtime_ns, (ROOT / name).stat().st_size) for name in MANAGED)
+    except OSError:
+        key = None
+    if key is not None and key == _VERSION_CACHE['key']:
+        return _VERSION_CACHE['value']
     digest = hashlib.sha256(b'snaplab-wsl-2\n')
     for name in MANAGED:
         raw = (ROOT / name).read_bytes()
@@ -89,7 +96,11 @@ def version():
             at = raw.find(WSL_END, raw.find(b'"--wsl"'))
             raw = raw[:at + len(WSL_END)] if at >= 0 else raw
         digest.update(name.encode() + b'\0' + raw)
-    return digest.hexdigest()
+    val = digest.hexdigest()
+    if key is not None:
+        _VERSION_CACHE['key'] = key
+        _VERSION_CACHE['value'] = val
+    return val
 
 
 def ready_record():

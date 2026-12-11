@@ -188,12 +188,20 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(block)
                 left -= len(block)
 
-    def send_json(self, status: int, obj, extra=None):
+    def send_json(self, status: int, obj, extra=None, *, etag: bool = False, etag_key: bytes | None = None):
         if status >= 400 and isinstance(obj, dict) and obj.get("error") and self.ui_language() == "ru":
             # Preserve machine-readable diagnostics separately; never render raw English exceptions in Russian UI.
             obj = {**obj, "error_code": obj.get("error_code") or obj["error"], "error": i18n.text("ru", "err.request")}
         text = self.app.redact_log(json.dumps(obj, ensure_ascii=False, separators=(",", ":")))
-        self.send_bytes(status, text.encode("utf-8"), "application/json; charset=utf-8", extra)
+        raw = text.encode("utf-8")
+        if etag and status == 200:
+            tag = 'W/"' + hashlib.sha256(etag_key if etag_key is not None else raw).hexdigest()[:16] + '"'
+            extra = {**(extra or {}), "ETag": tag}
+            inm = self.headers.get("If-None-Match") or ""
+            if inm and any(tok.strip() in (tag, tag[2:]) for tok in inm.split(",")):
+                self._headers(304, "application/json; charset=utf-8", 0, extra)
+                return
+        self.send_bytes(status, raw, "application/json; charset=utf-8", extra)
 
     def ui_language(self):
         cookie = auth.parse_cookies(self.headers.get("Cookie")).get("snaplab_lang", "")
@@ -325,8 +333,8 @@ class Handler(BaseHTTPRequestHandler):
         u = urlsplit(self.path)
         path = u.path
         asset_version = None
-        if m := re.fullmatch(r"/assets/([a-zA-Z0-9_-]+)/(app\.js|auto\.js|app\.css|i18n\.js|update\.js|updates\.js|spaces\.js|teamwork\.js)", path):
-            asset_version, path = m.group(1), "/" + m.group(2)
+        if m := re.fullmatch(r"/assets/([a-zA-Z0-9_-]+)/(app\.js|auto\.js|app\.css|i18n\.js|update\.js|updates\.js|spaces\.js|teamwork\.js|speech\.js|avatars\.json|i18n-[a-z]{2,3}(?:_[a-z0-9]{2,8})?\.js|lang-[a-z]{2,3}(?:_[a-z0-9]{2,8})?\.js)", path):
+            asset_version, path = m.group(1), ("/avatars/avatars.json" if m.group(2) == "avatars.json" else "/" + m.group(2))
         if path == "/healthz":
             health = {"ok": True, "app": "snaplab", "version": self.app.version}
             if self.app.cfg.get("local_mode"):
@@ -357,6 +365,17 @@ class Handler(BaseHTTPRequestHandler):
                     f"<p><a class='btn' href='/#/settings'>{_esc(i18n.text(lang, 'connectors.cb.back'))}</a></p>")
             self.page(200 if ok else 400, i18n.text(lang, key, service=line), body)
             return
+        if m := re.fullmatch(r"/(i18n|lang)-([a-z]{2,3}(?:_[a-z0-9]{2,8})?)\.js", path):
+            if self.gate(api=False, need_device=False) is None:
+                return
+            kind, code = m.group(1), m.group(2)
+            body = i18n.bundle_for(code) if kind == "i18n" else i18n.lang_script(code)
+            if body is None:
+                self.send_json(404, {"ok": False, "error": "not found"})
+                return
+            extra = {"Cache-Control": "private, max-age=31536000, immutable"} if asset_version and asset_version == web_version() else None
+            self.send_bytes(200, body, "text/javascript; charset=utf-8", extra, keep_gzip=True)
+            return
         if path in STATIC:
             if self.gate(api=False, need_device=path not in NO_DEVICE_OK) is None:
                 return
@@ -371,17 +390,27 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(404, {"ok": False, "error": "not found"})
                 return
             body = f.read_bytes()
+            ver = web_version()
             if path == "/i18n.js":
                 body = i18n.bundle()
             if path in ("/sw.js", "/"):
-                body = body.replace(b"__SNAPLAB_VERSION__", web_version().encode("ascii"))
+                body = body.replace(b"__SNAPLAB_VERSION__", ver.encode("ascii"))
+            extra = None
             if path == "/":
                 from . import icons
+                lang = i18n.valid(self.app.store.settings().get("lang") or self.ui_language())
+                tag = f'W/"{ver}-{lang}"'
+                extra = {"X-SnapLab-App": "1", "X-SnapLab-Version": ver, "ETag": tag, "Vary": "Cookie, Accept-Language"}
+                inm = self.headers.get("If-None-Match") or ""
+                if inm and any(tok.strip() in (tag, tag[2:]) for tok in inm.split(",")):
+                    self._headers(304, ctype, 0, extra)
+                    return
+                body = body.replace(b"__SNAPLAB_I18N__", f"i18n-{lang}.js".encode("ascii"))
+                body = body.replace(b"__SNAPLAB_LANG__", lang.encode("ascii"))
                 body = body.replace(b"<!--snaplab-icons-->", icons.sprite(WEB / "icons" / "ui").encode("utf-8"))
-            extra = None
-            if asset_version and asset_version == web_version():
+            if asset_version and asset_version == ver:
                 # The address names the version, so the phone may keep this file until the version changes.
-                extra = {"Cache-Control": "private, max-age=31536000, immutable"}
+                extra = {**(extra or {}), "Cache-Control": "private, max-age=31536000, immutable"}
             self.send_bytes(200, body, ctype, extra, keep_gzip=True)
             return
         api = path.startswith("/api/")
@@ -430,7 +459,30 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self.send_stream(*result)
         elif path == "/api/bootstrap":
-            self.send_json(200, {"ok": True, **app.bootstrap(dev)})
+            qs = parse_qs(u.query)
+            slim_raw = (qs.get("sessions") or [""])[0]
+            try:
+                session_limit = max(1, min(500, int(slim_raw))) if slim_raw else None
+            except ValueError:
+                session_limit = None
+            data = {"ok": True, "web_version": web_version(), **app.bootstrap(dev, session_limit=session_limit)}
+            # Exclude status.checked (wall-clock timestamp) from ETag so idle reconnects hit 304 Not Modified.
+            st_copy = dict(data["status"]) if isinstance(data.get("status"), dict) else None
+            if st_copy is not None:
+                st_copy.pop("checked", None)
+            etag_obj = {**data, "status": st_copy} if st_copy is not None else data
+            etag_key = json.dumps(etag_obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            self.send_json(200, data, etag=True, etag_key=etag_key)
+        elif path == "/api/sessions":
+            qs = parse_qs(u.query)
+            project = (qs.get("project") or [""])[0] or None
+            try:
+                offset = int((qs.get("offset") or ["0"])[0])
+                limit = int((qs.get("limit") or ["60"])[0])
+            except ValueError:
+                self.send_json(400, {"ok": False, "error": "invalid pagination"})
+                return
+            self.send_json(200, {"ok": True, **app.sessions_page(project_id=project, offset=offset, limit=limit)}, etag=True)
         elif path.startswith("/api/avatars/"):
             name = path.removeprefix("/api/avatars/")
             if not avatars.UPLOAD_RE.fullmatch(name) or not app.store.path("avatars", name).is_file():
@@ -459,21 +511,50 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(400, {"ok": False, "error": "invalid offset"})
                 return
             self.send_json(200, {"ok": True, **app.attachments.in_room(m.group(1), int(offset))})
+        elif m := re.fullmatch(rf"/api/rooms/({ID})/messages/({ID})/thinking", path):
+            room = app.store.room(m.group(1))
+            if not room:
+                self.send_json(404, {"ok": False, "error": "no such room"})
+                return
+            msg = app.store.message(room["id"], m.group(2))
+            if not msg:
+                self.send_json(404, {"ok": False, "error": "no such message"})
+                return
+            self.send_json(200, {"ok": True, "id": msg["id"], "thinking": msg.get("thinking") or ""}, etag=True)
         elif m := re.fullmatch(rf"/api/rooms/({ID})/messages", path):
             room = app.store.room(m.group(1))
             if not room:
                 self.send_json(404, {"ok": False, "error": "no such room"})
                 return
-            live = app.chat.live_messages(room["id"])
+            qs = parse_qs(u.query)
+            before = (qs.get("before") or [""])[0] or None
+            compact = (qs.get("compact") or [""])[0] == "1"
+            try:
+                limit = max(1, min(500, int((qs.get("limit") or ["200"])[0])))
+            except ValueError:
+                self.send_json(400, {"ok": False, "error": "invalid limit"})
+                return
+            live = [] if before else app.chat.live_messages(room["id"])
             live_ids = {x["id"] for x in live}
-            msgs = [x for x in app.store.messages(room["id"], 200) if x.get("id") not in live_ids]
-            for m_ in msgs:                      # cards show their current state (answered in the inbox, etc.)
+            raw_msgs, has_more = app.store.messages_page(room["id"], limit=limit, before=before)
+            msgs = []
+            for x in raw_msgs:
+                if x.get("id") in live_ids:
+                    continue
+                m_ = dict(x)
                 if m_.get("question_id"):
                     q_ = app.store.question(m_["question_id"])
                     if q_:
                         m_["question"] = app.chat.question_view(q_)
-            self.send_json(200, {"ok": True, "room": room, "messages": msgs,
-                                 "live": live, "busy": app.chat.busy(room["id"])})
+                if compact and m_.get("status") != "streaming":
+                    th = m_.get("thinking")
+                    if isinstance(th, str) and len(th) > 200:
+                        m_.pop("thinking", None)
+                        m_["thinking_len"] = len(th)
+                        m_["has_thinking"] = True
+                msgs.append(m_)
+            self.send_json(200, {"ok": True, "room": room, "messages": msgs, "has_more": has_more,
+                                 "live": live, "busy": app.chat.busy(room["id"])}, etag=True)
         elif m := re.fullmatch(rf"/api/sessions/({ID})/screen", path):
             with app.sessions.lock:
                 frame = app.sessions.screens.get(m.group(1))
@@ -517,7 +598,7 @@ class Handler(BaseHTTPRequestHandler):
         elif m := re.fullmatch(rf"/api/bots/({ID})/inside", path):
             self.send_json(200, {"ok": True, **app.inside_view(m.group(1), (parse_qs(u.query).get("room") or [""])[0])})
         elif path == "/api/tasks":
-            self.send_json(200, {"ok": True, "tasks": [app.tasks.view(t) for t in app.tasks.all()]})
+            self.send_json(200, {"ok": True, "tasks": [app.tasks.view(t) for t in app.tasks.all()]}, etag=True)
         elif path == "/api/archive":
             from .archive import Scope, terms_of
             qs = parse_qs(u.query)
@@ -548,7 +629,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/updates":                   # 1.3: Settings > Updates (updater.py)
             self.send_json(200, {"ok": True, "updates": app.updater.view()})
         elif path == "/api/usage":
-            self.send_json(200, {"ok": True, "usage": app.usage_view(), "activity": app.store.recent_activity(40)})
+            self.send_json(200, {"ok": True, "usage": app.usage_view(), "activity": app.store.recent_activity(40)}, etag=True)
         elif path == "/api/usage/history":
             from . import usage
             self.send_json(200, {"ok": True, **usage.history(app.store)})
@@ -604,14 +685,29 @@ class Handler(BaseHTTPRequestHandler):
     def events(self):
         app = self.app
         cookie = auth.parse_cookies(self.headers.get("Cookie")).get(self.cookie_name())
+        qs = parse_qs(urlsplit(getattr(self, "path", "") or "").query)
+        boot = (qs.get("boot") or [""])[0] or None
+        since_raw = (qs.get("since") or [""])[0]
+        try:
+            since = int(since_raw) if since_raw != "" else None
+        except ValueError:
+            since = None
         self.close_connection = True
         self._headers(200, "text/event-stream; charset=utf-8", None, {"X-Accel-Buffering": "no", "Connection": "close"})
-        q = app.bus.subscribe()
+        if boot and since is not None:
+            q, missed, synced, cur_seq = app.bus.subscribe_since(boot, since)
+        else:
+            q = app.bus.subscribe()
+            missed, synced, cur_seq = [], False, app.bus.seq
         t_end = time.time() + float(app.cfg.get("sse_seconds", 900))
         try:
             if not app.auth.device_for(cookie):
                 return
-            self.wfile.write(b"retry: 2000\n\nevent: hello\ndata: {}\n\n")
+            hello = json.dumps({"boot": app.bus.boot, "seq": cur_seq, "synced": synced}, separators=(",", ":"))
+            self.wfile.write(f"retry: 2000\n\nevent: hello\ndata: {hello}\n\n".encode("utf-8"))
+            for ev in missed:
+                data = app.redact_log(json.dumps(ev, ensure_ascii=False, separators=(",", ":")))
+                self.wfile.write(f"data: {data}\n\n".encode("utf-8"))
             self.wfile.flush()
             last_usage = 0.0
             while time.time() < t_end and not app_stopping(app):

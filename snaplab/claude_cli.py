@@ -51,8 +51,10 @@ call `mcp__snaplab__write_memory`. You have no shell, file or browser tools of y
 When a tool result says the user must approve or answer first, end your reply and wait."""
 
 
-STATUS_TTL_S = 60
+STATUS_TTL_S = 300
 _status_cache: dict = {}
+_status_refreshing: set[str] = set()
+_status_lock = threading.Lock()
 
 
 def search_path() -> str:
@@ -96,8 +98,25 @@ def probe(args: list[str], timeout: float = 20) -> tuple[int | None, str]:
 
 
 def cached(key: str, fresh: bool, make) -> dict:
+    now = time.monotonic()
     hit = _status_cache.get(key)
-    if hit and not fresh and time.monotonic() - hit[0] < STATUS_TTL_S:
+    if hit and not fresh:
+        if now - hit[0] < STATUS_TTL_S:
+            return hit[1]
+        # Stale-while-revalidate: never stall /api/bootstrap waiting for CLI subprocess probes.
+        with _status_lock:
+            if key not in _status_refreshing:
+                _status_refreshing.add(key)
+
+                def _bg():
+                    try:
+                        _status_cache[key] = (time.monotonic(), make())
+                    except Exception:  # noqa: BLE001
+                        pass
+                    finally:
+                        with _status_lock:
+                            _status_refreshing.discard(key)
+                threading.Thread(target=_bg, daemon=True, name="cli-status").start()
         return hit[1]
     value = make()
     _status_cache[key] = (time.monotonic(), value)
