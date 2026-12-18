@@ -380,7 +380,8 @@ html:lang(ja) .section { text-transform: none; letter-spacing: .04em; }
 .log-pad { height: 6px; }
 .room-models { position: sticky; top: 0; z-index: 2; flex: none; padding: 6px 16px; font-size: 12px; color: var(--muted); background: var(--bg); overflow-wrap: anywhere; }
 .day { align-self: center; font-size: 14px; font-weight: 650; color: var(--muted); padding: 4px 10px; margin: 8px 0; border-radius: 999px; background: var(--surface-2); }
-.msg { display: flex; gap: 9px; max-width: 100%; animation: msgIn .28s var(--ease); }
+.msg { display: flex; gap: 9px; max-width: 100%; animation: msgIn .28s var(--ease); content-visibility: auto; contain-intrinsic-size: auto 96px; }
+.load-older { display: block; margin: 8px auto 12px; }
 @keyframes msgIn { from { opacity: 0; transform: translateY(8px) scale(.99); } to { opacity: 1; transform: none; } }
 .msg .meta { font-size: 14px; color: var(--muted); margin-top: 3px; padding: 0 6px; }
 .msg.me { flex-direction: column; align-items: flex-end; margin: 6px 0 2px 44px; }
@@ -553,7 +554,7 @@ html:lang(ja) .qcard-head { text-transform: none; letter-spacing: .02em; }
 .pulse-dot::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; border: 2px solid currentColor; opacity: 0; animation: ping 1.6s var(--ease) infinite; }
 @keyframes ping { 0% { transform: scale(.4); opacity: .8; } 100% { transform: scale(1.4); opacity: 0; } }
 
-.sess { display: flex; flex-direction: column; gap: 8px; position: relative; overflow: hidden; transition: transform .15s var(--ease); }
+.sess { display: flex; flex-direction: column; gap: 8px; position: relative; overflow: hidden; transition: transform .15s var(--ease); content-visibility: auto; contain-intrinsic-size: auto 110px; }
 .sess::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--idle); opacity: .9; }
 .sess.st-running::before, .sess.st-queued::before { background: var(--info); }
 .sess.st-waiting::before { background: var(--warn); }

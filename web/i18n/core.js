@@ -11,7 +11,8 @@ window.snapPluralAliases = {
 const snapPluralRules = {};
 window.snapT = function (lang, key, vars) {
   var all = window.SNAPLAB_I18N;
-  var d = all[lang] || all.en;
+  var fallback = all.en || all[Object.keys(all)[0]] || {};
+  var d = all[lang] || fallback;
   var base = window.snapPluralAliases[key] || key;
   var n = vars && vars.n !== undefined ? vars.n : (window.snapPluralAliases[key] && key !== "chats.questions.n" ? 1 : undefined);
   if (n !== undefined) {
@@ -20,7 +21,7 @@ window.snapT = function (lang, key, vars) {
     if (d[plural] !== undefined) { key = plural; vars = Object.assign({}, vars, {n: n}); }
   }
   var s = d[key];
-  if (s === undefined) s = all.en[key];          // a missing string falls back to English
+  if (s === undefined && all.en) s = all.en[key];          // a missing string falls back to English
   if (s === undefined) s = key;
   if (vars) s = s.replace(/\{(\w+)\}/g, function (_, k) { return vars[k] !== undefined ? vars[k] : "{" + k + "}"; });
   return s;
@@ -39,6 +40,7 @@ window.snapBrowserLang = function () {
 };
 /* The languages that have a file, in the order the server sent them: [{code, name, hello, locale}]. */
 window.snapLangs = function () {
+  if (Array.isArray(window.SNAPLAB_LANGS) && window.SNAPLAB_LANGS.length) return window.SNAPLAB_LANGS.slice();
   var all = window.SNAPLAB_I18N;
   return Object.keys(all).map(function (code) {
     var d = all[code];
@@ -47,9 +49,25 @@ window.snapLangs = function () {
 };
 /* The best language for this browser among the ones available (English when none matches). */
 window.snapPickLang = function (wanted) {
-  var codes = Object.keys(window.SNAPLAB_I18N);
+  var codes = window.snapLangs().map(function (x) { return x.code; });
   var w = String(wanted || "").toLowerCase();
   if (codes.indexOf(w) >= 0) return w;
   var base = w.split("-")[0];
   return codes.indexOf(base) >= 0 ? base : "en";
+};
+/* Load another language dictionary on demand when the user switches languages (single-language initial bundle). */
+var snapLangLoading = {};
+window.snapLoadLang = function (code, ver) {
+  if (!code || (window.SNAPLAB_I18N && window.SNAPLAB_I18N[code] && window.SNAPLAB_I18N[code]["nav.home"])) {
+    return Promise.resolve(true);
+  }
+  if (snapLangLoading[code]) return snapLangLoading[code];
+  snapLangLoading[code] = new Promise(function (resolve) {
+    var s = document.createElement("script");
+    s.src = (ver ? "/assets/" + ver : "") + "/lang-" + encodeURIComponent(code) + ".js";
+    s.onload = function () { resolve(true); };
+    s.onerror = function () { delete snapLangLoading[code]; resolve(false); };
+    document.head.appendChild(s);
+  });
+  return snapLangLoading[code];
 };

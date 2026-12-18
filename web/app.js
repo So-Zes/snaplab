@@ -34,10 +34,125 @@
   const imeEnter = (e) => e.isComposing || e.keyCode === 229;
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
+  const APP_VERSION = (document.currentScript && document.currentScript.dataset && document.currentScript.dataset.version) || "";
+  let ASSET_MAP = {};
+  try {
+    const rawMap = document.currentScript && document.currentScript.dataset && document.currentScript.dataset.assets;
+    if (rawMap) ASSET_MAP = JSON.parse(rawMap);
+  } catch (e) { ASSET_MAP = {}; }
+  function assetUrl(file, fallback) {
+    const mapped = ASSET_MAP[file];
+    if (mapped) return mapped.startsWith("/") ? mapped : "/assets/" + mapped + "/" + file;
+    if (APP_VERSION) return "/assets/" + APP_VERSION + "/" + file;
+    return fallback || ("/" + file);
+  }
+  const _scriptPromises = {};
+  function ensureScript(file) {
+    if (_scriptPromises[file]) return _scriptPromises[file];
+    if (typeof document === "undefined" || !document.head || !document.head.appendChild) return Promise.resolve(false);
+    const src = assetUrl(file);
+    _scriptPromises[file] = new Promise((resolve) => {
+      const s = document.createElement("script");
+      s.src = src;
+      s.onload = () => resolve(true);
+      s.onerror = () => { delete _scriptPromises[file]; resolve(false); };
+      document.head.appendChild(s);
+    });
+    return _scriptPromises[file];
+  }
+
+  // Device-local IndexedDB cache for instant stale-while-revalidate start-up and room opening.
+  // Cleared immediately on any 401/403 or auth-revoked signal so an unpaired/revoked device never keeps private data.
+  let _idb = null;
+  function openCache() {
+    if (typeof indexedDB === "undefined") return Promise.resolve(null);
+    if (_idb) return _idb;
+    _idb = new Promise((resolve) => {
+      try {
+        const req = indexedDB.open("snaplab-cache-v1", 1);
+        req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains("kv")) req.result.createObjectStore("kv"); };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+      } catch (e) { resolve(null); }
+    });
+    return _idb;
+  }
+  async function cacheGet(key) {
+    const db = await openCache();
+    if (!db) return null;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction("kv", "readonly");
+        const req = tx.objectStore("kv").get(key);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => resolve(null);
+      } catch (e) { resolve(null); }
+    });
+  }
+  async function cacheSet(key, val) {
+    const db = await openCache();
+    if (!db) return;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction("kv", "readwrite");
+        tx.objectStore("kv").put(val, key);
+        tx.oncomplete = tx.onerror = () => resolve();
+      } catch (e) { resolve(); }
+    });
+  }
+  const BOOT_ETAG_KEY = "snaplab-boot-etag";
+  function readBootEtag() {
+    try { return (typeof localStorage !== "undefined" && localStorage.getItem(BOOT_ETAG_KEY)) || ""; } catch (e) { return ""; }
+  }
+  function writeBootEtag(tag) {
+    try {
+      if (typeof localStorage === "undefined") return;
+      if (tag) localStorage.setItem(BOOT_ETAG_KEY, tag); else localStorage.removeItem(BOOT_ETAG_KEY);
+    } catch (e) { /* storage unavailable */ }
+  }
+  async function cacheGetMany(keys) {
+    const db = await openCache();
+    if (!db) return keys.map(() => null);
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction("kv", "readonly");
+        const st = tx.objectStore("kv");
+        const out = new Array(keys.length).fill(null);
+        let left = keys.length;
+        if (!left) return resolve(out);
+        keys.forEach((k, i) => {
+          const req = st.get(k);
+          req.onsuccess = () => { out[i] = req.result || null; if (!--left) resolve(out); };
+          req.onerror = () => { if (!--left) resolve(out); };
+        });
+      } catch (e) { resolve(keys.map(() => null)); }
+    });
+  }
+  async function clearLocalCache() {
+    writeBootEtag("");
+    try { swrCache.clear(); } catch (e) { /* not set up yet */ }
+    try {
+      const db = await openCache();
+      if (db) {
+        await new Promise((resolve) => {
+          try { const tx = db.transaction("kv", "readwrite"); tx.objectStore("kv").clear(); tx.oncomplete = tx.onerror = () => resolve(); }
+          catch (e) { resolve(); }
+        });
+      }
+    } catch (e) { /* ignore */ }
+    try {
+      if (navigator.serviceWorker && navigator.serviceWorker.controller) {
+        navigator.serviceWorker.controller.postMessage({ type: "clear-cache" });
+      }
+    } catch (e) { /* ignore */ }
+  }
+
   const S = {
     lang: "en", settings: null, bots: [], rooms: [], projects: [], sessions: [], questions: [], harnesses: [],
     dashboard: { widgets: [] }, usage: null, activity: [], push: {}, device: {}, busy: new Set(), tasks: [],
     msgs: {}, live: {}, fetching: {}, sessionDetail: {}, connected: false, route: { name: "boot" }, ob: null, version: "",
+    sessionsTotal: 0, sessionsHasMore: false, projectSessionsLoaded: {}, roomMore: {}, roomEtag: {}, bootstrapEtag: null,
+    busBoot: null, busSeq: null,
   };
   // Screens and cards kept in other files (web/auto.js: triggers, goals, suggestions) register here (1.3).
   const EXT = { routes: {}, events: {}, load: [], home: [], bot: [], settings: [], about: [], dash: [], taskCards: [], taskRow: [], message: [], decorate: [], top: [] };
@@ -54,14 +169,32 @@
   // ------------------------------------------------------------------ icons
   // One SVG file per icon in web/icons/ui/ (24px grid, stroke="currentColor"). The server puts them into the page
   // as one hidden sprite, so replacing the files in that folder replaces every icon (see web/icons/ui/README.md).
+  // Soft3D PNGs (~40 KB each) are only attached when soft3d mode is active, and only for the active theme, so line
+  // mode never wastes mobile uplink bandwidth downloading dozens of hidden PNGs.
+  const isSoft3d = () => (S.settings && S.settings.icon_style) === "soft3d";
+  const activeIconTheme = () => (document.documentElement.dataset.iconTheme === "dark" ? "dark" : "light");
+  function syncIcon3d(span) {
+    const name = span && span.dataset && span.dataset.icon;
+    if (!name || !/^[a-z0-9-]+$/.test(name)) return;
+    const existing = span.querySelector ? span.querySelector(".icon-3d") : null;
+    if (!isSoft3d()) { if (existing && existing.remove) existing.remove(); return; }
+    const th = activeIconTheme();
+    const want = "/icons/soft3d/" + (th === "dark" ? "dark/" : "") + name + ".png";
+    if (existing && existing.getAttribute && existing.getAttribute("src") === want) return;
+    if (existing && existing.remove) existing.remove();
+    span.appendChild(h("img", { class: "icon-3d " + th, src: want, alt: "", loading: "lazy" }));
+  }
   function icon(name, cls) {
     const span = document.createElement("span");
     span.className = "ic" + (cls ? " " + cls : "");
     span.setAttribute("aria-hidden", "true");
-    span.innerHTML = '<svg viewBox="0 0 24 24"><use href="#i-' + String(name).replace(/[^a-z0-9-]/g, "") + '"></use></svg>';
-    if (/^[a-z0-9-]+$/.test(name)) append(span, [
-      h("img", { class: "icon-3d light", src: "/icons/soft3d/" + name + ".png", alt: "", loading: "lazy" }),
-      h("img", { class: "icon-3d dark", src: "/icons/soft3d/dark/" + name + ".png", alt: "", loading: "lazy" })]);
+    const clean = String(name).replace(/[^a-z0-9-]/g, "");
+    if (span.dataset) span.dataset.icon = clean;
+    span.innerHTML = '<svg viewBox="0 0 24 24"><use href="#i-' + clean + '"></use></svg>';
+    if (isSoft3d() && /^[a-z0-9-]+$/.test(name)) {
+      const th = activeIconTheme();
+      span.appendChild(h("img", { class: "icon-3d " + th, src: "/icons/soft3d/" + (th === "dark" ? "dark/" : "") + name + ".png", alt: "", loading: "lazy" }));
+    }
     return span;
   }
 
@@ -71,13 +204,28 @@
     const root = document.documentElement;
     if (pick === "light" || pick === "dark") root.setAttribute("data-theme", pick); else root.removeAttribute("data-theme");
     const dark = pick === "dark" || (pick === "system" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
-    root.dataset.iconStyle = (S.settings && S.settings.icon_style) || "line";
-    root.dataset.iconTheme = dark ? "dark" : "light";
+    const nextStyle = (S.settings && S.settings.icon_style) || "line";
+    const nextTheme = dark ? "dark" : "light";
+    const changed = root.dataset.iconStyle !== nextStyle || root.dataset.iconTheme !== nextTheme;
+    root.dataset.iconStyle = nextStyle;
+    root.dataset.iconTheme = nextTheme;
+    if (changed && document.querySelectorAll) {
+      document.querySelectorAll(".ic").forEach(syncIcon3d);
+    }
     document.querySelectorAll('meta[name="theme-color"]').forEach((m) => m.setAttribute("content", dark ? "#0E0F13" : "#FBF8F6"));
   }
   if (window.matchMedia) { try { window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyTheme); } catch (e) { /* old browsers */ } }
 
   // ------------------------------------------------------------------ formatting
+  // Reuse Intl.DateTimeFormat instances: creating a new formatter per message is costly on a slow phone CPU.
+  const _dtFmt = {};
+  function fmtDate(d, kind, opts) {
+    const l = loc() || "en", k = l + "|" + kind;
+    try {
+      const f = _dtFmt[k] || (_dtFmt[k] = new Intl.DateTimeFormat(l, opts));
+      return f.format(d);
+    } catch (e) { return d.toLocaleString(l, opts); }
+  }
 
   function relTime(iso) {
     if (!iso) return "";
@@ -85,9 +233,9 @@
     const s = Math.max(0, (now - d) / 1000);
     if (s < 45) return t("common.now");
     if (s < 3600) return t("common.m", { n: Math.round(s / 60) });
-    if (s < 86400 && d.getDate() === now.getDate()) return d.toLocaleTimeString(loc(), { hour: "numeric", minute: "2-digit" });
+    if (s < 86400 && d.getDate() === now.getDate()) return fmtDate(d, "hm", { hour: "numeric", minute: "2-digit" });
     if (s < 172800) return t("common.yesterday");
-    return d.toLocaleDateString(loc(), { month: "short", day: "numeric" });
+    return fmtDate(d, "md", { month: "short", day: "numeric" });
   }
   // A past moment said as part of a sentence ("{when}更新しました", "updated {when}"): the language files carry the
   // particle with each form, so Japanese reads たった今 / 5分前に / 14:30に / 昨日 instead of "今に".
@@ -97,13 +245,13 @@
     const s = Math.max(0, (now - d) / 1000);
     if (s < 45) return t("when.now");
     if (s < 3600) return t("when.min", { n: Math.max(1, Math.round(s / 60)) });
-    if (s < 86400 && d.getDate() === now.getDate()) return t("when.time", { time: d.toLocaleTimeString(loc(), { hour: "numeric", minute: "2-digit" }) });
+    if (s < 86400 && d.getDate() === now.getDate()) return t("when.time", { time: fmtDate(d, "hm", { hour: "numeric", minute: "2-digit" }) });
     if (s < 172800) return t("when.yesterday");
-    return t("when.date", { date: d.toLocaleDateString(loc(), { month: "short", day: "numeric" }) });
+    return t("when.date", { date: fmtDate(d, "md", { month: "short", day: "numeric" }) });
   }
   function clockTime(iso) {
     if (!iso) return "";
-    return new Date(iso).toLocaleTimeString(loc(), { hour: "numeric", minute: "2-digit" });
+    return fmtDate(new Date(iso), "hm", { hour: "numeric", minute: "2-digit" });
   }
   function dur(sec) {
     sec = Math.max(0, Math.round(sec || 0));
@@ -226,6 +374,7 @@
       if (body !== undefined || attempt > 2 || !(r.status >= 502 && r.status <= 504)) break;
       await new Promise((resolve) => setTimeout(resolve, 400 * attempt));
     }
+    if (r.status === 401 || r.status === 403) clearLocalCache();
     let j = {};
     try { j = await r.json(); } catch (e) { j = {}; }
     if (!r.ok || j.ok === false) {
@@ -233,7 +382,54 @@
       err.status = r.status; err.need = j.need; err.code = j.error_code; err.vars = j.error_vars || {};
       throw err;
     }
+    if (body !== undefined) dropCached(path);      // a change: the next visit must not paint the old answer first
     return j;
+  }
+  function dropCached(path) {
+    const base = String(path).split("?")[0];
+    try { for (const k of Array.from(swrCache.keys())) if (k.split("?")[0] === base || k.startsWith(base + "/")) swrCache.delete(k); }
+    catch (e) { /* not set up yet */ }
+  }
+
+  // Screens that fetch when they open (a bot's inside view, its memory, Settings lists, what a bot is doing) paint the
+  // last answer at once and paint again only if the PC's answer differs. On a phone every move between screens waited
+  // a round trip for these (2026-12-15). Kept in memory only, and emptied with the device cache on 401/403.
+  const swrCache = new Map();
+  function swr(path, apply, onError) {
+    const hit = swrCache.get(path);
+    if (hit) { try { apply(hit.data, true); } catch (e) { console.error(e); } }
+    return api(path).then((j) => {
+      const s = JSON.stringify(j);
+      if (hit && hit.s === s) return j;
+      swrCache.delete(path);
+      swrCache.set(path, { s, data: j });
+      if (swrCache.size > 60) swrCache.delete(swrCache.keys().next().value);
+      apply(j, false);
+      return j;
+    }).catch((e) => { if (!hit && onError) onError(e); });
+  }
+
+  // Conditional GET using ETag / If-None-Match so unchanged state returns 304 Not Modified (0 body bytes).
+  async function apiEtag(path, etag) {
+    const headers = etag ? { "If-None-Match": etag } : undefined;
+    const opt = { cache: "no-store", credentials: "same-origin", ...(headers ? { headers } : {}) };
+    let r;
+    for (let attempt = 1; ; attempt++) {
+      r = await fetch(path, opt);
+      if (attempt > 2 || !(r.status >= 502 && r.status <= 504)) break;
+      await new Promise((resolve) => setTimeout(resolve, 400 * attempt));
+    }
+    const hdrVer = (r.headers && r.headers.get && r.headers.get("X-SnapLab-Version")) || null;
+    if (r.status === 304) return { notModified: true, etag: (r.headers && r.headers.get && r.headers.get("ETag")) || etag, version: hdrVer, data: null };
+    if (r.status === 401 || r.status === 403) clearLocalCache();
+    let j = {};
+    try { j = await r.json(); } catch (e) { j = {}; }
+    if (!r.ok || j.ok === false) {
+      const err = new Error(j.error || ("HTTP " + r.status));
+      err.status = r.status; err.need = j.need; err.code = j.error_code; err.vars = j.error_vars || {};
+      throw err;
+    }
+    return { notModified: false, etag: (r.headers && r.headers.get && r.headers.get("ETag")) || null, version: hdrVer, data: j };
   }
 
   function toast(text, kind) {
@@ -284,28 +480,53 @@
     }
   }
 
-  let es = null, esRetry = 1000;
+  let es = null, esRetry = 250, esTimer = null, esGraceTimer = null;
+  function scheduleReconnect(delay) {
+    if (esTimer) clearTimeout(esTimer);
+    esTimer = setTimeout(() => { esTimer = null; if (!es && !S.connected) connect(); }, delay);
+  }
   function connect() {
+    if (esTimer) { clearTimeout(esTimer); esTimer = null; }
+    if (esGraceTimer) { clearTimeout(esGraceTimer); esGraceTimer = null; }
     if (es) es.close();
-    es = new EventSource("/api/events");
-    es.addEventListener("hello", () => {
+    if (!S.wasConnected && !S.connected) {
+      esGraceTimer = setTimeout(() => { esGraceTimer = null; if (!S.connected) { S.connFailed = true; paintHealth(); } }, 4000);
+    }
+    const qs = S.busBoot && S.busSeq != null
+      ? "?boot=" + encodeURIComponent(S.busBoot) + "&since=" + encodeURIComponent(String(S.busSeq))
+      : "";
+    es = new EventSource("/api/events" + qs);
+    es.addEventListener("hello", (e) => {
+      let info = {};
+      try { info = JSON.parse((e && e.data) || "{}"); } catch (_) {}
+      if (info.boot) S.busBoot = info.boot;
+      if (typeof info.seq === "number") S.busSeq = info.seq;
+      if (esGraceTimer) { clearTimeout(esGraceTimer); esGraceTimer = null; }
+      S.connFailed = false;
       if (!S.connected) {
         const again = S.wasConnected;
-        S.connected = true; S.wasConnected = true; esRetry = 1000; setConn(true);
-        // After a lost connection, catch up without rebuilding a field the user may be typing in.
-        if (again) { S.live = {}; redraw(); }
+        S.connected = true; S.wasConnected = true; esRetry = 250; setConn(true);
+        // If the server replayed every event since our last seq (info.synced === true), state is already
+        // up to date without re-downloading /api/bootstrap or the open room. Otherwise fall back to load().
+        if (again && !info.synced) {
+          load().then((changed) => { S.live = {}; if (changed !== false) redraw(); })
+            .catch((err) => { if (err && (err.status === 401 || err.status === 403)) notPaired(); });
+        }
       }
     });
-    es.onmessage = (m) => { let ev; try { ev = JSON.parse(m.data); } catch (e) { return; } onEvent(ev); };
+    es.onmessage = (m) => {
+      let ev;
+      try { ev = JSON.parse(m.data); } catch (e) { return; }
+      if (typeof ev.seq === "number") S.busSeq = ev.seq;
+      onEvent(ev);
+    };
     es.onerror = () => {
+      if (esGraceTimer) { clearTimeout(esGraceTimer); esGraceTimer = null; }
+      S.connFailed = true;
       setConn(false);
       S.connected = false;
-      es.close(); es = null;
-      setTimeout(async () => {
-        try { await load(); }
-        catch (e) { if (e.status === 401) { notPaired(); return; } /* else stay offline and try again */ }
-        connect();
-      }, esRetry);
+      if (es) { es.close(); es = null; }
+      scheduleReconnect(esRetry);
       esRetry = Math.min(esRetry * 2, 15000);
     };
   }
@@ -313,21 +534,24 @@
     document.body.classList.toggle("offline", !ok);
     paintHealth();
   }
+  window.addEventListener("online", () => { if (!S.connected) { esRetry = 250; connect(); } });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && !S.connected && S.wasConnected) { esRetry = 250; connect(); } });
 
   // ------------------------------------------------------------------ state
 
-  async function load() {
-    // Both requests leave at once: on a phone far from the PC every extra round trip shows at start-up.
-    const [j, faces] = await Promise.all([api("/api/bootstrap"), S.avatars ? null : api("/avatars/avatars.json")]);
-    if (faces) S.avatars = faces;
+  function applyBootstrap(j, fromCache) {
     S.settings = j.settings; S.bots = j.bots; S.rooms = j.rooms; S.projects = j.projects; S.sessions = j.sessions;
+    S.sessionsTotal = j.sessions_total != null ? j.sessions_total : (j.sessions || []).length;
+    S.sessionsHasMore = !!j.sessions_has_more;
     S.questions = j.questions; S.harnesses = j.harnesses; S.dashboard = j.dashboard; S.usage = j.usage; S.activity = j.activity;
     S.push = j.push; S.device = j.device; S.version = j.version; S.palette = j.palette; S.tones = j.tones;
     S.models = j.models || []; S.routing = j.routing || {}; S.toolLabels = j.tool_labels || {}; S.status = j.status || S.status;
     S.background = j.background || null; S.tasks = j.tasks || []; S.search = j.search || null; S.decisionWatch = j.decision_watch || null;
     S.formerBots = j.former_bots || [];
     S.archivedBots = j.archived_bots || [];
-    if (window.SnapSpaces) window.SnapSpaces.setList(j.spaces || []);
+    S._boot = j;
+    S.spacesList = j.spaces || [];
+    if (window.SnapSpaces) window.SnapSpaces.setList(S.spacesList);
     S.busy = new Set(j.busy_rooms || []);
     EXT.load.forEach((fn) => fn(j));
     applyTheme();
@@ -335,6 +559,30 @@
     // Before onboarding, keep the language chosen on the setup page (or the browser's), so it is not asked twice.
     if (!S.settings.onboarded) S.lang = window.snapBrowserLang();
     document.documentElement.lang = S.lang; window.snapRememberLang(S.lang);
+    if (!fromCache && j.web_version && window.snapCheckVersion) window.snapCheckVersion(j.web_version);
+  }
+
+  async function load(opts) {
+    const avatarsUrl = assetUrl("avatars.json", "/avatars/avatars.json");
+    // Both requests leave at once; on warm start avatars.json comes straight from SW/HTTP cache (0 bytes).
+    const needFaces = !S.avatars;
+    const [res, faces] = await Promise.all([
+      apiEtag("/api/bootstrap?sessions=30", opts && opts.force ? null : S.bootstrapEtag),
+      needFaces ? fetch(avatarsUrl, { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : null)).catch(() => null) : null,
+    ]);
+    if (faces) { S.avatars = faces; cacheSet("avatars", faces); }
+    if (res.notModified) {
+      if (res.version && window.snapCheckVersion) window.snapCheckVersion(res.version);
+      return false;
+    }
+    const j = res.data;
+    S.bootstrapEtag = res.etag;
+    if (j.settings && j.settings.lang && window.snapLoadLang) await window.snapLoadLang(j.settings.lang, APP_VERSION);
+    applyBootstrap(j);
+    if (j.device && j.device.id) {
+      if (res.etag) writeBootEtag(res.etag);
+      cacheSet("bootstrap", { etag: res.etag, data: j, savedAt: Date.now() });
+    }
     return j;
   }
 
@@ -497,6 +745,7 @@
   window.addEventListener("hashchange", () => { activeSheets.slice().reverse().forEach((sh) => sh.close()); S.route = parseRoute(); render(); });
   if (navigator.serviceWorker) navigator.serviceWorker.addEventListener("message", (e) => {
     if (e.data && e.data.type === "open" && e.data.url) { const u = new URL(e.data.url); if (u.hash) location.hash = u.hash; }
+    if (e.data && e.data.type === "auth-revoked") { clearLocalCache(); notPaired(); }
   });
 
   // ------------------------------------------------------------------ shell
@@ -507,7 +756,7 @@
     if (!b) return h("span", { class: "av " + (size || "") }, "?");
     const face = S.avatars && S.avatars.avatars.find((f) => f.id === b.avatar);
     const src = face ? "/avatars/" + face.files[size === "xl" ? "256" : "96"]
-      : /^upload-[0-9a-f]{64}\.(png|jpg|webp)$/.test(b.avatar || "") ? "/api/avatars/" + b.avatar : "";
+      : /^upload-[0-9a-f]{64}\.(png|jpg|webp)$/.test(b.avatar || "") ? "/api/avatars/" + b.avatar + "?s=" + (size === "xl" ? 256 : 96) : "";
     const el = h("span", { class: "av " + (size || "") + (src ? " has-face" : ""), style: { "--c": b.color || "#E0182D" }, title: b.name },
       src ? h("img", { class: "avatar-image", src, alt: "", onerror: () => { el.classList.remove("has-face"); $(".avatar-image", el).remove(); el.prepend(document.createTextNode(b.initials || "?")); } }) : b.initials || "?");
     if (b.orchestrator) el.appendChild(h("span", { class: "avatar-lead", "aria-label": t("bots.orchestrator") }, h("img", { src: "/logo.png", alt: "" })));
@@ -632,7 +881,7 @@
   // ------------------------------------------------------------------ connection band (F18)
 
   function healthLevel() {
-    if (!S.connected) return "bad";
+    if (!S.connected && (S.wasConnected || S.connFailed)) return "bad";
     return (S.status && S.status.level) || "ok";
   }
   function healthDot() {
@@ -886,6 +1135,10 @@
     if (r.name !== "browser") closeBrowserStream();
     if (r.name !== "space" && window.SnapSpaces) window.SnapSpaces.leave();      // Spaces (web/spaces.js)
     document.body.classList.toggle("in-room", r.name === "room");
+    // Lazy-load teamwork.js on first visit to screens that use it (keeps Home cold start smaller).
+    if (!window.snapExt && ["skills", "people", "teamwork", "bot", "dashboard"].includes(r.name)) {
+      ensureScript("teamwork.js").then((ok) => { if (ok && window.snapExt && S.route.name === r.name && !typingIn($("#app"))) render(); });
+    }
     switch (r.name) {
       case "spaces": if (window.SnapSpaces) return window.SnapSpaces.renderList(); break;
       case "space": if (window.SnapSpaces) return window.SnapSpaces.renderSpace(r.id); break;
@@ -1828,7 +2081,7 @@
         h("p", { class: "ob-label" }, t("lang.pick")),
         h("div", { class: "lang-cards" },
           window.snapLangs().map(({ code, name, hello }) =>
-            h("button", { class: "lang-card" + (ob.lang === code ? " on" : ""), type: "button", onclick: () => { ob.lang = code; ob.step = 1; renderOnboarding(); } },
+            h("button", { class: "lang-card" + (ob.lang === code ? " on" : ""), type: "button", onclick: async () => { if (window.snapLoadLang) await window.snapLoadLang(code, APP_VERSION); ob.lang = code; ob.step = 1; renderOnboarding(); } },
               h("span", { class: "lang-hello" }, hello), h("span", { class: "lang-name" }, name), icon("right"))))));
       return;
     }
@@ -2017,6 +2270,10 @@
   async function renderRoom(id) {
     const room = S.rooms.find((r) => r.id === id);
     if (!room) { go("#/chats"); return; }
+    // Kick off the IndexedDB read and the network request immediately so they overlap with building the room DOM.
+    const savedPromise = S.msgs[id] ? null : cacheGet("room:" + id);
+    const finished = S.fetching[id] = new Set();
+    const netPromise = apiEtag("/api/rooms/" + id + "/messages?limit=" + ROOM_PAGE_SIZE + "&compact=1", S.roomEtag[id] || null);
     const b = room.kind === "dm" ? bot(room.bots[0]) : null;
     const titleEl = h("button", { class: "room-title", type: "button", "aria-label": t("inside.open"),
       onclick: () => (b ? go("#/bot/" + b.id + "?room=" + room.id) : membersSheet(room)) }, b ? avatar(b, "sm") : groupAvatar(room),
@@ -2037,42 +2294,108 @@
     composer.dropOn(main);
     // Images load after the first scroll to the end and push the newest messages down behind the composer.
     // While the reader is at the end, stay at the end as each image arrives.
-    let stick = true;
-    main.addEventListener("scroll", () => { stick = nearBottom(); }, { passive: true });
+    let stick = true, loadingOlder = false;
+    main.addEventListener("scroll", () => {
+      stick = nearBottom();
+      if (!loadingOlder && S.roomMore[id] && main.scrollTop < 120 && S.msgs[id] && S.msgs[id].length) {
+        loadingOlder = true;
+        loadOlderMessages(id).finally(() => { loadingOlder = false; });
+      }
+    }, { passive: true });
     log.addEventListener("load", (e) => { if (stick && e.target && e.target.tagName === "IMG") scrollEnd(true); }, true);
     if (caret) { try { composer.ta.focus({ preventScroll: true }); composer.ta.setSelectionRange(caret[0], caret[1]); } catch (e) { /* ignore */ } }
     log.appendChild(h("div", { class: "log-pad" }));
-    const cached = S.msgs[id];
-    if (cached) paintRoom(cached);
+    let painted = false;
+    if (S.msgs[id]) {
+      paintRoom(S.msgs[id]);
+      painted = true;
+    } else if (savedPromise) {
+      const saved = await savedPromise;
+      if (saved && Array.isArray(saved.messages) && roomEls && roomEls.id === id && !S.msgs[id]) {
+        S.msgs[id] = saved.messages;
+        S.roomMore[id] = !!saved.has_more;
+        if (saved.etag) S.roomEtag[id] = saved.etag;
+        paintRoom(saved.messages);
+        painted = true;
+      }
+    }
     if (S.prefill) {
       const ta = composer.ta;
       if (!ta.value.trim()) { ta.value = S.prefill; ta.dispatchEvent(new Event("input")); }      // never over a saved draft
       S.prefill = null;
     }
-    await refreshRoom(id);
+    await refreshRoom(id, painted, netPromise, finished);
   }
 
-  // Fetch a room's messages again and redraw only its log (after a lost connection, for example): the composer
-  // and what is being typed in it stay as they are.
-  async function refreshRoom(id) {
+  const ROOM_PAGE_SIZE = 30;
+  function roomSig(msgs, liveMap) {
+    const last = msgs && msgs.length ? msgs[msgs.length - 1] : null;
+    const liveKeys = Object.keys(liveMap || {}).sort().join(",");
+    return (msgs ? msgs.length : 0) + ":" + (msgs && msgs[0] ? msgs[0].id : "") + ":" + (last ? last.id + "|" + (last.text || "").length + "|" + (last.status || "") : "") + ":" + liveKeys;
+  }
+
+  // Fetch a room's latest messages (compact, ETag-conditional) and redraw only when changed.
+  async function refreshRoom(id, alreadyPainted, preflight, preFinished) {
     // Replies that finish while the snapshot is on its way arrive as message.done first; the older snapshot
     // must not turn them back into "still writing" (that left a thinking bubble and the stop button forever).
-    const finished = S.fetching[id] = new Set();
+    const finished = preFinished || (S.fetching[id] = new Set());
     try {
-      const j = await api("/api/rooms/" + id + "/messages");
+      const prevSig = alreadyPainted ? roomSig(S.msgs[id], S.live[id]) : "";
+      const res = await (preflight || apiEtag("/api/rooms/" + id + "/messages?limit=" + ROOM_PAGE_SIZE + "&compact=1", S.roomEtag[id] || null));
       if (S.fetching[id] === finished) delete S.fetching[id];
-      const known = new Map((S.msgs[id] || []).map((m) => [m.id, m]));
-      S.msgs[id] = j.messages.map((m) => (finished.has(m.id) && known.has(m.id) ? known.get(m.id) : m));
-      for (const m of known.values()) if (finished.has(m.id) && !S.msgs[id].some((x) => x.id === m.id)) S.msgs[id].push(m);
+      if (res.notModified) {
+        if (roomEls && roomEls.id === id) {
+          if (!alreadyPainted && S.msgs[id]) paintRoom(S.msgs[id]);
+          setBusy(S.busy.has(id));
+        }
+        return;
+      }
+      const j = res.data;
+      S.roomEtag[id] = res.etag;
+      const existing = S.msgs[id] || [];
+      const known = new Map(existing.map((m) => [m.id, m]));
+      const fresh = j.messages.map((m) => (finished.has(m.id) && known.has(m.id) ? known.get(m.id) : m));
+      // Preserve any older messages the user already scrolled back to load above the newest page.
+      const freshIds = new Set(fresh.map((m) => m.id));
+      const olderKept = existing.length > ROOM_PAGE_SIZE ? existing.filter((m) => !freshIds.has(m.id) && fresh[0] && String(m.ts || "") <= String(fresh[0].ts || "")) : [];
+      const merged = olderKept.concat(fresh);
+      for (const m of known.values()) if (finished.has(m.id) && !merged.some((x) => x.id === m.id)) merged.push(m);
+      S.msgs[id] = merged;
+      if (!olderKept.length) S.roomMore[id] = !!j.has_more;
       const before = S.live[id] || {};
       S.live[id] = {};
-      j.live.filter((m) => !finished.has(m.id)).forEach((m) => { S.live[id][m.id] = Object.assign({ _t0: Date.parse(m.ts) || Date.now() }, before[m.id] || {}, m); });
+      (j.live || []).filter((m) => !finished.has(m.id)).forEach((m) => { S.live[id][m.id] = Object.assign({ _t0: Date.parse(m.ts) || Date.now() }, before[m.id] || {}, m); });
       const writing = j.busy && (Object.keys(S.live[id]).length > 0 || !finished.size);
       if (writing) S.busy.add(id); else S.busy.delete(id);
+      if (S.device && S.device.id) {
+        cacheSet("room:" + id, { etag: res.etag, messages: fresh.slice(-ROOM_PAGE_SIZE), has_more: !!j.has_more, savedAt: Date.now() });
+      }
       if (!roomEls || roomEls.id !== id) return;
-      paintRoom(j.messages);
+      const nextSig = roomSig(merged, S.live[id]);
+      if (!alreadyPainted || nextSig !== prevSig) paintRoom(merged);
       setBusy(S.busy.has(id));
     } catch (e) { if (S.fetching[id] === finished) delete S.fetching[id]; fail(e); }
+  }
+
+  async function loadOlderMessages(id) {
+    const list = S.msgs[id] || [];
+    if (!list.length || !S.roomMore[id]) return;
+    const firstId = list[0].id;
+    const btn = roomEls && roomEls.id === id ? $(".load-older", roomEls.log) : null;
+    if (btn) btn.disabled = true;
+    try {
+      const j = await api("/api/rooms/" + id + "/messages?limit=40&compact=1&before=" + encodeURIComponent(firstId));
+      const older = j.messages || [];
+      S.roomMore[id] = !!j.has_more;
+      if (!older.length) { if (btn) btn.remove(); return; }
+      const seen = new Set(list.map((m) => m.id));
+      const add = older.filter((m) => !seen.has(m.id));
+      S.msgs[id] = add.concat(list);
+      if (!roomEls || roomEls.id !== id) return;
+      const main = roomEls.main, prevH = main.scrollHeight, prevTop = main.scrollTop;
+      paintRoom(S.msgs[id], { keepScroll: true });
+      main.scrollTop = prevTop + (main.scrollHeight - prevH);
+    } catch (e) { if (btn) btn.disabled = false; fail(e); }
   }
 
   function membersSheet(room) {
@@ -2108,21 +2431,27 @@
     });
   }
 
-  function paintRoom(messages) {
+  function paintRoom(messages, opts) {
     const log = roomEls.log;
+    const frag = document.createDocumentFragment ? document.createDocumentFragment() : log;
     log.innerHTML = "";
-    log.appendChild(h("div", { class: "log-pad" }));
+    frag.appendChild(h("div", { class: "log-pad" }));
+    if (S.roomMore[roomEls.id] && messages.length) {
+      frag.appendChild(h("button", { class: "btn ghost small load-older", type: "button",
+        onclick: () => loadOlderMessages(roomEls.id) }, t("room.older") !== "room.older" ? t("room.older") : t("msg.more")));
+    }
     const room0 = S.rooms.find((r) => r.id === roomEls.id) || {};
-    if (!messages.length) log.appendChild(room0.kind === "group" ? groupIntro(room0) : h("p", { class: "empty" }, t("room.empty")));
+    if (!messages.length) frag.appendChild(room0.kind === "group" ? groupIntro(room0) : h("p", { class: "empty" }, t("room.empty")));
     let lastDay = "";
     messages.forEach((m) => {
       const day = (m.ts || "").slice(0, 10);
-      if (day && day !== lastDay) { log.appendChild(h("div", { class: "day" }, new Date(m.ts).toLocaleDateString(loc(), { weekday: "short", month: "short", day: "numeric" }))); lastDay = day; }
-      log.appendChild(messageEl(m));
+      if (day && day !== lastDay) { frag.appendChild(h("div", { class: "day" }, fmtDate(new Date(m.ts), "wmd", { weekday: "short", month: "short", day: "numeric" }))); lastDay = day; }
+      frag.appendChild(messageEl(m));
     });
-    Object.values(S.live[roomEls.id] || {}).forEach((m) => log.appendChild(messageEl(m)));
-    if (messages.length === 1 && messages[0].role === "bot" && !Object.keys(S.live[roomEls.id] || {}).length) log.appendChild(suggestions());
-    scrollEnd(true);
+    Object.values(S.live[roomEls.id] || {}).forEach((m) => frag.appendChild(messageEl(m)));
+    if (messages.length === 1 && messages[0].role === "bot" && !Object.keys(S.live[roomEls.id] || {}).length) frag.appendChild(suggestions());
+    if (frag !== log) log.appendChild(frag);
+    if (!opts || !opts.keepScroll) scrollEnd(true);
   }
   function summarySheet(room) {
     const body = h("div", { class: "summary-body md" }, "…");
@@ -2348,10 +2677,25 @@
     const b = bot(m.bot) || (S.archivedBots || []).find((x) => x.id === m.bot) || (S.formerBots || []).find((x) => x.id === m.bot) || { name: "Bot", color: "#888", initials: "?" };
     const room = S.rooms.find((r) => r.id === m.room) || (roomEls && S.rooms.find((r) => r.id === roomEls.id));
     const streaming = m.status === "streaming";
-    const think = h("details", { class: "think" + (m.thinking ? " has" : "") + (streaming ? "" : " settled") },
+    const hasThink = !!(m.thinking || m.has_thinking || (m.thinking_len > 0));
+    const thinkBody = h("div", { class: "think-text" }, m.thinking ? m.thinking.slice(-4000) : (hasThink && !streaming ? "…" : ""));
+    const think = h("details", { class: "think" + (hasThink ? " has" : "") + (streaming ? "" : " settled") },
       h("summary", {}, icon("brain"), h("span", { class: "think-label" }, streaming && !m.text ? t("msg.thinking") : t("msg.thought", { t: dur(Math.max(1, thinkSecs(m))) })),
         streaming && !m.text ? h("span", { class: "dots" }, h("i"), h("i"), h("i")) : null, icon("chevron", "think-chev")),
-      h("div", { class: "think-text" }, (m.thinking || "").slice(-4000)));
+      thinkBody);
+    if (hasThink && !m.thinking && !streaming && think.addEventListener) {
+      let fetched = false;
+      think.addEventListener("toggle", () => {
+        if (!think.open || fetched || m.thinking) return;
+        fetched = true;
+        const rid = m.room || (roomEls && roomEls.id);
+        if (!rid || !m.id) return;
+        api("/api/rooms/" + rid + "/messages/" + m.id + "/thinking").then((j) => {
+          m.thinking = j.thinking || "";
+          thinkBody.textContent = m.thinking.slice(-4000);
+        }).catch(() => { fetched = false; });
+      });
+    }
     if (!streaming && m.text) think.dataset.done = "1";
     const body = h("div", { class: "bubble-body", html: m.text ? md(m.text) : "" });
     if (streaming && m.text) placeCaret(body);
@@ -2364,7 +2708,7 @@
         showName ? h("div", { class: "msg-name", style: { color: b.color } }, b.name) : null,
         m.bot_conversation ? h("div", { class: "bot-chat-label" }, icon("users"),
           m.to_bots && m.to_bots.length ? t("msg.to_bots", { names: m.to_bots.map((id) => (bot(id) || {}).name || id).join(", ") }) : t("msg.bot_conversation")) : null,
-        (m.thinking || streaming) ? think : null,
+        (hasThink || streaming) ? think : null,
         toolsEl(m),
         h("div", { class: "bubble" + (m.text ? "" : " empty-bubble") + (m.needs_you ? " needs" : "") }, body),
         attachmentsEl(m),
@@ -2402,7 +2746,7 @@
   function thinkSecs(m) {
     if (m.status === "streaming") return ((m._tFirstText || Date.now()) - (m._t0 || Date.now())) / 1000;
     if (m.thinking_s) return m.thinking_s;
-    return Math.max(1, Math.round((m.thinking || "").length / 160));
+    return Math.max(1, Math.round(((m.thinking || "").length || m.thinking_len || 0) / 160));
   }
 
   function fieldValue(v) {
@@ -2770,13 +3114,14 @@
     S.projects.slice().sort((a, b) => String(b.last || "").localeCompare(String(a.last || ""))).forEach((p) => {
       const owner = bot(p.bot);
       const ss = S.sessions.filter((s) => s.project === p.id);
-      const last = ss[0];
+      const count = p.sessions != null ? p.sessions : ss.length;
+      const lastStatus = (ss[0] && ss[0].status) || p.last_status;
       list.appendChild(h("a", { class: "card proj", href: "#/project/" + p.id },
         h("div", { class: "proj-head" }, h("span", { class: "proj-ic" }, icon("folder")), h("div", { class: "proj-title" }, p.name), p.running ? h("span", { class: "status st-running" }, h("span", { class: "pulse-dot" }), t("projects.running", { n: p.running })) : null),
         p.description ? h("p", { class: "proj-desc" }, p.description) : null,
         h("div", { class: "proj-foot" }, owner ? h("span", { class: "who" }, avatar(owner, "xs"), owner.name) : null,
-          h("span", { class: "muted" }, ss.length === 1 ? t("projects.session1", { n: ss.length }) : t("projects.sessions", { n: ss.length })),
-          last ? statusPill(last.status) : null, h("span", { class: "muted right" }, relTime(p.last)))));
+          h("span", { class: "muted" }, count === 1 ? t("projects.session1", { n: count }) : t("projects.sessions", { n: count })),
+          lastStatus ? statusPill(lastStatus) : null, h("span", { class: "muted right" }, relTime(p.last)))));
     });
     body.appendChild(list);
     screen({ back: "#/dashboard", title: t("projects.title"), tab: "dashboard", cls: "projects" }, body, S.projects.length ? fab(t("projects.new"), "plus", newProjectSheet) : null);
@@ -2818,6 +3163,13 @@
       ss.length ? h("div", { class: "sess-list" }, ss.map(sessionRow)) : h("p", { class: "empty" }, t("project.nosessions")));
     screen({ back: "#/projects", title: p.name, tab: "dashboard", actions: [h("button", { class: "icon-btn", "aria-label": t("project.edit"), onclick: () => editProjectSheet(p) }, icon("edit"))] }, body);
     loadBrief(p);
+    if (S.sessionsHasMore && !S.projectSessionsLoaded[p.id] && (p.sessions || 0) > ss.length) {
+      S.projectSessionsLoaded[p.id] = true;
+      api("/api/sessions?project=" + encodeURIComponent(p.id) + "&limit=200").then((j) => {
+        (j.sessions || []).forEach((s) => upsert(S.sessions, s));
+        if (S.route.name === "project" && S.route.id === p.id) renderProject(p.id);
+      }).catch(() => { delete S.projectSessionsLoaded[p.id]; });
+    }
   }
 
   async function loadBrief(p) {
@@ -3191,7 +3543,7 @@
         return h("div", { class: "agenda-day" }, h("h3", {}, t(i ? "home.tomorrow" : "home.today")),
           items.length ? h("div", { class: "time-strip" }, items.map(({ tk, at }) => h("button", { class: "time-stop", type: "button",
             onclick: () => sheet(tk.title, taskRow(tk, () => api("/api/tasks").then((j) => { S.tasks = j.tasks; activeSheets[activeSheets.length - 1]?.close(); render(); }))) },
-            h("time", { datetime: at.toISOString() }, at.toLocaleTimeString(loc(), { hour: "2-digit", minute: "2-digit" })),
+            h("time", { datetime: at.toISOString() }, fmtDate(at, "hm2", { hour: "2-digit", minute: "2-digit" })),
             h("span", { class: "time-node" }, avatar(bot(tk.bot), "xs")), h("span", {}, tk.title)))) : h("p", { class: "agenda-empty" }, t("home.schedule.empty")));
       }));
   }
@@ -3257,17 +3609,35 @@
     sheet(t("dash.card.closedTitle"), [h("p", { class: "lead-text" }, t("dash.card.closedHint")), list]);
   }
 
+  let loadingMoreSessions = false;
+  async function loadMoreSessions() {
+    if (loadingMoreSessions || !S.sessionsHasMore) return;
+    loadingMoreSessions = true;
+    try {
+      const j = await api("/api/sessions?offset=" + S.sessions.length + "&limit=60");
+      (j.sessions || []).forEach((s) => upsert(S.sessions, s));
+      if (j.total != null) S.sessionsTotal = j.total;
+      S.sessionsHasMore = !!j.has_more && S.sessions.length < S.sessionsTotal;
+      if (S.route.name === "dashboard" && !typingIn($("#app"))) renderDashboard();
+    } catch (e) { fail(e); }
+    finally { loadingMoreSessions = false; }
+  }
+
   function renderDashboard() {
     const work = S.sessions.filter((s) => ["running", "queued"].includes(s.status)).sort(byUrgency);
     const history = S.sessions.filter((s) => !["running", "queued"].includes(s.status)).sort(byUrgency);
+    const historyTotal = Math.max(history.length, (S.sessionsTotal || 0) - work.length);
+    const historyMore = S.sessionsHasMore ? h("button", { class: "btn ghost wide load-older", type: "button",
+      onclick: (e) => { e.currentTarget.disabled = true; loadMoreSessions(); } }, t("msg.more")) : null;
+    const historyFold = dashboardFold("history", "archive", t("dash.history", { n: historyTotal }),
+      h("div", { class: "sess-list" }, history.length ? history.map(sessionRow) : h("p", {}, t("dash.history.empty")), historyMore));
     const body = h("div", { class: "page dash" },
       h("div", { class: "dash-heading" }, h("h1", {}, t("dash.title"))),
       boardSection(),
       dashboardFold("projects", "folder", t("dash.projects.title"), projectsCard()),
       dashboardFold("work", "progress", t("dash.work.active", { n: work.length }),
         h("div", { class: "sess-list" }, work.length ? work.map(sessionRow) : h("p", {}, t("dash.work.empty")))),
-      dashboardFold("history", "archive", t("dash.history", { n: history.length }),
-        h("div", { class: "sess-list" }, history.length ? history.map(sessionRow) : h("p", {}, t("dash.history.empty")))),
+      historyFold,
       dashboardFold("tasks", "calendar", t("task.title"), h("div", {}, tasksCard(null) || h("p", {}, t("task.empty")),
         EXT.taskCards.map((fn) => fn(null)))),
       EXT.dash.map((fn) => fn(dashboardFold)),
@@ -3834,7 +4204,7 @@
     S.insideTasks = paintTasks;
     paintTasks();
     append(body, EXT.bot.map((fn) => fn(b)));
-    api("/api/bots/" + b.id + "/inside" + (roomId ? "?room=" + roomId : "")).then((j) => {
+    swr("/api/bots/" + b.id + "/inside" + (roomId ? "?room=" + roomId : ""), (j) => {
       if (S.route.name !== "bot" || S.route.id !== b.id) return;
       ctxHost.innerHTML = "";
       append(ctxHost, [h("div", { class: "card-h row" }, icon("eye"), h("span", {}, t("inside.sees"))), contextView(j.view, b, true)]);
@@ -3862,7 +4232,7 @@
       workHost.querySelectorAll(":scope > :not(.card-h)").forEach((x) => x.remove());
       workHost.appendChild(ss.length ? h("div", { class: "sess-list" }, ss.slice(0, 4).map(sessionRow)) : h("p", { class: "lead-text" }, t("inside.work.none")));
       if (j.archive) search.count(j.archive.records || 0, j.archive.index);
-    }).catch((e) => { ctxHost.appendChild(h("p", { class: "lead-text" }, e.message)); });
+    }, (e) => { ctxHost.appendChild(h("p", { class: "lead-text" }, e.message)); });
   }
 
   // Cleaning up what a bot is given (2026-11-16). Starting a chat afresh hides the messages so far, the room summary
@@ -4103,7 +4473,7 @@
         icon("users"), h("span", {}, t("bot.memory.shared"))),
       h("div", { class: "mem-add" }, addIn, addBtn),
       h("div", { class: "mem-foot" }, h("details", { class: "mem-raw" }, h("summary", {}, t("bot.memory.raw")), raw, rawSave), tidyBtn, clearBtn));
-    const load = () => api("/api/bots/" + b.id + "/memory").then((j) => { text = j.memory || ""; limit = j.limit || 0; paint(); }).catch(() => {});
+    const load = () => swr("/api/bots/" + b.id + "/memory", (j) => { text = j.memory || ""; limit = j.limit || 0; paint(); });
     S.memoryCard = { bot: b.id, load };
     return { el, load };
   }
@@ -4114,7 +4484,10 @@
     const n = S.settings.notify || {};
     const langSeg = h("div", { class: "seg" }, window.snapLangs().map(({ code, name }) =>
       h("button", { type: "button", class: S.lang === code ? "on" : "", onclick: async () => {
-        try { const j = await api("/api/settings", { lang: code }); S.settings = j.settings; S.lang = code; document.documentElement.lang = code; window.snapRememberLang(code); await load(); render(); } catch (e) { fail(e); }
+        try {
+          if (window.snapLoadLang) await window.snapLoadLang(code, APP_VERSION);
+          const j = await api("/api/settings", { lang: code }); S.settings = j.settings; S.lang = code; document.documentElement.lang = code; window.snapRememberLang(code); await load({ force: true }); render();
+        } catch (e) { fail(e); }
       } }, name)));
     const theme = S.settings.theme || "system";
     const iconSeg = h("div", { class: "seg" }, ["line", "soft3d"].map((style) => h("button", {
@@ -4143,7 +4516,7 @@
     const youSave = h("button", { class: "btn ghost", type: "button", onclick: async () => {
       try { const j = await api("/api/profile", { text: you.value }); you.value = j.text; youFit(); toast(t("settings.you.saved")); } catch (e) { fail(e); }
     } }, icon("check"), t("common.save"));
-    api("/api/profile").then((j) => { you.value = j.text || ""; youMax = j.limit || 0; you.dispatchEvent(new Event("input")); youFit(); }).catch(() => {});
+    swr("/api/profile", (j) => { if (document.activeElement === you) return; you.value = j.text || ""; youMax = j.limit || 0; you.dispatchEvent(new Event("input")); youFit(); });
     const jump = (id, key) => h("button", { type: "button", class: "chip", onclick: () => {
       const el = document.getElementById(id);
       if (!el) return;
@@ -4209,7 +4582,7 @@
         h("button", { class: "btn ghost small", type: "button", onclick: () => loginEditSheet(lg, paint) }, icon("edit"), t("logins.edit")),
         h("button", { class: "btn ghost small", type: "button", onclick: () => remove(lg) }, icon("trash"), t("logins.remove"))));
     paint = (rows) => list.replaceChildren(...(rows.length ? rows.map(row) : [h("p", { class: "hint" }, t("logins.none"))]));
-    api("/api/logins").then((j) => paint(j.logins || [])).catch(() => paint([]));
+    swr("/api/logins", (j) => paint(j.logins || []), () => paint([]));
     return h("div", { class: "card form", id: "set-logins" }, h("h3", { class: "card-h" }, icon("shield"), t("logins.title")),
       h("p", { class: "hint" }, t("logins.body")), list,
       h("button", { class: "btn ghost logins-add", type: "button", onclick: () => loginEditSheet(null, paint) }, icon("plus"), t("logins.add")));
@@ -4271,7 +4644,7 @@
     const list = h("div", { class: "obc-list" }, h("p", { class: "hint" }, h("span", { class: "spinner" })));
     const paint = (rows) => list.replaceChildren(...(rows.length ? rows.slice(0, 30).map((d) => outboundRow(d, () => load()))
       : [h("p", { class: "hint" }, t("outbound.none"))]));
-    const load = () => api("/api/outbound").then((j) => paint(j.decisions || [])).catch(() => paint([]));
+    const load = () => swr("/api/outbound", (j) => paint(j.decisions || []), () => paint([]));
     load();
     S.outboundPaint = paint;
     return h("div", { class: "card form", id: "set-outbound" }, h("h3", { class: "card-h" }, icon("send"), t("outbound.title")),
@@ -4865,7 +5238,10 @@
   function advancedCard() {
     const list = h("div", { class: "cli-list" }, h("p", { class: "hint" }, h("span", { class: "spinner" })));
     let paint, viaPhone = false;
-    const refresh = async (fresh) => { try { const j = await api("/api/cli" + (fresh ? "?fresh=1" : "")); viaPhone = j.via_phone; paint(j.apps); } catch (e) { fail(e); } };
+    const refresh = async (fresh) => {
+      if (fresh) { try { const j = await api("/api/cli?fresh=1"); viaPhone = j.via_phone; paint(j.apps); } catch (e) { fail(e); } return; }
+      await swr("/api/cli", (j) => { viaPhone = j.via_phone; paint(j.apps); }, fail);
+    };
     const step = (a, which, command) => {
       if (a.can_open && !viaPhone) return h("div", { class: "cli-step" }, h("button", { class: "btn ghost", type: "button", onclick: async () => {
         try { await api("/api/cli", { action: "open", app: a.id, step: which }); toast(t("cli.opened")); } catch (e) { fail(e); }
@@ -4987,36 +5363,128 @@
       h("h1", {}, t("err.notpaired")), h("p", {}, t("err.notpaired.body")))));
   }
 
-  // Spaces (web/spaces.js, loaded before this file) draw with the same helpers.
-  if (window.SnapSpaces) window.SnapSpaces.init({
+  // Spaces (web/spaces.js, loaded before or after this file) draw with the same helpers.
+  const spacesHelpers = {
     S, h, icon, t, api, toast, fail, sheet, confirmSheet, field, avatar, bot, relTime, whenAt,
     screen: (...a) => screen(...a), widgetEl: (w) => widgetEl(w), fab: (...a) => fab(...a), go: (x) => go(x),
     render: () => render(), typing: () => typingIn($("#app")),
-  });
+  };
+  window._snapSpacesHelpers = spacesHelpers;
+  if (window.SnapSpaces) window.SnapSpaces.init(spacesHelpers);
+
+  function registerSW() {
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).catch(() => {});
+  }
 
   async function start() {
-    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).catch(() => {});
     S.route = parseRoute();
-    // The phone may still be joining the network: keep trying (a little slower each time) instead of stopping.
-    for (let wait = 1000; ; wait = Math.min(wait * 2, 15000)) {
-      try { await load(); break; }
-      catch (e) {
-        if (e.status === 401) return notPaired();
-        $("#app").innerHTML = "";
-        $("#app").appendChild(h("main", { class: "gate" }, h("div", { class: "gate-card" }, h("img", { class: "gate-logo", src: "/logo.png", alt: "" }),
-          h("h1", {}, t("err.generic")), h("p", {}, e.message), h("p", { class: "hint" }, h("span", { class: "spinner" }), " " + t("err.retrying")))));
-        await new Promise((r) => setTimeout(r, wait));
-      }
+    // Overlap IndexedDB read with network revalidation + SSE connect:
+    // - On a warm device, localStorage holds the opaque bootstrap ETag (zero private data, cleared on 401/403),
+    //   so /api/bootstrap (If-None-Match -> 304) and /api/events leave immediately without waiting for cold IDB open.
+    // - On a cold device, /api/bootstrap leaves immediately instead of blocking on an empty IDB open, and SW
+    //   registration waits briefly after first paint so install pre-caching does not compete for the slow uplink.
+    const savedEtag = readBootEtag();
+    const idbPromise = cacheGetMany(["bootstrap", "avatars"]);
+    // Always kick off /api/bootstrap immediately in parallel with IndexedDB open:
+    // - Warm device (savedEtag present): sends If-None-Match -> 304 (0 B) and opens SSE immediately.
+    // - Cold device (no savedEtag): avoids waiting for an empty IDB open before requesting bootstrap.
+    const avatarsUrl = assetUrl("avatars.json", "/avatars/avatars.json");
+    let earlyBootReq = null, earlyFacesReq = null;
+    if (savedEtag) {
+      S.bootstrapEtag = savedEtag;
+      connect();
+      earlyBootReq = apiEtag("/api/bootstrap?sessions=30", savedEtag);
+    } else {
+      earlyBootReq = apiEtag("/api/bootstrap?sessions=30", null);
+      earlyFacesReq = fetch(avatarsUrl, { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
     }
-    render();
-    connect();
+    const [cachedBoot, cachedFaces] = await idbPromise;
+    if (cachedFaces && !S.avatars) S.avatars = cachedFaces;
+    const warm = !!(cachedBoot && cachedBoot.data && cachedBoot.data.device && cachedBoot.data.device.id);
+    if (warm) {
+      S.bootstrapEtag = cachedBoot.etag || savedEtag || null;
+      if (S.bootstrapEtag && !savedEtag) writeBootEtag(S.bootstrapEtag);
+      if (cachedBoot.data.settings && cachedBoot.data.settings.lang && window.snapLoadLang) {
+        await window.snapLoadLang(cachedBoot.data.settings.lang, APP_VERSION);
+      }
+      applyBootstrap(cachedBoot.data, true);
+      render();
+      if (!es) connect();
+      registerSW();
+      const finishWarm = async () => {
+        const res = await earlyBootReq;
+        if (!S.avatars) {
+          const f = earlyFacesReq ? await earlyFacesReq : await fetch(avatarsUrl, { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+          if (f) { S.avatars = f; cacheSet("avatars", f); }
+        }
+        if (res.notModified) {
+          if (res.version && window.snapCheckVersion) window.snapCheckVersion(res.version);
+          return false;
+        }
+        const j = res.data;
+        S.bootstrapEtag = res.etag;
+        if (j.settings && j.settings.lang && window.snapLoadLang) await window.snapLoadLang(j.settings.lang, APP_VERSION);
+        applyBootstrap(j);
+        if (j.device && j.device.id) {
+          if (res.etag) writeBootEtag(res.etag);
+          cacheSet("bootstrap", { etag: res.etag, data: j, savedAt: Date.now() });
+        }
+        return true;
+      };
+      finishWarm().then((changed) => { if (changed) redraw(); })
+        .catch((e) => { if (e && (e.status === 401 || e.status === 403)) { clearLocalCache(); notPaired(); } });
+    } else {
+      // Cold start: reuse the already-in-flight earlyBootReq (unless it used a stale savedEtag and got 304 without IDB).
+      S.bootstrapEtag = null;
+      writeBootEtag("");
+      let firstTry = true;
+      for (let wait = 1000; ; wait = Math.min(wait * 2, 15000)) {
+        try {
+          if (firstTry) {
+            firstTry = false;
+            const [res, faces] = await Promise.all([
+              earlyBootReq,
+              earlyFacesReq || fetch(avatarsUrl, { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+            ]);
+            if (faces) { S.avatars = faces; cacheSet("avatars", faces); }
+            if (res.notModified || !res.data) {
+              await load({ force: true });
+            } else {
+              const j = res.data;
+              S.bootstrapEtag = res.etag;
+              if (j.settings && j.settings.lang && window.snapLoadLang) await window.snapLoadLang(j.settings.lang, APP_VERSION);
+              applyBootstrap(j);
+              if (j.device && j.device.id) {
+                if (res.etag) writeBootEtag(res.etag);
+                cacheSet("bootstrap", { etag: res.etag, data: j, savedAt: Date.now() });
+              }
+            }
+          } else {
+            await load({ force: true });
+          }
+          break;
+        } catch (e) {
+          if (e.status === 401 || e.status === 403) { clearLocalCache(); return notPaired(); }
+          $("#app").innerHTML = "";
+          $("#app").appendChild(h("main", { class: "gate" }, h("div", { class: "gate-card" }, h("img", { class: "gate-logo", src: "/logo.png", alt: "" }),
+            h("h1", {}, t("err.generic")), h("p", {}, e.message), h("p", { class: "hint" }, h("span", { class: "spinner" }), " " + t("err.retrying")))));
+          await new Promise((r) => setTimeout(r, wait));
+        }
+      }
+      render();
+      if (!es) connect();
+      setTimeout(registerSW, 800);
+    }
     // Update the calendar at midnight and on returning from a suspended installed app.
+    let tasksEtag = null, usageEtag = null;
     const refreshHome = async () => {
       if (document.hidden || S.route.name !== "home" || activeSheets.length) return;
       try {
-        const [tasks, usage] = await Promise.all([api("/api/tasks"), api("/api/usage")]);
-        S.tasks = tasks.tasks; S.usage = usage.usage;
-        if (S.route.name === "home" && !activeSheets.length) renderHome();
+        const [tasks, usage] = await Promise.all([apiEtag("/api/tasks", tasksEtag), apiEtag("/api/usage", usageEtag)]);
+        let changed = false;
+        if (!tasks.notModified && tasks.data) { tasksEtag = tasks.etag; S.tasks = tasks.data.tasks; changed = true; }
+        if (!usage.notModified && usage.data) { usageEtag = usage.etag; S.usage = usage.data.usage; changed = true; }
+        if (changed && S.route.name === "home" && !activeSheets.length) renderHome();
       } catch (e) { /* The connection band already reports offline status. */ }
     };
     setInterval(refreshHome, 60000);
@@ -5028,6 +5496,7 @@
   // event handlers, and draw with the helpers below (SnapLab 1.3: Skills, People and Team work are in teamwork.js).
   const ext = (name) => (window.snapExt || {})[name];
   window.snapUI = {
+    swr,
     S, h, append, $, $$, t, tv, icon, api, go, render: () => render(), esc, md, plain, relTime, whenAt, clockTime, bot, avatar, whenText, relDay,
     screen: (opts, body, extra) => screen(opts, body, extra), sheet: (title, body, onClose) => sheet(title, body, onClose),
     confirmSheet: (title, body, ok) => confirmSheet(title, body, ok), toast: (text, kind) => toast(text, kind),

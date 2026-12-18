@@ -62,7 +62,7 @@ class TeamworkServerTest(unittest.TestCase):
     def test_the_page_loads_teamwork_js(self):
         status, page, _ = self.req("GET", "/")
         self.assertEqual(status, 200)
-        version = server.web_version()
+        version = server.asset_tag("teamwork.js")              # each file is named by its content (2026-12-15)
         self.assertIn(f"/assets/{version}/teamwork.js".encode(), page)
         status, js, headers = self.req("GET", f"/assets/{version}/teamwork.js")
         self.assertEqual(status, 200)

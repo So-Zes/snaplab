@@ -180,6 +180,40 @@ def save_upload(store, encoded):
     return name
 
 
+THUMB_SIZES = (96, 256)
+
+
+def thumbnail(store, name: str, size: int) -> tuple[bytes, str]:
+    """A small WebP of an uploaded face for lists and headers (2026-12-15: uploads are ~150 KB PNGs, and a phone on
+    the home uplink fetched 5-7 of them on every screen). Made once per size and kept next to the upload under
+    avatars/thumbs/. The original is returned when Pillow is missing or the image cannot be read."""
+    src = store.path("avatars", name)
+    mime = {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp"}[name.rsplit(".", 1)[1]]
+    if size not in THUMB_SIZES:
+        return src.read_bytes(), mime
+    folder = store.path("avatars", "thumbs")
+    target = folder / f"{name.rsplit('.', 1)[0]}-{size}.webp"
+    if target.is_file():
+        return target.read_bytes(), "image/webp"
+    try:
+        import io
+        from PIL import Image
+        with Image.open(src) as im:
+            im = im.convert("RGBA")
+            im.thumbnail((size, size), Image.LANCZOS)
+            buf = io.BytesIO()
+            im.save(buf, "WEBP", quality=82, method=4)
+        data = buf.getvalue()
+    except Exception:  # noqa: BLE001  (no Pillow, or an image Pillow cannot read: send the original)
+        return src.read_bytes(), mime
+    with store.lock:
+        folder.mkdir(parents=True, exist_ok=True)
+        temporary = target.with_suffix(".tmp")
+        temporary.write_bytes(data)
+        temporary.replace(target)
+    return data, "image/webp"
+
+
 def static_files():
     files = {"/avatars/avatars.json": ("avatars/avatars.json", "application/json; charset=utf-8")}
     for face in catalog()["avatars"]:

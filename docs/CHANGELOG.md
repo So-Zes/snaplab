@@ -2,6 +2,39 @@
 
 Newest first. Each entry: the date, what changed, and why.
 
+## 2026-12-18 Version 1.3.7: SnapLab opens faster on a phone, and updates no longer slow the next open
+
+Why: So found SnapLab slow to open from outside over Tailscale (home uplink about 230 KB/s, 190 ms or more per round
+trip). The work was done and measured in So's SnapLab (2026-12-11 to 12-16) and ported here, adapted to the public code
+(no advisors, speech or experiments).
+- **The start-up sends only what changed.** `/api/bootstrap` sends the newest 30 sessions as compact briefs
+  (`App.session_brief`, `BRIEF_FIELDS`; more with `/api/sessions?offset=&limit=`) and answers 304 to the phone's ETag.
+  The phone keeps the last bootstrap in IndexedDB and paints it at once (`cacheGet`/`cacheSet` in `web/app.js`); any
+  401/403 wipes IndexedDB, the service worker's caches and the saved ETag. Rooms load the newest 30 messages and older
+  pages on scroll; the event stream replays what a reconnect missed (`bus.py`, `?boot=&since=`). The language file is
+  sent per language (`i18n-<lang>.js`).
+- **Screens open without reloading.** Uploaded bot pictures are sent as WebP thumbnails (`avatars.thumbnail`, `?s=96`
+  or `256`) with `private, no-cache` and an ETag (not immutable, so an unpaired phone cannot keep showing them). Bot,
+  settings, login and Team work pages show the last answer at once and revalidate (`swr()` in `web/app.js`).
+- **Per-file addresses.** Each script and style sheet is addressed by a hash of its own content
+  (`server.asset_tag`, `/assets/<hash>/<file>`, `Cache-Control: immutable`), so an update changes only the addresses of
+  files that changed. `web/update.js` downloads the new page and its changed files before it reloads. The service
+  worker keeps content-addressed files in `snaplab-assets-v1` across versions and carries the cached shell over.
+- **Fixed: the service worker never revalidated the page.** `navigate()` added `If-None-Match` to the navigation
+  request, which Chromium refuses; the error was swallowed, so after an update the phone could stay on the old version
+  and the next open waited on a blank screen. It now fetches the URL, and `update.js` asks the worker
+  (`X-SnapLab-Prepare`) to store the new page before reloading.
+- **Smaller answers.** `/sw.js`, the manifest and the offline page answer 304 to an ETag; `/api/bootstrap` leaves the
+  web version out of its ETag and sends it in `X-SnapLab-Version` (also on 304). At start the server warms its caches
+  in a read-only thread (`server._warm_startup`): the first open after a restart answered in 0.8-1.5 s, now about 0.05 s.
+- **The phone does less at start.** Home is rendered once (`updates.js` no longer paints during `applyBootstrap`),
+  `teamwork.js` loads when a screen needs it (`data-assets` on the app script names the lazy files), `spaces.js` loads
+  after `app.js`, the logo and the 192 px icon are palette PNGs (41 KB to 7 KB, 19 KB to 4 KB).
+- Measured in So's SnapLab over a simulated home link with a slow phone CPU: a warm open's traffic 9 KB to 4 KB; the
+  open after an update from "stays on the old version" to the new version in 3 s with 0.24 s of blank screen; a fully
+  cold first open 6.8 s to 5.8 s. Tests: `tests/test_speed_remote.py`, `tests/speed_remote_ui.mjs`,
+  `tests/nav_cache_ui.mjs`; `tests/test_round7.py` now expects `no-cache` with an ETag for pictures.
+
 ## 2026-12-11 Version 1.3.6: Snapscribe v1.2's 245K window, earlier compaction, retried empty replies, updates by button, swiping on a phone
 
 Why: Snapscribe's endpoint now serves Snapscribe v1.2 (`snapscribe-v1.2`; `qwen3.8-27b` is an alias of it) with a

@@ -11,13 +11,13 @@
   let polling = null, down = false, checking = false;
 
   const V = () => S.updates || null;
-  function setView(v) {
+  function setView(v, quiet) {
     if (!v) return;
     const was = V();
     S.updates = v;
     down = false;
     if (v.busy && !polling) poll();
-    if (was && JSON.stringify(was) === JSON.stringify(v)) return;
+    if (quiet || (was && JSON.stringify(was) === JSON.stringify(v))) return;
     repaint();
   }
   // While an update runs, the server goes away for a moment; keep asking, and app.js's update.js reloads the page
@@ -33,7 +33,10 @@
     }, 3000);
   }
   function load() { api("/api/updates").then((j) => setView(j.updates)).catch(() => {}); }
-  EXT.load.push(() => load());
+  // During applyBootstrap() app.js renders immediately after EXT.load; painting here would render Home twice
+  // (first with default language/theme, then again once applyBootstrap finishes).
+  EXT.load.push((j) => { if (j && j.updates !== undefined) { if (j.updates) setView(j.updates, true); } else load(); });
+  if (S._boot && S._boot.updates) setView(S._boot.updates);
   EXT.events["updates.updated"] = (ev) => setView(ev.updates);
 
   function repaint() {

@@ -72,22 +72,72 @@ def _esc(s) -> str:
 
 
 _VERSION = {"key": None, "value": "", "checked": 0.0}
+_FILE_HASHES: dict[tuple[str, int, int], bytes] = {}
+_VERSION_LOCK = threading.Lock()
 VERSION_RECHECK_S = 1.0     # every phone asks for the version every few seconds; a stat of every file costs ~20 ms
 
 
 def web_version() -> str:
-    if time.monotonic() - _VERSION["checked"] < VERSION_RECHECK_S and _VERSION["value"]:
+    now = time.monotonic()
+    if now - _VERSION["checked"] < VERSION_RECHECK_S and _VERSION["value"]:
         return _VERSION["value"]
-    files = sorted(f for f in WEB.rglob("*") if f.is_file())
-    key = tuple((str(f), f.stat().st_mtime_ns, f.stat().st_size) for f in files)
-    if key != _VERSION["key"]:
-        h = hashlib.sha256()
+    with _VERSION_LOCK:
+        now = time.monotonic()
+        if now - _VERSION["checked"] < VERSION_RECHECK_S and _VERSION["value"]:
+            return _VERSION["value"]
+        files = sorted(f for f in WEB.rglob("*") if f.is_file())
+        entries = []
         for f in files:
-            h.update(f.relative_to(WEB).as_posix().encode())
-            h.update(f.read_bytes())
-        _VERSION.update(key=key, value=h.hexdigest()[:12])
-    _VERSION["checked"] = time.monotonic()
-    return _VERSION["value"]
+            st = f.stat()
+            entries.append((f, f.relative_to(WEB).as_posix(), st.st_mtime_ns, st.st_size))
+        key = tuple((rel, mtime, size) for _, rel, mtime, size in entries)
+        if key != _VERSION["key"]:
+            h = hashlib.sha256()
+            for f, rel, mtime, size in entries:
+                fk = (rel, mtime, size)
+                digest = _FILE_HASHES.get(fk)
+                if digest is None:
+                    digest = hashlib.sha256(f.read_bytes()).digest()
+                    if len(_FILE_HASHES) > 2000:
+                        _FILE_HASHES.clear()
+                    _FILE_HASHES[fk] = digest
+                h.update(rel.encode())
+                h.update(digest)
+            _VERSION.update(key=key, value=h.hexdigest()[:12])
+        _VERSION["checked"] = now
+        return _VERSION["value"]
+
+
+# Each script and style sheet is named by a hash of its own content in the page's addresses (/assets/<hash>/app.js),
+# so an update that changes app.js leaves the phone's copies of the other files valid: after an update the phone
+# downloads only what changed, not every file again (2026-12-15; before, any change renamed all of them, ~290 KB).
+_ASSET_TAGS: dict = {}
+
+
+def asset_tag(name: str) -> str:
+    """The content hash naming one asset (`app.js`, `i18n-ja.js`, `avatars.json`), or "" if there is no such file."""
+    ver = web_version()
+    key = (name, ver)
+    if key in _ASSET_TAGS:
+        return _ASSET_TAGS[key]
+    body = None
+    if m := re.fullmatch(r"(i18n|lang)-([a-z]{2,3}(?:_[a-z0-9]{2,8})?)\.js", name):
+        body = i18n.bundle_for(m.group(2)) if m.group(1) == "i18n" else i18n.lang_script(m.group(2))
+        if isinstance(body, str):
+            body = body.encode("utf-8")
+    else:
+        f = WEB / ("avatars/avatars.json" if name == "avatars.json" else name)
+        body = f.read_bytes() if f.is_file() else None
+    tag = hashlib.sha256(body).hexdigest()[:12] if body is not None else ""
+    if len(_ASSET_TAGS) > 200:
+        _ASSET_TAGS.clear()
+    _ASSET_TAGS[key] = tag
+    return tag
+
+
+def asset_immutable(asset_version: str | None, name: str) -> bool:
+    """A versioned address may be kept for a year only when it names what is served now."""
+    return bool(asset_version) and (asset_version == web_version() or asset_version == asset_tag(name))
 
 
 # Text responses are sent gzip-compressed when the browser accepts it (app.js 165 KB -> 43 KB, the start-up
@@ -333,7 +383,7 @@ class Handler(BaseHTTPRequestHandler):
         u = urlsplit(self.path)
         path = u.path
         asset_version = None
-        if m := re.fullmatch(r"/assets/([a-zA-Z0-9_-]+)/(app\.js|auto\.js|app\.css|i18n\.js|update\.js|updates\.js|spaces\.js|teamwork\.js|speech\.js|avatars\.json|i18n-[a-z]{2,3}(?:_[a-z0-9]{2,8})?\.js|lang-[a-z]{2,3}(?:_[a-z0-9]{2,8})?\.js)", path):
+        if m := re.fullmatch(r"/assets/([a-zA-Z0-9_-]+)/(app\.js|auto\.js|app\.css|i18n\.js|update\.js|updates\.js|spaces\.js|teamwork\.js|avatars\.json|i18n-[a-z]{2,3}(?:_[a-z0-9]{2,8})?\.js|lang-[a-z]{2,3}(?:_[a-z0-9]{2,8})?\.js)", path):
             asset_version, path = m.group(1), ("/avatars/avatars.json" if m.group(2) == "avatars.json" else "/" + m.group(2))
         if path == "/healthz":
             health = {"ok": True, "app": "snaplab", "version": self.app.version}
@@ -373,7 +423,7 @@ class Handler(BaseHTTPRequestHandler):
             if body is None:
                 self.send_json(404, {"ok": False, "error": "not found"})
                 return
-            extra = {"Cache-Control": "private, max-age=31536000, immutable"} if asset_version and asset_version == web_version() else None
+            extra = {"Cache-Control": "private, max-age=31536000, immutable"} if asset_immutable(asset_version, f"{kind}-{code}.js") else None
             self.send_bytes(200, body, "text/javascript; charset=utf-8", extra, keep_gzip=True)
             return
         if path in STATIC:
@@ -389,27 +439,60 @@ class Handler(BaseHTTPRequestHandler):
             if not f.exists():
                 self.send_json(404, {"ok": False, "error": "not found"})
                 return
-            body = f.read_bytes()
             ver = web_version()
+            extra = None
+            is_immutable = asset_immutable(asset_version, "avatars.json" if path == "/avatars/avatars.json" else path.lstrip("/"))
+            if path == "/sw.js":
+                tag = f'W/"sw-{ver}"'
+                extra = {"Cache-Control": "private, no-cache", "ETag": tag}
+                inm = self.headers.get("If-None-Match") or ""
+                if inm and any(tok.strip() in (tag, tag[2:]) for tok in inm.split(",")):
+                    self._headers(304, ctype, 0, extra)
+                    return
+            elif path in ("/manifest.webmanifest", "/offline.html", "/offline.js") and not is_immutable:
+                st = f.stat()
+                tag = f'W/"{st.st_mtime_ns:x}-{st.st_size:x}"'
+                extra = {"Cache-Control": "private, no-cache", "ETag": tag}
+                inm = self.headers.get("If-None-Match") or ""
+                if inm and any(tok.strip() in (tag, tag[2:]) for tok in inm.split(",")):
+                    self._headers(304, ctype, 0, extra)
+                    return
+            elif path != "/" and path != "/i18n.js" and not is_immutable:
+                st = f.stat()
+                tag = f'W/"{st.st_mtime_ns:x}-{st.st_size:x}"'
+                extra = {"ETag": tag}
+                inm = self.headers.get("If-None-Match") or ""
+                if inm and any(tok.strip() in (tag, tag[2:]) for tok in inm.split(",")):
+                    self._headers(304, ctype, 0, extra)
+                    return
+            body = f.read_bytes()
             if path == "/i18n.js":
                 body = i18n.bundle()
-            if path in ("/sw.js", "/"):
+            if path == "/sw.js":
                 body = body.replace(b"__SNAPLAB_VERSION__", ver.encode("ascii"))
-            extra = None
             if path == "/":
                 from . import icons
                 lang = i18n.valid(self.app.store.settings().get("lang") or self.ui_language())
-                tag = f'W/"{ver}-{lang}"'
+                i18n_file = f"i18n-{lang}.js"
+                body = body.replace(b"__SNAPLAB_I18N__", i18n_file.encode("ascii"))
+                lazy_assets = {
+                    n: f"/assets/{asset_tag(n) or ver}/{n}"
+                    for n in ("avatars.json", "teamwork.js")
+                }
+                body = body.replace(b"__SNAPLAB_ASSETS__", json.dumps(lazy_assets, separators=(",", ":")).encode("ascii"))
+                body = re.sub(rb"/assets/__SNAPLAB_VERSION__/([A-Za-z0-9_.-]+)",
+                              lambda m: b"/assets/" + (asset_tag(m.group(1).decode()) or ver).encode("ascii") + b"/" + m.group(1), body)
+                tag = f'W/"{ver}-{lang}-{asset_tag(i18n_file)[:6]}"'
                 extra = {"X-SnapLab-App": "1", "X-SnapLab-Version": ver, "ETag": tag, "Vary": "Cookie, Accept-Language"}
                 inm = self.headers.get("If-None-Match") or ""
                 if inm and any(tok.strip() in (tag, tag[2:]) for tok in inm.split(",")):
                     self._headers(304, ctype, 0, extra)
                     return
-                body = body.replace(b"__SNAPLAB_I18N__", f"i18n-{lang}.js".encode("ascii"))
+                body = body.replace(b"__SNAPLAB_VERSION__", ver.encode("ascii"))
                 body = body.replace(b"__SNAPLAB_LANG__", lang.encode("ascii"))
                 body = body.replace(b"<!--snaplab-icons-->", icons.sprite(WEB / "icons" / "ui").encode("utf-8"))
-            if asset_version and asset_version == ver:
-                # The address names the version, so the phone may keep this file until the version changes.
+            if is_immutable:
+                # The address names this content, so the phone may keep the file as long as it likes.
                 extra = {**(extra or {}), "Cache-Control": "private, max-age=31536000, immutable"}
             self.send_bytes(200, body, ctype, extra, keep_gzip=True)
             return
@@ -465,14 +548,18 @@ class Handler(BaseHTTPRequestHandler):
                 session_limit = max(1, min(500, int(slim_raw))) if slim_raw else None
             except ValueError:
                 session_limit = None
-            data = {"ok": True, "web_version": web_version(), **app.bootstrap(dev, session_limit=session_limit)}
-            # Exclude status.checked (wall-clock timestamp) from ETag so idle reconnects hit 304 Not Modified.
+            ver = web_version()
+            data = {"ok": True, "web_version": ver, **app.bootstrap(dev, session_limit=session_limit)}
+            # Exclude status.checked (wall-clock timestamp) and web_version (sent in X-SnapLab-Version on both 200 and
+            # 304) from ETag so idle reconnects and web-only updates hit 304 Not Modified (0 body bytes).
             st_copy = dict(data["status"]) if isinstance(data.get("status"), dict) else None
             if st_copy is not None:
                 st_copy.pop("checked", None)
-            etag_obj = {**data, "status": st_copy} if st_copy is not None else data
+            etag_obj = {k: v for k, v in data.items() if k != "web_version"}
+            if st_copy is not None:
+                etag_obj["status"] = st_copy
             etag_key = json.dumps(etag_obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-            self.send_json(200, data, etag=True, etag_key=etag_key)
+            self.send_json(200, data, {"X-SnapLab-Version": ver}, etag=True, etag_key=etag_key)
         elif path == "/api/sessions":
             qs = parse_qs(u.query)
             project = (qs.get("project") or [""])[0] or None
@@ -488,8 +575,23 @@ class Handler(BaseHTTPRequestHandler):
             if not avatars.UPLOAD_RE.fullmatch(name) or not app.store.path("avatars", name).is_file():
                 self.send_json(404, {"ok": False, "error": "not found"})
                 return
-            mime = {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp"}[name.rsplit(".", 1)[1]]
-            self.send_bytes(200, app.store.path("avatars", name).read_bytes(), mime, {"Cache-Control": "no-store"})
+            try:
+                size = int((parse_qs(u.query).get("s") or ["0"])[0])
+            except ValueError:
+                size = 0
+            # The name is the SHA-256 of the image, so one address never changes. The phone keeps the image and
+            # asks again each time it loads it fresh (a 0-byte 304), instead of downloading every face again on every
+            # screen; a revoked device is still refused at that question (2026-12-15). Within one page the browser
+            # reuses an image it already has, so moving between screens asks nothing.
+            tag = f'"{name[7:23]}-{size}"'
+            extra = {"Cache-Control": "private, no-cache", "ETag": tag}
+            if tag in (self.headers.get("If-None-Match") or ""):
+                self._headers(304, "image/webp", 0, extra)
+                return
+            body, mime = avatars.thumbnail(app.store, name, size) if size else (
+                app.store.path("avatars", name).read_bytes(),
+                {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp"}[name.rsplit(".", 1)[1]])
+            self.send_bytes(200, body, mime, extra)
         elif path == "/api/events":
             self.events()
         elif m := re.fullmatch(rf"/api/browser/({ID})", path):
@@ -1241,6 +1343,31 @@ def make_server(app, host: str, port: int) -> Server:
     return Server((host, port), handler)
 
 
+def _warm_startup(app) -> None:
+    """Populate read-only in-memory caches at server boot so the first phone open after a deploy does not wait for
+    cold disk hashing, gzip compression, session scanning, or CLI checks. Never writes to data/."""
+    try:
+        from . import icons
+        web_version()
+        icons.sprite(WEB / "icons" / "ui")
+        lang = i18n.valid(app.store.settings().get("lang") or "ja")
+        for name in ("app.css", "app.js", "auto.js", "spaces.js", "teamwork.js", "updates.js", "update.js",
+                     "avatars.json", f"i18n-{lang}.js"):
+            asset_tag(name)
+        for name in ("app.css", "app.js", "auto.js", "spaces.js", "updates.js", "update.js"):
+            p = WEB / name
+            if p.is_file():
+                gzipped(p.read_bytes(), keep=True)
+        ib = i18n.bundle_for(lang)
+        if ib:
+            gzipped(ib, keep=True)
+        all_sessions = app.store.sessions()
+        names = {p.get("id"): p.get("name") for p in app.store.projects()}
+        app._bootstrap_sessions(all_sessions, names, limit=30)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def serve_forever(app, host: str, port: int) -> None:
     srv = make_server(app, host, port)
     stop_file = app.store.path("stop")
@@ -1259,6 +1386,7 @@ def serve_forever(app, host: str, port: int) -> None:
                 return
             time.sleep(1)
     threading.Thread(target=watch, daemon=True).start()
+    threading.Thread(target=_warm_startup, args=(app,), daemon=True, name="warm-startup").start()
     app.start_status_watch()
     app.sessions.watch_plans()
 

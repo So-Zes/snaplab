@@ -514,4 +514,13 @@
   }
 
   window.SnapSpaces = { init, setList, onEvent, renderList, renderSpace, leave, homeSection, dashboardCards, cardButton, widgetSheet, cardEl, _sp: SP };
+  if (window._snapSpacesHelpers) {
+    init(window._snapSpacesHelpers);
+    const list = (ui.S && ui.S.spacesList) || [];
+    if (list.length) setList(list);
+    const rn = route().name;
+    if (ui.S && ui.S.settings && !ui.typing() && (rn === "spaces" || rn === "space" || rn === "dashboard" || (rn === "home" && SP.list.some((s) => s.pins && s.pins.home)))) {
+      ui.render();
+    }
+  }
 })();

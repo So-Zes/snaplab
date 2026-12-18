@@ -176,7 +176,9 @@ class AvatarRouteTest(unittest.TestCase):
         status, raw, headers = self.req("GET", url)
         self.assertEqual((status, raw), (200, png()))
         self.assertEqual(headers["Content-Type"], "image/png")
-        self.assertEqual(headers["Cache-Control"], "no-store")
+        # Kept, but asked again every time (2026-12-15): revocation still takes effect (checked below).
+        self.assertIn("no-cache", headers["Cache-Control"])
+        self.assertNotIn("max-age", headers["Cache-Control"])
         self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
         lead = self.app.store.orchestrator()
         self.assertEqual(self.req("POST", "/api/bots/" + lead["id"], {"avatar": name})[0], 200)

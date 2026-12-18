@@ -354,6 +354,12 @@ flowchart LR
   goals and suggestions. `web/teamwork.js` adds the Skills, People and
   Team work screens through `window.snapExt` (screens, the links under the Dashboard's Team fold `teamLinks`,
   bot-screen cards, events).
+- Phone speed (1.3.7): `/` names each script by a hash of its content (`server.asset_tag`, `/assets/<hash>/<file>`,
+  immutable); `/api/bootstrap` sends compact session briefs (newest 30) with an ETag and `X-SnapLab-Version`; the phone
+  keeps the last bootstrap, rooms and pages in IndexedDB (`cacheGet`, `swr()`) and paints them at once; `web/sw.js`
+  keeps content-addressed files in `snaplab-assets-v1` and revalidates the page in the background; any 401/403 wipes
+  all of it. `teamwork.js` loads on demand (`ensureScript`, the `data-assets` map). See the
+  1.3.7 entry in CHANGELOG.md.
 - `usage.py`: API usage views. `dashboard.py`: widgets bots write (list items with `done` are a checklist the user ticks: `POST /api/dashboard/tick`). `push.py`: Web Push. `avatars.py`, `icons.py`:
   faces and icons. `i18n.py`: language files for the server.
 

@@ -59,27 +59,59 @@
     restore();
     setTimeout(() => { observer.disconnect(); sessionStorage.removeItem(key); }, 30000);
   } else { try { sessionStorage.removeItem(key); } catch {} }
+  // Before reloading, the new page and the files it names are downloaded while this screen stays usable; the reload
+  // then reads them from the device instead of showing the splash for the whole download (2026-12-15: about 2 s on
+  // the home line). Only files whose content changed have new addresses, so usually only one or two come down.
+  // X-SnapLab-Prepare asks the service worker to store the fresh "/" shell before location.reload(), so the reload
+  // always boots into the new version instead of serving the stale cached "/".
+  let preparing = null, preparingFor = "", readying = false;
+  function prepare(target) {
+    if (!preparing || preparingFor !== target) {
+      preparingFor = target;
+      preparing = (async () => {
+        try {
+          const r = await fetch("/", {
+            cache: "no-store", credentials: "same-origin",
+            headers: {"X-SnapLab-Prepare": "1", "X-SnapLab-Want-Version": target || ""},
+          });
+          if (!r.ok) return;
+          const html = await r.text();
+          const urls = [...new Set(Array.from(html.matchAll(/(?:href|src)="(\/assets\/[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+)"/g), m => m[1]))];
+          await Promise.all(urls.map(u => fetch(u, {credentials: "same-origin"}).then(x => x.ok ? x.arrayBuffer() : null).catch(() => null)));
+        } catch { /* the reload fetches what it needs */ }
+      })();
+    }
+    return Promise.race([preparing, new Promise(r => setTimeout(r, 20000))]);
+  }
+  function applyVersion(next) {
+    pending = next || "";
+    if (!pending || pending === version) return;
+    // A failed/old navigation must not cause an unbounded reload loop.
+    if (saved?.target === pending) return;
+    if (reloading || readying) return;
+    readying = true;
+    prepare(pending).then(() => {
+      readying = false;
+      if (pending && pending !== version && save()) { reloading = true; location.reload(); }
+    });
+  }
+  window.snapCheckVersion = applyVersion;
   async function refresh() {
     if (checking || reloading || document.hidden || navigator.onLine === false) return;
     checking = true;
     try {
       const response = await fetch("/api/web-version", {cache: "no-store", credentials: "same-origin"});
       if (!response.ok) return;
-      pending = (await response.json()).version;
-      if (!pending || pending === version) return;
-      // A failed/old navigation must not cause an unbounded reload loop.
-      if (saved?.target === pending) return;
-      if (save()) { reloading = true; location.reload(); }
+      applyVersion((await response.json()).version);
     } catch { /* Offline: retain the currently working screen and its draft. */ }
     finally { checking = false; }
   }
   window.addEventListener("focus", refresh);
-  window.addEventListener("pageshow", refresh);
+  window.addEventListener("pageshow", (e) => { if (e && e.persisted) refresh(); });
   window.addEventListener("online", refresh);
   document.addEventListener("visibilitychange", refresh);
   navigator.serviceWorker?.addEventListener("controllerchange", refresh);
   setInterval(refresh, 15000);
   // Retry a deferred update after a sheet closes or composition ends.
-  setInterval(() => { if (pending && pending !== version && !typing() && !composing) refresh(); }, 1000);
-  refresh();
+  setInterval(() => { if (pending && pending !== version && !typing() && !composing) applyVersion(pending); }, 1000);
 })();

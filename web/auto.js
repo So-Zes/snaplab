@@ -19,7 +19,9 @@
 
   // ------------------------------------------------------------------ data and live updates
 
-  EXT.load.push((j) => { S.auto = Object.assign(EMPTY(), j.auto || {}); });
+  const applyAuto = (j) => { S.auto = Object.assign(EMPTY(), j.auto || {}); };
+  EXT.load.push(applyAuto);
+  if (S._boot) { applyAuto(S._boot); }
   const busy = () => U.typingIn(U.$("#app"));
   function rerender(names) { if (names.includes(S.route.name) && !busy()) U.render(); }
   function nextSteps() {

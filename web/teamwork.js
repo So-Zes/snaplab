@@ -384,7 +384,9 @@
           a.mcp_servers.length ? h("p", {}, a.mcp_servers.map((s) => s.label + " (" + s.tools + ")").join(", ")) : h("p", { class: "hint" }, t("teamwork.access.nomcp")),
           h("p", { class: "muted teamwork-tools" }, a.tools.join(", "))));
     };
-    api("/api/teamwork/now/" + b.id).then((j) => fill(j.now)).catch((e) => put(card, h("p", { class: "hint" }, e.message)));
+    const onErr = (e) => put(card, h("p", { class: "hint" }, e.message));
+    if (U.swr) U.swr("/api/teamwork/now/" + b.id, (j) => fill(j.now), onErr);
+    else api("/api/teamwork/now/" + b.id).then((j) => fill(j.now)).catch(onErr);
     return card;
   }
 
