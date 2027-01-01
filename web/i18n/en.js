@@ -496,6 +496,7 @@ window.SNAPLAB_I18N.en = {
   "updates.why.packages_failed": "the Python packages for {version} could not be installed",
   "updates.why.stop_failed": "SnapLab did not stop for the restart",
   "updates.why.error": "something unexpected happened during the update",
+  "updates.why.disk_full": "there is not enough free disk space (an update needs 1 GB, or 3 GB when its Python packages change)",
   "updates.why.fetch_failed": "{version} could not be downloaded from GitHub",
   "updates.why.verify_failed": "the download did not match the {version} release",
   "updates.why.local_commits": "the app folder has commits of your own",

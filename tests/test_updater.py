@@ -15,6 +15,7 @@ import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from helpers import OWNER, make_app, onboard, wait_until
@@ -335,6 +336,28 @@ class CopyStateTest(UpdaterTestBase):
         sh(self.root, "tag", "-f", "v1.3.0", "v1.2.2")              # someone made a fake v1.3.0 here
         plan = self.plan_for(self.updater(), {"version": "1.3.0", "tag": "v1.3.0"}, free_port())
         self.assertEqual(plan["to"]["commit"], sh(self.bare, "rev-parse", "v1.3.0^{commit}"))
+
+
+class DiskSpaceTest(UpdaterTestBase):
+    def test_a_disk_that_is_too_full_is_refused_before_anything_changes(self):
+        u = self.updater()
+        head = sh(self.root, "rev-parse", "HEAD")
+        with patch.object(up.shutil, "disk_usage", return_value=SimpleNamespace(free=400_000_000)), \
+             self.assertRaises(up.Refused) as e:
+            u.prepare({"version": "1.3.0", "tag": "v1.3.0"}, "you")
+        self.assertEqual((e.exception.code, e.exception.detail.split(" on ")[0]), ("disk_full", "0.4 GB free"))
+        self.assertEqual(sh(self.root, "rev-parse", "HEAD"), head)
+        self.assertFalse((self.app.store.dir / "backup").exists() and any((self.app.store.dir / "backup").glob("update-*")))
+
+    def test_only_the_newest_copies_made_by_updates_stay(self):
+        folder = self.app.store.path("backup")
+        for name in [f"update-1.3.{i}-to-1.3.{i + 1}-202601{i + 10}-120000" for i in range(8)] + [
+                "update-notes", "migrate-once-snapscribe-1", "mine"]:
+            (folder / name).mkdir(parents=True)
+        new = self.updater().backup("1.3.8", "1.3.9")
+        left = sorted(p.name for p in folder.iterdir())
+        self.assertEqual(left, sorted(["mine", "migrate-once-snapscribe-1", "update-notes", new.name]
+                                      + [f"update-1.3.{i}-to-1.3.{i + 1}-202601{i + 10}-120000" for i in range(4, 8)]))
 
 
 class ApplyTest(UpdaterTestBase):

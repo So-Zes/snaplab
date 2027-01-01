@@ -193,11 +193,16 @@ class Store:
         p = self.path(name) if not isinstance(name, Path) else name
         with self.lock:
             p.parent.mkdir(parents=True, exist_ok=True)
-            with open(p, "a", encoding="utf-8") as f:
-                line = json.dumps(rec, ensure_ascii=False)
-                if self.guard:
-                    line = self.guard.clean(line)
-                f.write(line + "\n")
+            line = json.dumps(rec, ensure_ascii=False)
+            if self.guard:
+                line = self.guard.clean(line)
+            with open(p, "ab+") as f:
+                # A line cut off by a full disk or a power cut ends without a line feed: the new one starts its own line.
+                if f.seek(0, os.SEEK_END):
+                    f.seek(-1, os.SEEK_END)
+                    if f.read(1) != b"\n":
+                        line = "\n" + line
+                f.write((line + "\n").encode("utf-8"))
 
     def _read_jsonl_tail(self, p: Path, max_lines: int) -> list[str]:
         """Read at least the last `max_lines` lines from a JSONL file without reading multi-MB files whole."""
@@ -230,7 +235,7 @@ class Store:
         p = self.path(name) if not isinstance(name, Path) else name
         with self.lock:
             try:
-                lines = self._read_jsonl_tail(p, limit) if limit else p.read_text(encoding="utf-8").splitlines()
+                lines = self._read_jsonl_tail(p, limit) if limit else p.read_text(encoding="utf-8", errors="replace").splitlines()
             except FileNotFoundError:
                 return []
         if limit:

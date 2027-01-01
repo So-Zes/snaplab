@@ -227,6 +227,7 @@ class Attachments:
         project = self.app.store.project(session["project"])
         if not project:
             raise ValueError("project no longer exists")
+        self.app.workspaces.ensure(session["id"])     # a finished copy's files may have left it (workspace_tidy.py)
         folder = self.app.sessions.workdir(session, project)
         raw = read_local(folder, rel)
         digest = hashlib.sha256(raw).hexdigest()

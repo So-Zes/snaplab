@@ -75,6 +75,10 @@ DEFAULTS: dict = {
     "chat": {"history_messages": 24, "max_steps": 0, "max_tokens": 0},
     "sessions": {"max_steps": 0, "max_api_calls": 0, "codex_timeout_min": 0, "test_timeout_s": 0,
                  "idle_timeout_s": 0, "auto_continue": 0},
+    # Finished SnapCode copies give their disk space back after `days` (`review_days` while not marked reviewed); the
+    # newest `keep` copies of each project stay whole. With less than `low_free_gb` free they go sooner.
+    # The branches stay (workspace_tidy.py). enabled false: never.
+    "workspace_tidy": {"enabled": True, "days": 3, "keep": 2, "review_days": 14, "low_free_gb": 20},
     "require_tailscale_user": True,
     "local_mode": False,            # explicitly enabled by the first-run launcher; legacy installs keep their gate
     "owner_login": None,             # detected from tailscale when empty

@@ -477,7 +477,7 @@ class MemoryTidy:
 
 
 class Housekeeper:
-    """Checks once a minute whether the nightly memory tidy is due (started by the server, not by tests)."""
+    """Checks once a minute whether the nightly memory tidy or the daily workspace tidy is due (started by the server, not by tests)."""
 
     def __init__(self, app, every_s: float = 60):
         self.app = app
@@ -494,4 +494,9 @@ class Housekeeper:
                     self.app.tidy.run_all()
             except Exception as e:  # noqa: BLE001
                 self.app.log(f"housekeeping: {e!r}")
+            try:
+                if self.app.workspaces.is_due():
+                    self.app.workspaces.start()      # finished SnapCode copies give their disk space back
+            except Exception as e:  # noqa: BLE001
+                self.app.log(f"workspace tidy: {e!r}")
             time.sleep(0)

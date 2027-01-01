@@ -12,6 +12,8 @@ What it does
   also installed at night after a day without a quiet moment). Until then the app shows an Update button at the top
   right. "off": no looking by itself; Check now still works.
   A mode the user chose in Settings > Updates is kept; only the default changed.
+- Before anything is downloaded or stopped, the free disk space is checked (need_free): an update that would not fit is
+  refused in plain words. The copies of the settings are kept for the newest KEEP_BACKUPS updates.
 - Applying: only an app folder that is a git clone of the official repository (its origin is the expected address), on
   main or on a release tag, without changed tracked files and without commits of its own. The tag is fetched from the
   official address, its snaplab/__init__.py must name the version, and config.json and the small JSON files of the
@@ -28,6 +30,7 @@ import datetime as dt
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -49,6 +52,9 @@ DEFAULT_MODE = "ask"               # 1.3.6: was "auto"
 DEFAULTS = {"check_hours": 6, "repo": OFFICIAL_REPO, "api": OFFICIAL_API,
             "quiet_looks": 2, "tick_s": 60, "start_timeout_s": 240, "mode": DEFAULT_MODE}
 NOTES_MAX = 20000                  # release notes kept for the screen (the release body)
+KEEP_BACKUPS = 5                   # data/backup/update-*: the newest this many stay
+NEED_FREE = 1_000_000_000          # bytes that must be free to start an update
+NEED_FREE_PACKAGES = 3_000_000_000  # the same when the Python packages change too
 SMALL_JSON = 2_000_000             # data/*.json files up to this size are copied before an update
 WORKER_SCRIPTS = ("tools/setup_worker.sh", "tools/setup_linux_worker.sh", "tools/setup_mac_worker.sh")
 
@@ -447,6 +453,7 @@ class Updater:
         ok, why, info = self.copy_state(fresh=True)
         if not ok:
             raise Refused(why, ", ".join(info.get("changed") or []) or info.get("origin") or info.get("branch") or "")
+        self.need_free(NEED_FREE)                  # before anything is downloaded
         exe = ur.find_git()
         tag = release["tag"]
         repo = self.cfg["repo"]
@@ -475,6 +482,9 @@ class Updater:
         ff = bool(branch) and ur.git(self.root, "merge-base", "--is-ancestor", head, commit, exe=exe).returncode == 0
         changed = lambda *paths: ur.git(self.root, "diff", "--quiet", head, commit, "--", *paths,  # noqa: E731
                                         exe=exe).returncode != 0
+        packages = changed("requirements.txt", "requirements-optional.txt")
+        if packages:
+            self.need_free(NEED_FREE_PACKAGES, Path(sys.prefix))
         backup = self.backup(self.version, release["version"])
         stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
         plan = {
@@ -483,7 +493,7 @@ class Updater:
             "repo": repo, "server_pid": self.server_pid(), "backup": str(backup),
             "from": {"version": self.version, "commit": head, "branch": branch},
             "to": {"version": release["version"], "tag": tag, "commit": commit, "ff": ff},
-            "requirements_changed": changed("requirements.txt", "requirements-optional.txt"),
+            "requirements_changed": packages,
             "health": self.health_target(),
             "restart": self.restart_method(),
             "worker": self.worker_info(changed(*WORKER_SCRIPTS)),
@@ -512,7 +522,25 @@ class Updater:
         for f in self.app.store.dir.glob("*.json"):
             if f.name not in ("server.json", "deploy.json") and f.is_file() and f.stat().st_size <= SMALL_JSON:
                 shutil.copy2(f, dest / f.name)
+        self.prune_backups(dest)
         return dest
+
+    def prune_backups(self, newest: Path) -> None:
+        """Keep the newest KEEP_BACKUPS copies that updates made. Anything else in data/backup stays."""
+        made = []
+        for d in newest.parent.glob("update-*-to-*"):
+            m = re.fullmatch(r"update-.+-to-.+-(\d{8}-\d{6})", d.name)
+            if m and d != newest and d.is_dir() and not d.is_symlink() and not getattr(d.lstat(), "st_file_attributes", 0) & 0x400:
+                made.append((m[1], d))
+        for _, d in sorted(made, key=lambda x: x[0], reverse=True)[KEEP_BACKUPS - 1:]:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def need_free(self, need: int, *more: Path) -> None:
+        """Refuse the update while nothing has changed yet, instead of running out of disk space half way."""
+        for where in (self.root, self.app.store.dir, *more):
+            free = shutil.disk_usage(where).free
+            if free < need:
+                raise Refused("disk_full", f"{free / 1e9:.1f} GB free on {where.anchor}, {need / 1e9:.0f} GB needed")
 
     def health_target(self) -> dict:
         c = self.app.cfg

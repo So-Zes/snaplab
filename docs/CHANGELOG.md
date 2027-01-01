@@ -2,6 +2,44 @@
 
 Newest first. Each entry: the date, what changed, and why.
 
+## 2027-01-01 Version 1.3.8: finished SnapCode work no longer fills the disk
+
+Why: every SnapCode session works in its own full copy of the project (`<project>/.worktrees/<session>`), and the worker
+keeps a second full copy (`~/jobs/<session>`, for WSL inside its virtual disk). Nothing ever removed either one. A daily
+task on a 2 GB project used about 4 GB more every day, until the disk was full.
+- **Finished copies give their space back** (`snaplab/workspace_tidy.py`, once a day). From a copy that is over (done,
+  reviewed, failed or stopped) for 3 days and not one of the project's 2 newest, SnapLab removes the files git has, and
+  caches that running again makes anew (`__pycache__` and the like, where git ignores them). Work still waiting for your
+  review keeps its files for 14 days; a session that runs or waits for your answer is never touched. With less than 20 GB
+  free on that drive, finished copies go oldest first without waiting for those days, until there is room again.
+- **Nothing is lost.** Each file is compared with the branch byte for byte first, and stays when it differs (a clean
+  filter, line endings, Git LFS). The branch, the results, the plan and the session's records stay. Files git ignores
+  (`.env`, build output, `node_modules`) stay where they are, because only you can know whether they matter. A copy
+  stays whole when anything in it is not committed, when it holds another repository, when files are behind a link, when git was told to overlook
+  files, when an object is missing, or when git is in the middle of something. Links and what they lead to are never
+  touched.
+- **The files come back by themselves** from the branch before the session's next turn, before a bot delivers one of
+  them, and before a server is registered from that folder. `python snaplab.py workspaces` lists what the next tidy
+  would free without changing anything; `--restore S-ID` brings one copy back, `--restore-all` every one (do this before
+  going back to an older SnapLab, which does not know about tidied copies). A copy that came back stays for 3 days again.
+  Files return under another name first, so a stop half way never leaves a part of one. When they cannot come back, the
+  turn is shown as failed with the reason.
+- **The worker's copies too** (`remote_worker.tidy_job`). During a later turn the worker clears up to 10 finished jobs in
+  the background, and only jobs in which every file is at home with the same content; anything that never came back
+  keeps the whole job. The browser's sign-ins (`.snaplab`), `.env` files and links stay. A WSL disk file does not
+  shrink by itself, but the freed room is used again, so it stops growing.
+- **Projects that commit large data every day stay small.** Git packs by itself only after some 6,700 objects, so 17
+  versions of one 26 MB file took 170 MB. With 500 MB or more of loose objects, SnapLab now packs them once a day
+  (10 MB in that case). Nothing leaves the repository.
+- **A conversation survives a full disk.** A record cut off in the middle of a letter made the summary, older messages and
+  search of that room fail, and the next message was lost with it (`store.py`). Now only the cut-off record is missing.
+- **Full disks are said in words.** A new session, and bringing a copy's files back, first check that the disk can hold
+  them. An update is refused before anything is downloaded when less than 1 GB is free (3 GB when Python packages
+  change): "there is not enough free disk space". Updates keep their newest 5 copies of the settings
+  (`data/backup/update-*`).
+- Settings: `"workspace_tidy": {"enabled": true, "days": 3, "keep": 2, "review_days": 14, "low_free_gb": 20}` in `config.json`.
+- Tests: `tests/test_workspace_tidy.py`, `tests/test_updater.py` (`DiskSpaceTest`).
+
 ## 2026-12-18 Version 1.3.7: SnapLab opens faster on a phone, and updates no longer slow the next open
 
 Why: So found SnapLab slow to open from outside over Tailscale (home uplink about 230 KB/s, 190 ms or more per round

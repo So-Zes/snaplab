@@ -11,6 +11,9 @@
   python snaplab.py uninstall-task        remove the logon task
   python snaplab.py tailscale [--apply]   check (and with --apply add) the tailscale serve entry for SnapLab
   python snaplab.py reset --yes           move the data folder aside (fresh first-run setup); nothing is deleted
+  python snaplab.py workspaces            what the daily tidy of finished SnapCode copies would free (changes nothing)
+  python snaplab.py workspaces --restore S-ID   bring a tidied copy's files back from its branch now
+  python snaplab.py workspaces --restore-all    the same for every copy (before going back to an older SnapLab)
   python snaplab.py check-secrets         make sure no API key value is inside the repository files
 
 Settings: config.json (copy config.example.json). SNAPLAB_DATA / SNAPLAB_PORT override the data folder / port.
@@ -433,6 +436,44 @@ def cmd_reset(a, c) -> int:
     return 0
 
 
+def cmd_workspaces(a, c) -> int:
+    from types import SimpleNamespace
+    from snaplab.store import Store
+    from snaplab.workspace_tidy import WorkspaceTidy, size_text
+    tidy = WorkspaceTidy(SimpleNamespace(cfg=c, store=Store(Path(c["data_dir"]))))
+    if a.restore_all:
+        bad = 0
+        for s in tidy.app.store.sessions():
+            if tidy.record(s["id"]):
+                try:
+                    tidy.ensure(s["id"])
+                    print(f"{s['id']}  the files are back")
+                except ValueError as e:
+                    bad += 1
+                    print(f"{s['id']}  {e}")
+        return 1 if bad else 0
+    if a.restore:
+        try:
+            print("The files are back." if tidy.ensure(a.restore) else "This session's copy was not tidied.")
+        except ValueError as e:
+            print(e)
+            return 1
+        return 0
+    rows, kept = tidy.preview(), {}
+    for r in rows:
+        if r["why"]:
+            kept[r["why"]] = kept.get(r["why"], 0) + 1
+        else:
+            print(f"{r['id']}  {r['project']:30} {r['status']:8} {str(r['ended'])[:10]}  {r['files']:6} files  {size_text(r['bytes'])}")
+    go = [r for r in rows if not r["why"]]
+    print(f"{len(go)} finished copies would give back {size_text(sum(r['bytes'] for r in go))}. Nothing was changed.")
+    for why, n in sorted(kept.items(), key=lambda x: -x[1]):
+        print(f"  stay whole: {n} ({why})")
+    if not tidy.settings()["enabled"]:
+        print('The daily tidy is off ("workspace_tidy": {"enabled": false} in config.json).')
+    return 0
+
+
 def cmd_check_secrets(a, c) -> int:
     from snaplab.guard import MARK
     from snaplab.llm import api_key_values
@@ -478,6 +519,9 @@ def main(argv=None) -> int:
     ts.add_argument("--apply", action="store_true")
     rs = sub.add_parser("reset")
     rs.add_argument("--yes", action="store_true")
+    ws = sub.add_parser("workspaces")
+    ws.add_argument("--restore", metavar="S-ID")
+    ws.add_argument("--restore-all", action="store_true")
     a = p.parse_args(argv)
     if a.cmd == "pair" and not (0 < a.ttl_hours <= 24):
         p.error("--ttl-hours must be between 0 and 24")
@@ -487,7 +531,7 @@ def main(argv=None) -> int:
     return {"serve": cmd_serve, "up": cmd_up, "status": cmd_status, "pair": cmd_pair, "devices": cmd_devices,
             "revoke": cmd_revoke, "start": cmd_start, "stop": cmd_stop, "install-task": cmd_install_task,
             "uninstall-task": cmd_uninstall_task, "tailscale": cmd_tailscale, "reset": cmd_reset,
-            "check-secrets": cmd_check_secrets}[a.cmd](a, c)
+            "check-secrets": cmd_check_secrets, "workspaces": cmd_workspaces}[a.cmd](a, c)
 
 
 if __name__ == "__main__":

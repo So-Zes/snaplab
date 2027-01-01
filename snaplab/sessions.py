@@ -5,6 +5,8 @@ run the project's test command inside the sandbox (if any), then set the status:
     running (Working) -> review (Ready for review) | waiting (Needs you: the agent asked something)
                        | failed | stopped
     review -> idle (you marked it reviewed). Any finished state can take a follow-up instruction.
+Some days after a session has finished, its copy of the project gives its disk space back; the files return from its
+branch before the next turn (workspace_tidy.py).
 The order of urgency on the phone: waiting, failed, review, running, stopped, idle.
 Phones see every change live; "review", "needs you" and "failed" send one push notification each.
 """
@@ -26,6 +28,7 @@ from .testparse import parse_tests  # noqa: F401  (also used by the tests)
 from .evidence import artifact_version, record_tests
 from .dialogue import session_origin
 from .store import new_id, now_iso
+from .workspace_tidy import need_room
 
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", ".snaplab", ".mypy_cache", ".pytest_cache"}
 
@@ -396,6 +399,11 @@ class SessionManager:
             s["execution_backend"] = backend(self.app)
         if gitops.available() and gitops.is_repo(pfolder):
             try:
+                ref = (source or {}).get("branch") or "HEAD"
+                size = gitops.tree_size(pfolder, ref)
+                if s.get("execution_backend") == "wsl":
+                    size *= 2                          # the worker's copy is on this PC too
+                need_room(pfolder, size, "for this session's copy of the project")
                 wt, branch, base = gitops.add_worktree(pfolder, s["id"], (source or {}).get("branch"))
                 gitops.exclude(pfolder, ".snaplab/")
                 s.update(worktree=str(wt), branch=branch, base=base, git_dir=str(gitops.git_dir(pfolder)))
@@ -450,6 +458,7 @@ class SessionManager:
             project = self.app.store.project(s["project"])
             if not project:
                 raise ValueError("project no longer exists")
+            self.app.workspaces.ensure(sid)
             prompt += give_to_session(self.app, self.workdir(s, project), files)
         with self.app.store.lock:
             s = self.app.store.session(sid)
@@ -529,9 +538,6 @@ class SessionManager:
         try:
             s = st.session(sid)
             project = st.project(s["project"])
-            folder = self.workdir(s, project)
-            folder.mkdir(parents=True, exist_ok=True)
-            self._write_state_file(project, folder)
             harness = self.harnesses[s["harness"]]
             from .harnesses.remote import backend, brief_prompt as remote_brief, DELIVERY as REMOTE_DELIVERY
             remote = s["harness"] in ("codex", "pi") and backend(app, s) in ("ssh", "wsl")
@@ -547,6 +553,11 @@ class SessionManager:
             ctl.emit({"kind": "prompt", "text": prompt[:4000]})
             st.event("session.turn_start", actor=s.get("started_by") or "user", where=sid,
                      data={"project": s["project"], "harness": s["harness"], "prompt": prompt[:300]})
+            # After "running" is saved: when they cannot come back, the turn is shown as failed with the reason.
+            app.workspaces.ensure(sid)            # a finished copy's files come back from its branch first
+            folder = self.workdir(s, project)
+            folder.mkdir(parents=True, exist_ok=True)
+            self._write_state_file(project, folder)
             if first and not s.get("worktree"):
                 try:                              # a shared project folder: the old plan belongs to another SnapCode
                     (folder / planmod.FILE).unlink()

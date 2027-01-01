@@ -493,6 +493,7 @@ window.SNAPLAB_I18N.ja = {
   "updates.why.packages_failed": "{version} に必要な Python のパッケージを入れられなかった",
   "updates.why.stop_failed": "再起動のために SnapLab を止められなかった",
   "updates.why.error": "更新の途中で予期しないことが起きた",
+  "updates.why.disk_full": "ディスクの空きが足りない（更新には 1 GB、Python の部品も変わるときは 3 GB の空きが必要）",
   "updates.why.fetch_failed": "{version} を GitHub からダウンロードできなかった",
   "updates.why.verify_failed": "ダウンロードしたものが {version} のリリースと一致しなかった",
   "updates.why.local_commits": "アプリのフォルダーに独自のコミットがある",

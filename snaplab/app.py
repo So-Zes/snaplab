@@ -23,6 +23,7 @@ from .privacy import Redactor
 from .proxy import Translator
 from .push import Push
 from .sessions import SessionManager
+from .workspace_tidy import WorkspaceTidy
 from .slots import Slots
 from .store import Store, new_id, now_iso, slugify
 from .websearch import Searcher, read_page
@@ -157,6 +158,7 @@ class App:
         self.tidy = MemoryTidy(self)
         self.housekeeper = Housekeeper(self)
         self.sessions = SessionManager(self)
+        self.workspaces = WorkspaceTidy(self)
         from .attachments import Attachments
         self.attachments = Attachments(self)
         from .spaces import Spaces                 # small apps bots build, and phone home-screen widgets (1.3)

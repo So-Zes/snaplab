@@ -113,6 +113,9 @@ not loaded.
   written only by SnapLab and kept out of git).
 - Every session gets a worktree `<project>/.worktrees/<session>` on branch `snaplab/<session>`. The first
   Codex instruction is wrapped in a fixed brief (task, where to look, done-when, what to finish with).
+- Some days after a session has finished, the files git has are removed from its worktree, and they return from the
+  branch before the next turn (`workspace_tidy.py`; `workspace_tidy` in config.json). The branch, the results and every
+  file git does not have stay. A worktree with anything uncommitted stays whole.
 - After each turn SnapLab removes any secret value from the worktree (exit guard), commits the changes on the
   session branch, measures them against the starting commit (`git diff --stat/--numstat`), runs the tests in the
   sandbox, and writes `result.json` (status, summary, changed files, +/- lines, tests, time, tokens). The room

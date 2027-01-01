@@ -144,6 +144,12 @@ Bots reachable from Telegram ([telegram.md](telegram.md)); bots themselves know 
   plain form is sent when Telegram refuses the formatting. `telegram_api.py`: the Bot API client (standard library).
 
 ### SnapCode (background work)
+- `workspace_tidy.py`: once a day (`background.Housekeeper`) a finished session's copy gives its disk space back: files
+  git has byte for byte, and caches like `__pycache__`, go, everything else stays. `ensure()` brings them back from the branch before the next
+  turn. The record is `data/sessions/<sid>.copy.json`; git's skip-worktree mark keeps commits from recording the files as
+  deleted. The worker's second copy is cleared by the worker during a later turn (`remote_worker.tidy_job`). Settings:
+  `workspace_tidy` in config.json; `python snaplab.py workspaces` shows what would go. With less
+  than `low_free_gb` free it does not wait for the days. It also packs projects' loose git objects (`gitops.pack_loose`).
 - `sessions.py`: creating a session, running a turn, result cards, merging. A session works in its own git worktree
   (`<project>/.worktrees/<sid>`, branch `snaplab/<sid>`); several can run in one project at once. `from_session`
   starts from another session's files without its conversation (for reviews and second attempts).
@@ -498,7 +504,7 @@ sequenceDiagram
 | `messages/<room>.jsonl` | Conversations |
 | `rooms/<room>/summary.json` | Room summaries |
 | `sessions/<sid>.json`, `.events.jsonl`, `.result.json` | SnapCode state, records and results |
-| `projects/<slug>/` | Project folders (git); `.worktrees/<sid>` per session |
+| `projects/<slug>/` | Project folders (git); `.worktrees/<sid>` per session (a finished one holds only what git does not have, `workspace_tidy.py`) |
 | `tasks.json` | Scheduled tasks and wake-ups |
 | `triggers.json`, `triggers/` | Triggers; per trigger its source state and recent events; `pending.json` (events that wait for the start) |
 | `changes.json`, `goals.json`, `suggestions.json` | Change-only results, goals, suggestion cards and per-bot look times |

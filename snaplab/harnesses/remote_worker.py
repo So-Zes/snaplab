@@ -415,6 +415,117 @@ def sync(req, folder, home):
     return wanted, cache
 
 
+# ---------------------------------------------------------------- finished jobs (workspace_tidy.py on the home PC)
+
+# Folders that installing or running again makes anew.
+CACHES = {"node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
+
+
+def blob_id(root, name, like, stop):
+    """Git's id of a file's content (SHA-1, or SHA-256 where the repository uses it), and its stat key."""
+    fd, info = open_regular(root, name)
+    with os.fdopen(fd, 'rb') as stream:
+        digest = hashlib.sha256() if len(like) == 64 else hashlib.sha1()
+        digest.update(b'blob %d\0' % info.st_size)
+        for block in iter(lambda: stream.read(1 << 20), b''):
+            if stop.is_set():
+                raise Cancelled('the turn ended')
+            digest.update(block)
+    return digest.hexdigest(), (info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_ino)
+
+
+def holds_git(path):
+    """Whether a git repository is anywhere in the folder, or it cannot be told."""
+    failed = []
+    for _, dirs, files in os.walk(path, onerror=failed.append):
+        if '.git' in dirs or '.git' in files or {'objects', 'refs'} <= set(dirs) and 'HEAD' in files:
+            return True
+    return bool(failed)
+
+
+def tidy_job(home, jobs, item, stop):
+    """Clear one finished job's folder. Its project files go only when every file that could have been sent home is at
+    home with the same content (`files`: path -> git blob id); otherwise nothing is removed. Left in place: .snaplab
+    (the browser's sign-ins, the plan), links, and files that never leave the worker (.env, credentials)."""
+    import fcntl
+    sid, wanted = item.get('sid'), item.get('files')
+    if not isinstance(sid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", sid) or not isinstance(wanted, dict):
+        raise ValueError('invalid job to clear')
+    folder = jobs / sid
+    if folder.is_symlink():
+        return {'kept': 'linked'}
+    if not folder.is_dir():
+        return {'bytes': 0}
+    with (home / ".local" / "state" / "snaplab-locks" / sid).open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return {'kept': 'busy'}             # its turn or its browser runs
+        names = [n for n in inventory(folder) if not n.startswith('.snaplab/')]
+        if any(n not in wanted for n in names):
+            return {'kept': 'unreturned'}
+        seen = {}
+        for name in names:
+            digest, key = blob_id(folder, name, str(wanted[name]), stop)
+            if digest != wanted[name]:
+                return {'kept': 'unreturned'}
+            seen[name] = key
+        # Without this list the job's next turn takes missing files for missing, not for files the agent deleted (adoptable).
+        for suffix in ('base.json', 'json'):
+            (home / CACHE_DIR / f'{sid}.{suffix}').unlink(missing_ok=True)
+        freed = 0
+        for name, key in seen.items():
+            if stop.is_set():
+                raise Cancelled('the turn ended')
+            path = safe_path(folder, name)
+            info = path.lstat()
+            if (info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_ino) == key:
+                path.unlink()
+                freed += info.st_size
+                remove_empty_parents(folder, name)
+        for here, dirs, _ in os.walk(folder, followlinks=False):
+            if Path(here) == folder and '.snaplab' in dirs:
+                dirs.remove('.snaplab')
+            dirs[:] = [d for d in dirs if d in CACHES or d not in SKIP]      # never into .git: a branch may be "venv/x"
+            for d in [d for d in dirs if d in CACHES]:
+                dirs.remove(d)
+                if holds_git(Path(here, d)):
+                    continue                    # e.g. pip install -e git+...: it may hold work
+                if stop.is_set():
+                    raise Cancelled('the turn ended')
+                if not Path(here, d).is_symlink():
+                    shutil.rmtree(Path(here, d), ignore_errors=True)
+        return {'bytes': freed}
+
+
+@contextmanager
+def tidying(req, home, jobs):
+    """Clear finished jobs in the background of a turn. It ends before the turn reports that it is complete."""
+    stop = threading.Event()
+    items = [x for x in req.get('tidy') or [] if isinstance(x, dict) and x.get('sid') != req['sid']]
+
+    def work():
+        for item in items:
+            try:
+                emit({'kind': 'tidied', 'sid': item.get('sid'), **tidy_job(home, jobs, item, stop)})
+            except Cancelled:
+                return
+            except Exception:  # noqa: BLE001 - never ends the turn; that job is asked about again
+                continue
+    thread = threading.Thread(target=work, daemon=True)
+    if items:
+        thread.start()
+
+    def end():
+        stop.set()
+        if items:
+            thread.join()
+    try:
+        yield end
+    finally:
+        end()
+
+
 EMIT_LOCK = threading.Lock()
 
 
@@ -811,10 +922,11 @@ def main():
         OWNER = locks / (sid + '.owner.json')
         OWNER_DATA = {'pid': os.getpid(), 'start': Path('/proc/self/stat').read_text().rsplit(')', 1)[1].split()[19], 'groups': []}
         record_process()
-        return run(req, folder, home)
+        with tidying(req, home, jobs) as end_tidying:
+            return run(req, folder, home, end_tidying)
 
 
-def run(req, folder, home):
+def run(req, folder, home, end_tidying=lambda: None):
     # Reset transferable files to the home PC's manifest; keep installed dependencies.
     wanted, cache = sync(req, folder, home)
     meta = folder / ".snaplab"
@@ -928,6 +1040,7 @@ def run(req, folder, home):
             raise ValueError("changed files exceed the transfer limit")
         emit({"kind": "file", "path": name, "data": base64.b64encode(raw).decode("ascii")})
     emit({"kind": "deleted", "paths": sorted(n for n in wanted if n not in final and not through_link(n, linked))})
+    end_tidying()                   # nothing may follow "complete"
     # After Stop the files made so far go back too (2026-12-02: they stayed on the worker and were lost from view).
     emit({"kind": "complete", "exit_code": code, **({"stopped": True} if stopped["by"] == "stop" else {})})
     watch_done.set()

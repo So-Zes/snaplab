@@ -74,6 +74,7 @@ def _project_dir(app, project: str, folder: str = "", session: str = "") -> Path
         s = st.session(session)
         if not s:
             raise LookupError(f"no such session {session!r}")
+        app.workspaces.ensure(s["id"])        # a finished copy's files may have left it (workspace_tidy.py)
         p = st.project(s.get("project") or "")
         base = Path(s["worktree"]) if s.get("worktree") else Path(app.cfg["projects_dir"]) / (p or {}).get("slug", "")
     else:

@@ -492,6 +492,7 @@ window.SNAPLAB_I18N.ru = {
   "updates.why.packages_failed": "не удалось установить пакеты Python для {version}",
   "updates.why.stop_failed": "SnapLab не остановился для перезапуска",
   "updates.why.error": "во время обновления произошло что-то неожиданное",
+  "updates.why.disk_full": "недостаточно свободного места на диске (нужен 1 ГБ, а если меняются пакеты Python — 3 ГБ)",
   "updates.why.fetch_failed": "не удалось загрузить {version} с GitHub",
   "updates.why.verify_failed": "загруженное не совпало с выпуском {version}",
   "updates.why.local_commits": "в папке приложения есть ваши собственные коммиты",

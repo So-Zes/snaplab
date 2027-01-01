@@ -1416,6 +1416,7 @@ def serve_forever(app, host: str, port: int) -> None:
         srv.server_close()
         app._status_stop.set()
         app.housekeeper.stop.set()
+        app.workspaces.stop.set()
         app.telegram.stop()
         app.triggers.stop_ev.set()
         app.suggestions.stop_ev.set()

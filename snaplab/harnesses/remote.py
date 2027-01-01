@@ -471,6 +471,15 @@ def seed_sessions(app, session):
     return list(dict.fromkeys(first + [s["id"] for s in others]))[:4]
 
 
+def tidy_jobs(app, session):
+    """Finished jobs whose copies the worker may clear during this turn (workspace_tidy.worker_jobs)."""
+    try:
+        return app.workspaces.worker_jobs(session)
+    except Exception as e:  # noqa: BLE001 - the turn goes on without it
+        app.log(f"worker tidy: {e!r}")
+        return []
+
+
 def apply_download(folder, downloaded, deleted, sent=None):
     """Write the files the worker changed and remove the ones it deleted. `sent` is the manifest the worker
     started from: it may only delete files that SnapLab gave it."""
@@ -647,7 +656,7 @@ def _run_turn(app, session, folder, prompt, ctl, cfg, sid):
                    "desktop": desktop, "screen": screen,
                    "relay_port": remote_port,
                    "host_addresses": cfg.get('host_addresses', []),
-                   "manifest": manifest, "seeds": seed_sessions(app, session),
+                   "manifest": manifest, "seeds": seed_sessions(app, session), "tidy": tidy_jobs(app, session),
                    "helpers": {n: Path(__file__).with_name(n).read_text(encoding="utf-8")
                                for n in ("capture.py", "capture.mjs", "browser.mjs", "keep.py", "desktop.py", "adapters.py")}}
         env = {k: v for k, v in os.environ.items() if k.upper() in
@@ -811,6 +820,8 @@ def _run_turn(app, session, folder, prompt, ctl, cfg, sid):
                     ctl.emit({'kind': 'note', 'text': "Files of an earlier turn that did not reach this PC were kept on "
                               f"the worker in jobs/{name}, because this PC's copy had changed too"
                               + (': ' + ', '.join(names) if names else '') + '.'})
+            elif kind == 'tidied':               # a finished job's copy on the worker (workspace_tidy.py)
+                app.workspaces.worker_done(item)
             elif kind == 'adopted':
                 names = [clean(str(p))[:200] for p in (item.get('paths') or [])[:20] if isinstance(p, str)]
                 ctl.emit({'kind': 'note', 'text': f"The files of the turn that was cut off ({int(item.get('count') or 0)}) "
